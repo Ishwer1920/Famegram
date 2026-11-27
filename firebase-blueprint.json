@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Root save document for the player's influencer career, stats, customization, and sandbox status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID" },
+        "username": { "type": "string", "description": "Public creator handle (3-30 chars)" },
+        "displayName": { "type": "string", "description": "Creator display name (1-50 chars)" },
+        "bio": { "type": "string", "description": "Profile bio (0-200 chars)" },
+        "website": { "type": "string", "description": "Optional website link (0-120 chars)" },
+        "category": { "type": "string", "description": "Creator niche category (0-40 chars)" },
+        "avatarPreset": { "type": "string", "description": "Avatar preset or local photo URI (0-300 chars)" },
+        "profileTheme": { "type": "string", "enum": ["SUNSET", "MIDNIGHT", "ROSE", "EMERALD", "GOLD"] },
+        "profileLayout": { "type": "string", "enum": ["GRID", "EDITORIAL", "COMPACT"] },
+        "darkMode": { "type": "boolean" },
+        "followerCount": { "type": "integer" },
+        "purchasedFollowers": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "reputation": { "type": "integer" },
+        "sandboxUnlimited": { "type": "boolean" },
+        "verifiedBadge": { "type": "boolean" },
+        "creatorBadgeTier": { "type": "string", "enum": ["NONE", "RISING", "VERIFIED", "SILVER", "GOLD", "GLOBAL_ICON"] },
+        "totalLikes": { "type": "integer" },
+        "totalComments": { "type": "integer" },
+        "totalShares": { "type": "integer" },
+        "totalReach": { "type": "integer" },
+        "totalReelViews": { "type": "integer" },
+        "totalStoryViews": { "type": "integer" },
+        "dailyLoginStreak": { "type": "integer" },
+        "lastLoginDayKey": { "type": "string" },
+        "followingIds": { "type": "array", "description": "Bounded list (<=100) of followed celebrity/influencer IDs" },
+        "completedTaskIds": { "type": "array", "description": "Bounded list (<=100) of completed task IDs" },
+        "unlockedMilestoneIds": { "type": "array", "description": "Bounded list (<=50) of unlocked milestone IDs" },
+        "highlights": { "type": "array", "description": "Bounded list (<=20) of story highlight titles" },
+        "growthHistory": { "type": "array", "description": "Bounded list (<=30) of follower count snapshots" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "username", "displayName", "bio", "website", "category",
+        "avatarPreset", "profileTheme", "profileLayout", "darkMode",
+        "followerCount", "purchasedFollowers", "followingCount", "coins",
+        "reputation", "sandboxUnlimited", "verifiedBadge", "creatorBadgeTier",
+        "totalLikes", "totalComments", "totalShares", "totalReach",
+        "totalReelViews", "totalStoryViews", "dailyLoginStreak", "lastLoginDayKey",
+        "followingIds", "completedTaskIds", "unlockedMilestoneIds", "highlights",
+        "growthHistory", "createdAt", "updatedAt"
+      ]
+    },
+    "CreatorPost": {
+      "title": "CreatorPost",
+      "description": "An image post or video reel uploaded by the player with simulated engagement.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "REEL"] },
+        "mediaKey": { "type": "string" },
+        "caption": { "type": "string" },
+        "hashtags": { "type": "array" },
+        "location": { "type": "string" },
+        "taggedUsers": { "type": "array" },
+        "audioTrack": { "type": "string" },
+        "qualityScore": { "type": "integer" },
+        "viralBoost": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "sharesCount": { "type": "integer" },
+        "viewsCount": { "type": "integer" },
+        "avgWatchSeconds": { "type": "integer" },
+        "likedByPlayer": { "type": "boolean" },
+        "savedByPlayer": { "type": "boolean" },
+        "sponsoredBrand": { "type": "string" },
+        "sampleComments": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "mediaType", "mediaKey", "caption", "hashtags", "location",
+        "taggedUsers", "audioTrack", "qualityScore", "viralBoost", "likesCount",
+        "commentsCount", "sharesCount", "viewsCount", "avgWatchSeconds",
+        "likedByPlayer", "savedByPlayer", "sponsoredBrand", "sampleComments",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CreatorStory": {
+      "title": "CreatorStory",
+      "description": "A 24-hour expiring story with text, sticker, music, reactions, and optional highlight.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "mediaKey": { "type": "string" },
+        "overlayText": { "type": "string" },
+        "sticker": { "type": "string" },
+        "musicTrack": { "type": "string" },
+        "viewsCount": { "type": "integer" },
+        "reactionsCount": { "type": "integer" },
+        "replies": { "type": "array" },
+        "highlightTitle": { "type": "string" },
+        "expiresAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "mediaType", "mediaKey", "overlayText", "sticker", "musicTrack",
+        "viewsCount", "reactionsCount", "replies", "highlightTitle",
+        "expiresAtEpochMs", "createdAt", "updatedAt"
+      ]
+    },
+    "SimulatedFollower": {
+      "title": "SimulatedFollower",
+      "description": "An individual simulated follower account with realistic handle, bio, interests, and engagement traits.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "avatarInitials": { "type": "string" },
+        "followerCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "interests": { "type": "array" },
+        "personality": { "type": "string" },
+        "activityStatus": { "type": "string", "enum": ["ACTIVE", "OCCASIONAL", "NIGHT_OWL", "POWER_FAN"] },
+        "engagementRatePct": { "type": "integer" },
+        "source": { "type": "string", "enum": ["ORGANIC", "SANDBOX"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "username", "displayName", "bio", "avatarColorHex", "avatarInitials",
+        "followerCount", "followingCount", "interests", "personality", "activityStatus",
+        "engagementRatePct", "source", "createdAt"
+      ]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Direct message thread metadata with an AI persona (fan, friend, influencer, celebrity, or brand).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contactId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "contactHandle": { "type": "string" },
+        "contactRole": { "type": "string", "enum": ["FAN", "FRIEND", "INFLUENCER", "CELEBRITY", "BRAND"] },
+        "relationshipLevel": { "type": "integer" },
+        "lastMessage": { "type": "string" },
+        "unreadCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "contactId", "contactName", "contactHandle", "contactRole",
+        "relationshipLevel", "lastMessage", "unreadCount", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual message inside a DM chat thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sender": { "type": "string", "enum": ["PLAYER", "AI"] },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sender", "text", "createdAt"]
+    },
+    "BrandSponsorship": {
+      "title": "BrandSponsorship",
+      "description": "A brand sponsorship deal offered to or accepted by the player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "brandName": { "type": "string" },
+        "category": { "type": "string" },
+        "campaignTitle": { "type": "string" },
+        "description": { "type": "string" },
+        "deliverableType": { "type": "string", "enum": ["PHOTO", "REEL", "STORY"] },
+        "requiredPosts": { "type": "integer" },
+        "completedPosts": { "type": "integer" },
+        "rewardCoins": { "type": "integer" },
+        "reputationBoost": { "type": "integer" },
+        "minFollowers": { "type": "integer" },
+        "minReputation": { "type": "integer" },
+        "deadlineDays": { "type": "integer" },
+        "status": { "type": "string", "enum": ["OFFERED", "ACTIVE", "COMPLETED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "brandName", "category", "campaignTitle", "description",
+        "deliverableType", "requiredPosts", "completedPosts", "rewardCoins",
+        "reputationBoost", "minFollowers", "minReputation", "deadlineDays",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "CoinTransaction": {
+      "title": "CoinTransaction",
+      "description": "Creator Coin earning or spending transaction record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["REWARD", "TASK", "SPONSORSHIP", "MILESTONE", "SANDBOX", "DAILY"] },
+        "amount": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "amount", "balanceAfter", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Activity feed notification for likes, comments, follows, milestones, and brand offers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "type": { "type": "string", "enum": ["LIKE", "COMMENT", "FOLLOW", "MILESTONE", "BRAND", "CELEB", "VIRAL"] },
+        "actorHandle": { "type": "string" },
+        "message": { "type": "string" },
+        "readFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "actorHandle", "message", "readFlag", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Root save state for each authenticated player."
+    },
+    "/users/{userId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CreatorPost" },
+      "description": "Player-created image posts and video reels."
+    },
+    "/users/{userId}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/CreatorStory" },
+      "description": "Player-created 24h stories and highlights."
+    },
+    "/users/{userId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/SimulatedFollower" },
+      "description": "Simulated individual follower accounts belonging to the player."
+    },
+    "/users/{userId}/chats/{contactId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Direct message thread metadata per AI persona."
+    },
+    "/users/{userId}/chats/{contactId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages within an individual AI DM conversation."
+    },
+    "/users/{userId}/sponsorships/{dealId}": {
+      "schema": { "$ref": "#/entities/BrandSponsorship" },
+      "description": "Brand sponsorship offers and active/completed campaigns."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/CoinTransaction" },
+      "description": "Creator Coin transaction ledger."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "In-app social activity notifications."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "FameGram",
+  "description": "An interactive Instagram-inspired influencer simulator where you grow from 0 to 100M+ followers through posts, reels, stories, AI-powered DMs, brand sponsorships, creator analytics, and sandbox mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

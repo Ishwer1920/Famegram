@@ -1,0 +1,593 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.formatCompactCount
+import com.example.engine.MilestoneAndTaskCatalog
+import com.example.model.BrandSponsorship
+import com.example.model.CreatorPost
+import com.example.model.PlayerProfile
+import com.example.ui.components.EngagementBarChart
+import com.example.ui.components.FollowerGrowthChart
+import com.example.ui.components.MediaArtwork
+import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandCoinGold
+import com.example.ui.theme.BrandCoral
+import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandMagenta
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreatorDashboardScreen(
+    profile: PlayerProfile,
+    posts: List<CreatorPost>,
+    sponsorships: List<BrandSponsorship>,
+    onBack: () -> Unit,
+    onAcceptDeal: (BrandSponsorship) -> Unit,
+    onDeclineDeal: (BrandSponsorship) -> Unit,
+    onRefreshOffers: () -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Sponsorships, 2=Milestones
+    var weeklyPeriod by remember { mutableStateOf(true) }
+
+    val totalInteractions = profile.totalLikes + profile.totalComments + profile.totalShares
+    val engagementRate = remember(profile.followerCount, totalInteractions, profile.totalReach) {
+        val denom = profile.followerCount.coerceAtLeast(profile.totalReach).coerceAtLeast(1L)
+        ((totalInteractions.toDouble() / denom.toDouble()) * 100.0).coerceIn(0.0, 99.9)
+    }
+    val bestPost = remember(posts) {
+        posts.maxByOrNull { it.likesCount + it.viewsCount }
+    }
+    val followerGrowth = remember(profile.growthHistory) {
+        if (profile.growthHistory.size >= 2) {
+            (profile.growthHistory.last() - profile.growthHistory.first()).coerceAtLeast(0L)
+        } else {
+            profile.followerCount
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Creator Dashboard", fontWeight = FontWeight.Bold) },
+            navigationIcon = {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("dashboard_back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            }
+        )
+
+        TabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Analytics") },
+                modifier = Modifier.testTag("dash_tab_analytics")
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("Brand Deals") },
+                modifier = Modifier.testTag("dash_tab_sponsorships")
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Milestones") },
+                modifier = Modifier.testTag("dash_tab_milestones")
+            )
+        }
+
+        when (selectedTab) {
+            0 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item(key = "period_toggle") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Audience Insights",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = weeklyPeriod,
+                                    onClick = { weeklyPeriod = true },
+                                    label = { Text("7D") }
+                                )
+                                FilterChip(
+                                    selected = !weeklyPeriod,
+                                    onClick = { weeklyPeriod = false },
+                                    label = { Text("30D") }
+                                )
+                            }
+                        }
+                    }
+
+                    // Growth Line Chart Card
+                    item(key = "growth_chart") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Total Followers",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = formatCompactCount(profile.followerCount),
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Surface(color = BrandEmerald.copy(alpha = 0.18f), shape = RoundedCornerShape(50)) {
+                                        Text(
+                                            text = "+${formatCompactCount(followerGrowth)} growth",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = BrandEmerald,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                val points = if (weeklyPeriod) {
+                                    profile.growthHistory.takeLast(7)
+                                } else {
+                                    profile.growthHistory
+                                }
+                                FollowerGrowthChart(
+                                    points = points,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Core KPI Grid
+                    item(key = "kpi_grid") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AnalyticsKpiCard("Total Reach", formatCompactCount(profile.totalReach), Modifier.weight(1f))
+                                AnalyticsKpiCard("Engagement Rate", String.format(Locale.US, "%.1f%%", engagementRate), Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AnalyticsKpiCard("Total Likes", formatCompactCount(profile.totalLikes), Modifier.weight(1f))
+                                AnalyticsKpiCard("Comments", formatCompactCount(profile.totalComments), Modifier.weight(1f))
+                                AnalyticsKpiCard("Shares", formatCompactCount(profile.totalShares), Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AnalyticsKpiCard("Reel Views", formatCompactCount(profile.totalReelViews), Modifier.weight(1f))
+                                AnalyticsKpiCard("Story Views", formatCompactCount(profile.totalStoryViews), Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Engagement Breakdown Bar Chart
+                    item(key = "engagement_bar_chart") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = if (weeklyPeriod) "Weekly Engagement Mix" else "Monthly Performance Mix",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                val multiplier = if (weeklyPeriod) 1L else 4L
+                                EngagementBarChart(
+                                    labels = listOf("Likes", "Comments", "Shares", "Reels", "Stories"),
+                                    values = listOf(
+                                        (profile.totalLikes * multiplier).coerceAtLeast(1L),
+                                        (profile.totalComments * multiplier).coerceAtLeast(1L),
+                                        (profile.totalShares * multiplier).coerceAtLeast(1L),
+                                        (profile.totalReelViews * multiplier).coerceAtLeast(1L),
+                                        (profile.totalStoryViews * multiplier).coerceAtLeast(1L)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    // Best-Performing Post
+                    item(key = "best_post") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = BrandAmber)
+                                    Text(
+                                        text = "Best-Performing Post",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (bestPost != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        MediaArtwork(
+                                            mediaKey = bestPost.mediaKey,
+                                            contentDescription = bestPost.caption,
+                                            modifier = Modifier
+                                                .size(72.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = bestPost.caption,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 2
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "${formatCompactCount(bestPost.likesCount)} likes • ${formatCompactCount(bestPost.viewsCount)} views • Quality ${bestPost.qualityScore}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = BrandCoral
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Publish your first photo or reel to unlock post performance insights.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                // Brand Sponsorships Tab
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "sponsor_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Brand Sponsorships",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Accept deals, then tag them when creating a Photo or Reel to collect payouts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = onRefreshOffers,
+                                modifier = Modifier.testTag("refresh_sponsorships_button")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Check new brand offers")
+                            }
+                        }
+                    }
+
+                    if (sponsorships.isEmpty()) {
+                        item(key = "no_deals") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("No Active Offers Yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Tap Refresh Offers to check for brands matching your follower count and reputation.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(onClick = onRefreshOffers) {
+                                        Text("Find Brand Offers")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(sponsorships, key = { it.id }) { deal ->
+                            SponsorshipCard(
+                                deal = deal,
+                                onAccept = { onAcceptDeal(deal) },
+                                onDecline = { onDeclineDeal(deal) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                // 12-Tier Influencer Milestones Tab
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "ms_intro") {
+                        Text(
+                            text = "Influencer Milestone Ladder (100 → 100M+)",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(MilestoneAndTaskCatalog.MILESTONES, key = { it.id }) { ms ->
+                        val achieved = profile.followerCount >= ms.requiredFollowers
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (achieved) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (achieved) Icons.Default.EmojiEvents else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (achieved) BrandAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = ms.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "${formatCompactCount(ms.requiredFollowers)} followers • +${formatCompactCount(ms.rewardCoins)} coins",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = BrandCoinGold
+                                            )
+                                        }
+                                    }
+                                    if (achieved) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Unlocked", tint = BrandEmerald)
+                                    }
+                                }
+                                Text(
+                                    text = "Unlocks: ${ms.unlocks.joinToString(" • ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnalyticsKpiCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SponsorshipCard(
+    deal: BrandSponsorship,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit
+) {
+    val badgeColor = when (deal.status) {
+        "ACTIVE" -> BrandAmber
+        "COMPLETED" -> BrandEmerald
+        "DECLINED" -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> BrandCoral
+    }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sponsorship_card_${deal.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${deal.brandName} • ${deal.category}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BrandCoral,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = deal.campaignTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Surface(color = badgeColor.copy(alpha = 0.2f), shape = RoundedCornerShape(50)) {
+                    Text(
+                        text = deal.status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Text(
+                text = deal.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Deliverable: ${deal.requiredPosts} ${deal.deliverableType}(s) • Payout: +${formatCompactCount(deal.rewardCoins)} coins • +${deal.reputationBoost} rep • ${deal.deadlineDays}d deadline",
+                style = MaterialTheme.typography.labelMedium,
+                color = BrandCoinGold,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (deal.status == "ACTIVE" || deal.status == "COMPLETED") {
+                val frac = (deal.completedPosts.toFloat() / deal.requiredPosts.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    color = if (deal.status == "COMPLETED") BrandEmerald else BrandAmber,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(50))
+                )
+                Text(
+                    text = "Progress: ${deal.completedPosts} / ${deal.requiredPosts} deliverables published",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (deal.status == "OFFERED") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onAccept,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("accept_deal_${deal.id}")
+                    ) {
+                        Text("Accept Deal", color = Color.White)
+                    }
+                    OutlinedButton(
+                        onClick = onDecline,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Decline")
+                    }
+                }
+            }
+        }
+    }
+}

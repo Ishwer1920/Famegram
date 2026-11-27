@@ -1,0 +1,438 @@
+package com.example.engine
+
+import com.example.model.FollowerPurchaseQuote
+import com.example.model.SimulatedFollower
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+import kotlin.random.Random
+
+data class PostEngagementSimulation(
+    val qualityScore: Long,
+    val viralBoost: Boolean,
+    val likesCount: Long,
+    val commentsCount: Long,
+    val sharesCount: Long,
+    val viewsCount: Long,
+    val avgWatchSeconds: Long,
+    val gainedFollowers: Long,
+    val unfollowedCount: Long,
+    val sampleComments: List<String>,
+    val coinReward: Long
+)
+
+data class StoryEngagementSimulation(
+    val viewsCount: Long,
+    val reactionsCount: Long,
+    val replies: List<String>,
+    val gainedFollowers: Long,
+    val coinReward: Long
+)
+
+object FollowerSimulationEngine {
+
+    const val COINS_PER_FOLLOWER: Long = 2L
+    private const val UNLIMITED_SANDBOX_SECRET = "wasted"
+
+    private val FIRST_NAMES = listOf(
+        "Arjun", "Riya", "Karan", "Isha", "Rohan", "Ananya", "Kabir", "Meera",
+        "Vikram", "Zoya", "Aarav", "Nisha", "Dev", "Tara", "Maya", "Liam",
+        "Sofia", "Noah", "Chloe", "Lucas", "Elena", "Mateo", "Priya", "Siddharth",
+        "Neha", "Aisha", "Vivaan", "Sana", "Ethan", "Aria", "Aryan", "Diya",
+        "Kunal", "Aditi", "Nikhil", "Kavya", "Reyansh", "Simran", "Hana", "Leo"
+    )
+
+    private val LAST_NAMES = listOf(
+        "Verma", "Nair", "Kapoor", "Mehta", "Sen", "Rao", "Malhotra", "Desai",
+        "Sharma", "Joshi", "Patel", "Bose", "Kulkarni", "Bhatia", "Gill", "Menon",
+        "Carter", "Silva", "Rossi", "Park", "Kim", "Mendez", "Moreau", "Sato",
+        "Bennett", "Cruz", "Alvarez", "Brooks", "Hayes", "Choudhary"
+    )
+
+    private val HANDLE_SUFFIXES = listOf(
+        "creates", "vlogs", "daily", "studio", "lens", "frames", "diaries",
+        "edits", "journal", "style", "moments", "travels", "visuals", "hub",
+        "aesthetic", "clicks", "world", "stories", "co", "archive"
+    )
+
+    private val HANDLE_PREFIXES = listOf(
+        "its_", "official_", "the", "lifestyle.with.", "frames.by.", "hello.", "real.", "just."
+    )
+
+    private val BIOS = listOf(
+        "Coffee, camera rolls & sunset chasing.",
+        "Minimalist design, street photography & good playlists.",
+        "Documenting everyday aesthetics and travel notes.",
+        "Tech enthusiast, reel editor & weekend runner.",
+        "Curating style edits, rooftop cafes & city lights.",
+        "Aspiring filmmaker sharing behind-the-scenes clips.",
+        "Fitness mindset, clean nutrition & daily discipline.",
+        "Foodie adventures, indie music & creative storytelling.",
+        "Always discovering rising creators before they blow up.",
+        "Visual storyteller capturing golden hour frames."
+    )
+
+    private val INTEREST_POOLS = listOf(
+        listOf("Lifestyle", "Photography", "Travel"),
+        listOf("Fashion", "Beauty", "Reels"),
+        listOf("Technology", "Gaming", "Design"),
+        listOf("Fitness", "Sports", "Wellness"),
+        listOf("Food", "Cafes", "Vlogs"),
+        listOf("Music", "Cinema", "Art")
+    )
+
+    private val PERSONALITIES = listOf(
+        "Supportive Creator", "Hype Commenter", "Silent Liker", "Reel Sharer",
+        "Aesthetic Curator", "Trend Watcher", "Superfan", "Casual Browser"
+    )
+
+    private val ACTIVITY_STATUSES = listOf("ACTIVE", "OCCASIONAL", "NIGHT_OWL", "POWER_FAN")
+
+    private val AVATAR_COLORS = listOf(
+        "#E1306C", "#FF5E62", "#833AB4", "#F77737", "#00897B",
+        "#1E88E5", "#6A1B9A", "#D81B60", "#00838F", "#F57C00"
+    )
+
+    private val POSITIVE_COMMENTS = listOf(
+        "This framing is unreal!!",
+        "Been here since the early days, proud of your growth!",
+        "Wait the lighting in this shot is insane",
+        "Instantly saved this for inspiration!",
+        "Algorithm finally blessed my feed today",
+        "That audio choice fits the vibe so cleanly",
+        "Need a tutorial on how you edit like this!",
+        "Main character energy right here",
+        "Watched this three times already!",
+        "Collab when?? Your consistency is unmatched!"
+    )
+
+    private val STORY_REPLIES = listOf(
+        "Love this behind-the-scenes look!",
+        "Where was this shot? Looks amazing!",
+        "Such a vibe! Drop the full reel soon!",
+        "Obsessed with this track choice!",
+        "You never miss with these stories!"
+    )
+
+    fun validateSandboxCode(input: String): Boolean {
+        return input.trim().equals(UNLIMITED_SANDBOX_SECRET, ignoreCase = true)
+    }
+
+    fun calculateFollowerPurchase(
+        currentFollowers: Long,
+        requestedFollowers: Long,
+        currentCoins: Long,
+        unlimitedSandbox: Boolean
+    ): FollowerPurchaseQuote {
+        val safeRequested = requestedFollowers.coerceAtLeast(0L)
+        val totalCost = if (safeRequested > Long.MAX_VALUE / COINS_PER_FOLLOWER) {
+            Long.MAX_VALUE
+        } else {
+            safeRequested * COINS_PER_FOLLOWER
+        }
+        val effectiveCost = if (unlimitedSandbox) 0L else totalCost
+        val canAfford = safeRequested > 0L && (unlimitedSandbox || currentCoins >= totalCost)
+        val remaining = if (unlimitedSandbox) currentCoins else (currentCoins - effectiveCost).coerceAtLeast(0L)
+        return FollowerPurchaseQuote(
+            currentFollowers = currentFollowers,
+            requestedFollowers = safeRequested,
+            pricePerFollower = COINS_PER_FOLLOWER,
+            totalCost = totalCost,
+            remainingCoins = remaining,
+            canAfford = canAfford,
+            unlimitedMode = unlimitedSandbox
+        )
+    }
+
+    /**
+     * Generates realistic individual simulated user accounts with authentic handle patterns
+     * like `arjun.creates`, `its_riya`, `thetraveljournal`, `official_karan`, `lifestyle.with.isha`, `rohan.vlogs`.
+     * Never produces meaningless bot patterns such as `user123456` or `bot998877`.
+     */
+    fun generateSimulatedFollowers(
+        ownerUserId: String,
+        count: Int,
+        source: String,
+        seedOffset: Long = System.currentTimeMillis()
+    ): List<SimulatedFollower> {
+        val clamped = count.coerceIn(0, 60)
+        val usedHandles = mutableSetOf<String>()
+        val result = ArrayList<SimulatedFollower>(clamped)
+
+        for (i in 0 until clamped) {
+            val rng = Random(seedOffset + i * 7919L)
+            val first = FIRST_NAMES[rng.nextInt(FIRST_NAMES.size)]
+            val last = LAST_NAMES[rng.nextInt(LAST_NAMES.size)]
+            val handle = generateRealisticHandle(first, last, rng, usedHandles)
+            usedHandles.add(handle)
+
+            val interests = INTEREST_POOLS[rng.nextInt(INTEREST_POOLS.size)]
+            val personality = PERSONALITIES[rng.nextInt(PERSONALITIES.size)]
+            val status = ACTIVITY_STATUSES[rng.nextInt(ACTIVITY_STATUSES.size)]
+            val engagementPct = when (status) {
+                "POWER_FAN" -> rng.nextInt(45, 82).toLong()
+                "ACTIVE" -> rng.nextInt(20, 48).toLong()
+                "NIGHT_OWL" -> rng.nextInt(15, 40).toLong()
+                else -> rng.nextInt(6, 22).toLong()
+            }
+            val initials = "${first.first()}${last.first()}".uppercase()
+
+            result.add(
+                SimulatedFollower(
+                    userId = ownerUserId,
+                    username = handle,
+                    displayName = "$first $last",
+                    bio = BIOS[rng.nextInt(BIOS.size)],
+                    avatarColorHex = AVATAR_COLORS[rng.nextInt(AVATAR_COLORS.size)],
+                    avatarInitials = initials,
+                    followerCount = rng.nextLong(85L, 18_500L),
+                    followingCount = rng.nextLong(120L, 1_450L),
+                    interests = interests,
+                    personality = personality,
+                    activityStatus = status,
+                    engagementRatePct = engagementPct,
+                    source = source
+                )
+            )
+        }
+        return result
+    }
+
+    /**
+     * Deterministic page generator for browsing massive audiences (e.g., 100K or 10M followers)
+     * beyond the persisted Firestore roster without empty accounts.
+     */
+    fun generateDeterministicFollowerAt(ownerUserId: String, index: Long, source: String): SimulatedFollower {
+        val rng = Random(index * 104729L + 31337L)
+        val first = FIRST_NAMES[rng.nextInt(FIRST_NAMES.size)]
+        val last = LAST_NAMES[rng.nextInt(LAST_NAMES.size)]
+        val suffix = HANDLE_SUFFIXES[rng.nextInt(HANDLE_SUFFIXES.size)]
+        val style = (index % 5L).toInt()
+        val base = when (style) {
+            0 -> "${first.lowercase()}.$suffix"
+            1 -> "its_${first.lowercase()}_${last.lowercase().take(3)}"
+            2 -> "official_${first.lowercase()}.${last.lowercase().take(4)}"
+            3 -> "lifestyle.with.${first.lowercase()}"
+            else -> "${first.lowercase()}.${last.lowercase()}"
+        }
+        val handle = if (index >= 40L) "${base.take(22)}.${(index % 89L) + 11L}" else base
+        val interests = INTEREST_POOLS[rng.nextInt(INTEREST_POOLS.size)]
+        val status = ACTIVITY_STATUSES[rng.nextInt(ACTIVITY_STATUSES.size)]
+        return SimulatedFollower(
+            id = "sim_$index",
+            userId = ownerUserId,
+            username = handle.take(36),
+            displayName = "$first $last",
+            bio = BIOS[rng.nextInt(BIOS.size)],
+            avatarColorHex = AVATAR_COLORS[rng.nextInt(AVATAR_COLORS.size)],
+            avatarInitials = "${first.first()}${last.first()}".uppercase(),
+            followerCount = rng.nextLong(120L, 25_000L),
+            followingCount = rng.nextLong(140L, 1_200L),
+            interests = interests,
+            personality = PERSONALITIES[rng.nextInt(PERSONALITIES.size)],
+            activityStatus = status,
+            engagementRatePct = rng.nextInt(8, 65).toLong(),
+            source = source
+        )
+    }
+
+    private fun generateRealisticHandle(
+        first: String,
+        last: String,
+        rng: Random,
+        used: Set<String>
+    ): String {
+        val f = first.lowercase()
+        val l = last.lowercase()
+        val suffix = HANDLE_SUFFIXES[rng.nextInt(HANDLE_SUFFIXES.size)]
+        val prefix = HANDLE_PREFIXES[rng.nextInt(HANDLE_PREFIXES.size)]
+        val candidates = listOf(
+            "$f.$suffix",
+            "$prefix$f",
+            "$f.$l",
+            "${f}_${suffix}",
+            "the${suffix}by$f",
+            "$f.${l.take(4)}.$suffix"
+        )
+        for (c in candidates) {
+            val clean = c.take(32)
+            if (clean !in used) return clean
+        }
+        return "${f}.${l.take(5)}.${rng.nextInt(11, 99)}"
+    }
+
+    fun calculateContentQuality(
+        caption: String,
+        hashtags: List<String>,
+        location: String,
+        taggedUsers: List<String>,
+        audioTrack: String,
+        isReel: Boolean
+    ): Long {
+        var score = 52L
+        if (caption.trim().length >= 15) score += 12L
+        if (caption.trim().length >= 50) score += 6L
+        score += min(hashtags.size, 5) * 4L
+        if (location.isNotBlank()) score += 5L
+        if (taggedUsers.isNotEmpty()) score += 6L
+        if (isReel && audioTrack.isNotBlank()) score += 10L
+        return score.coerceIn(40L, 100L)
+    }
+
+    /**
+     * Simulates realistic social media engagement using natural audience engagement probabilities
+     * (never 100% of followers liking every post). Purchased followers participate naturally
+     * at realistic probabilities alongside organic followers.
+     */
+    fun simulatePostEngagement(
+        currentFollowers: Long,
+        reputation: Long,
+        existingPostsCount: Int,
+        caption: String,
+        hashtags: List<String>,
+        location: String,
+        taggedUsers: List<String>,
+        audioTrack: String,
+        isReel: Boolean,
+        knownFollowerHandles: List<String>,
+        random: Random = Random.Default
+    ): PostEngagementSimulation {
+        val quality = calculateContentQuality(caption, hashtags, location, taggedUsers, audioTrack, isReel)
+        val audioBonus = MilestoneAndTaskCatalog.TRENDING_AUDIOS
+            .firstOrNull { it.title == audioTrack }?.viralBonusPct ?: 0
+
+        // Consistency bonus from having active posts
+        val consistencyMultiplier = 1.0 + min(existingPostsCount, 20) * 0.025
+        val reputationMultiplier = 1.0 + (reputation / 200.0)
+        val qualityFactor = quality / 70.0
+
+        // Viral probability for Reels (scales with quality & trending audio)
+        val viralChance = if (isReel) {
+            (0.14 + (quality - 60) * 0.005 + audioBonus * 0.006).coerceIn(0.10, 0.55)
+        } else {
+            (0.06 + (quality - 65) * 0.003).coerceIn(0.04, 0.25)
+        }
+        val wentViral = random.nextDouble() < viralChance
+        val viralMultiplier = if (wentViral) random.nextDouble(3.5, 9.0) else 1.0
+
+        // Effective base audience: even at 0 followers, hashtags & Explore seed initial discovery
+        val discoveryReach = if (isReel) {
+            random.nextLong(220L, 950L) + hashtags.size * 75L
+        } else {
+            random.nextLong(65L, 280L) + hashtags.size * 35L
+        }
+
+        // Natural engagement rate drops slightly as accounts grow into millions (authentic Instagram curve)
+        val naturalLikeRate = when {
+            currentFollowers < 1_000L -> random.nextDouble(0.11, 0.24)
+            currentFollowers < 10_000L -> random.nextDouble(0.075, 0.16)
+            currentFollowers < 100_000L -> random.nextDouble(0.055, 0.12)
+            currentFollowers < 1_000_000L -> random.nextDouble(0.04, 0.09)
+            else -> random.nextDouble(0.025, 0.065)
+        }
+
+        val reachFromFollowers = (currentFollowers * random.nextDouble(0.28, 0.65)).roundToLong()
+        val rawViews = ((discoveryReach + reachFromFollowers) * qualityFactor * consistencyMultiplier * viralMultiplier).roundToLong()
+        val views = if (isReel) max(rawViews, 120L) else max((rawViews * 0.45).roundToLong(), 35L)
+
+        val followerLikes = (currentFollowers * naturalLikeRate * qualityFactor).roundToLong()
+        val discoveryViews = max(0L, views - reachFromFollowers)
+        val discoveryLikes = (discoveryViews * random.nextDouble(0.05, 0.11)).roundToLong()
+        val rawLikes = followerLikes + discoveryLikes
+        val likes = max(8L, min(rawLikes, (views * 0.35).roundToLong().coerceAtLeast(8L)))
+
+        val comments = max(1L, (likes * random.nextDouble(0.03, 0.085)).roundToLong())
+        val shares = max(1L, (likes * random.nextDouble(0.02, 0.07)).roundToLong())
+        val avgWatchSec = if (isReel) {
+            (11 + (quality / 5) + (if (wentViral) 9 else 0) + random.nextInt(0, 7)).coerceIn(8L, 58L)
+        } else {
+            0L
+        }
+
+        // Organic follower growth scales naturally with discovery + viral surge
+        val conversionRate = if (isReel) random.nextDouble(0.018, 0.048) else random.nextDouble(0.012, 0.032)
+        val gainedFollowers = max(
+            if (currentFollowers == 0L) random.nextLong(12L, 38L) else 4L,
+            (views * conversionRate * reputationMultiplier * 0.45).roundToLong()
+        ).coerceAtMost(max(500L, currentFollowers / 2 + 4_500L))
+
+        // Occasional natural unfollow simulation (0% when tiny, tiny 0.1-0.4% churn on larger accounts)
+        val unfollowed = if (currentFollowers >= 500L && quality < 68L && random.nextDouble() < 0.35) {
+            max(1L, (currentFollowers * random.nextDouble(0.001, 0.003)).roundToLong())
+        } else {
+            0L
+        }
+
+        val sampleComments = buildSampleComments(knownFollowerHandles, random, count = min(5, comments.toInt().coerceAtLeast(2)))
+
+        val coinReward = (if (isReel) 25L else 15L) +
+            (if (wentViral) 60L else 0L) +
+            (if (quality >= 85L) 15L else 0L)
+
+        return PostEngagementSimulation(
+            qualityScore = quality,
+            viralBoost = wentViral,
+            likesCount = likes,
+            commentsCount = comments,
+            sharesCount = shares,
+            viewsCount = views,
+            avgWatchSeconds = avgWatchSec,
+            gainedFollowers = gainedFollowers,
+            unfollowedCount = unfollowed,
+            sampleComments = sampleComments,
+            coinReward = coinReward
+        )
+    }
+
+    fun simulateStoryEngagement(
+        currentFollowers: Long,
+        overlayText: String,
+        sticker: String,
+        musicTrack: String,
+        knownFollowerHandles: List<String>,
+        random: Random = Random.Default
+    ): StoryEngagementSimulation {
+        val baseReach = random.nextLong(22L, 85L) + (currentFollowers * random.nextDouble(0.14, 0.34)).roundToLong()
+        val bonus = (if (overlayText.isNotBlank()) 1.15 else 1.0) *
+            (if (sticker.isNotBlank()) 1.12 else 1.0) *
+            (if (musicTrack.isNotBlank()) 1.15 else 1.0)
+        val views = max(12L, (baseReach * bonus).roundToLong())
+        val reactions = max(2L, (views * random.nextDouble(0.08, 0.22)).roundToLong())
+        val replyCount = random.nextInt(1, 4)
+        val handlesPool = if (knownFollowerHandles.isNotEmpty()) {
+            knownFollowerHandles
+        } else {
+            listOf("its_riya", "arjun.creates", "rohan.vlogs", "lifestyle.with.isha")
+        }
+        val replies = (0 until replyCount).map {
+            val h = handlesPool[random.nextInt(handlesPool.size)]
+            val r = STORY_REPLIES[random.nextInt(STORY_REPLIES.size)]
+            "$h|$r"
+        }
+        val gained = max(2L, (views * random.nextDouble(0.02, 0.05)).roundToLong())
+        return StoryEngagementSimulation(
+            viewsCount = views,
+            reactionsCount = reactions,
+            replies = replies,
+            gainedFollowers = gained,
+            coinReward = 15L
+        )
+    }
+
+    private fun buildSampleComments(
+        knownHandles: List<String>,
+        random: Random,
+        count: Int
+    ): List<String> {
+        val pool = if (knownHandles.isNotEmpty()) {
+            knownHandles
+        } else {
+            listOf("its_riya", "arjun.creates", "thetraveljournal", "official_karan", "lifestyle.with.isha", "rohan.vlogs")
+        }
+        return (0 until count).map {
+            val handle = pool[random.nextInt(pool.size)]
+            val comment = POSITIVE_COMMENTS[random.nextInt(POSITIVE_COMMENTS.size)]
+            "$handle|$comment"
+        }
+    }
+}

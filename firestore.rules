@@ -1,0 +1,485 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isIntList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidPlayerProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.bio is string && data.bio.size() <= 200 &&
+             data.website is string && data.website.size() <= 120 &&
+             data.category is string && data.category.size() <= 40 &&
+             data.avatarPreset is string && data.avatarPreset.size() <= 300 &&
+             data.profileTheme in ['SUNSET', 'MIDNIGHT', 'ROSE', 'EMERALD', 'GOLD'] &&
+             data.profileLayout in ['GRID', 'EDITORIAL', 'COMPACT'] &&
+             data.darkMode is bool &&
+             data.followerCount is int && data.followerCount >= 0 && data.followerCount <= 2000000000 &&
+             data.purchasedFollowers is int && data.purchasedFollowers >= 0 && data.purchasedFollowers <= 2000000000 &&
+             data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 10000 &&
+             data.coins is int && data.coins >= 0 && data.coins <= 2000000000 &&
+             data.reputation is int && data.reputation >= 0 && data.reputation <= 1000 &&
+             data.sandboxUnlimited is bool &&
+             data.verifiedBadge is bool &&
+             data.creatorBadgeTier in ['NONE', 'RISING', 'VERIFIED', 'SILVER', 'GOLD', 'GLOBAL_ICON'] &&
+             data.totalLikes is int && data.totalLikes >= 0 &&
+             data.totalComments is int && data.totalComments >= 0 &&
+             data.totalShares is int && data.totalShares >= 0 &&
+             data.totalReach is int && data.totalReach >= 0 &&
+             data.totalReelViews is int && data.totalReelViews >= 0 &&
+             data.totalStoryViews is int && data.totalStoryViews >= 0 &&
+             data.dailyLoginStreak is int && data.dailyLoginStreak >= 0 && data.dailyLoginStreak <= 36500 &&
+             data.lastLoginDayKey is string && data.lastLoginDayKey.size() <= 20 &&
+             isStringList(data.followingIds, 100) &&
+             isStringList(data.completedTaskIds, 100) &&
+             isStringList(data.unlockedMilestoneIds, 50) &&
+             isStringList(data.highlights, 20) &&
+             isIntList(data.growthHistory, 30) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCreatorPost(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.mediaType in ['PHOTO', 'REEL'] &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 300 &&
+             data.caption is string && data.caption.size() <= 500 &&
+             isStringList(data.hashtags, 15) &&
+             data.location is string && data.location.size() <= 80 &&
+             isStringList(data.taggedUsers, 10) &&
+             data.audioTrack is string && data.audioTrack.size() <= 100 &&
+             data.qualityScore is int && data.qualityScore >= 1 && data.qualityScore <= 100 &&
+             data.viralBoost is bool &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.sharesCount is int && data.sharesCount >= 0 &&
+             data.viewsCount is int && data.viewsCount >= 0 &&
+             data.avgWatchSeconds is int && data.avgWatchSeconds >= 0 && data.avgWatchSeconds <= 600 &&
+             data.likedByPlayer is bool &&
+             data.savedByPlayer is bool &&
+             data.sponsoredBrand is string && data.sponsoredBrand.size() <= 80 &&
+             isStringList(data.sampleComments, 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCreatorStory(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.mediaType in ['PHOTO', 'VIDEO'] &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 300 &&
+             data.overlayText is string && data.overlayText.size() <= 200 &&
+             data.sticker is string && data.sticker.size() <= 60 &&
+             data.musicTrack is string && data.musicTrack.size() <= 100 &&
+             data.viewsCount is int && data.viewsCount >= 0 &&
+             data.reactionsCount is int && data.reactionsCount >= 0 &&
+             isStringList(data.replies, 20) &&
+             data.highlightTitle is string && data.highlightTitle.size() <= 40 &&
+             data.expiresAtEpochMs is int && data.expiresAtEpochMs > 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSimulatedFollower(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 40 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+             data.bio is string && data.bio.size() <= 160 &&
+             data.avatarColorHex is string && data.avatarColorHex.size() >= 4 && data.avatarColorHex.size() <= 12 &&
+             data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 4 &&
+             data.followerCount is int && data.followerCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             isStringList(data.interests, 6) &&
+             data.personality is string && data.personality.size() >= 1 && data.personality.size() <= 40 &&
+             data.activityStatus in ['ACTIVE', 'OCCASIONAL', 'NIGHT_OWL', 'POWER_FAN'] &&
+             data.engagementRatePct is int && data.engagementRatePct >= 1 && data.engagementRatePct <= 100 &&
+             data.source in ['ORGANIC', 'SANDBOX'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidChatThread(data, userId, contactId) {
+      return data.userId is string && data.userId == userId &&
+             data.contactId is string && data.contactId == contactId &&
+             data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 60 &&
+             data.contactHandle is string && data.contactHandle.size() >= 1 && data.contactHandle.size() <= 40 &&
+             data.contactRole in ['FAN', 'FRIEND', 'INFLUENCER', 'CELEBRITY', 'BRAND'] &&
+             data.relationshipLevel is int && data.relationshipLevel >= 1 && data.relationshipLevel <= 100 &&
+             data.lastMessage is string && data.lastMessage.size() <= 500 &&
+             data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 999 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.sender in ['PLAYER', 'AI'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidBrandSponsorship(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 60 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 30 &&
+             data.campaignTitle is string && data.campaignTitle.size() >= 1 && data.campaignTitle.size() <= 100 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+             data.deliverableType in ['PHOTO', 'REEL', 'STORY'] &&
+             data.requiredPosts is int && data.requiredPosts >= 1 && data.requiredPosts <= 10 &&
+             data.completedPosts is int && data.completedPosts >= 0 && data.completedPosts <= data.requiredPosts &&
+             data.rewardCoins is int && data.rewardCoins >= 0 &&
+             data.reputationBoost is int && data.reputationBoost >= 0 &&
+             data.minFollowers is int && data.minFollowers >= 0 &&
+             data.minReputation is int && data.minReputation >= 0 &&
+             data.deadlineDays is int && data.deadlineDays >= 1 && data.deadlineDays <= 30 &&
+             data.status in ['OFFERED', 'ACTIVE', 'COMPLETED', 'DECLINED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCoinTransaction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.category in ['REWARD', 'TASK', 'SPONSORSHIP', 'MILESTONE', 'SANDBOX', 'DAILY'] &&
+             data.amount is int &&
+             data.balanceAfter is int && data.balanceAfter >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAppNotification(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'MILESTONE', 'BRAND', 'CELEB', 'VIRAL'] &&
+             data.actorHandle is string && data.actorHandle.size() >= 1 && data.actorHandle.size() <= 40 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 240 &&
+             data.readFlag is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'username', 'displayName', 'bio', 'website', 'category',
+                         'avatarPreset', 'profileTheme', 'profileLayout', 'darkMode',
+                         'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
+                         'reputation', 'sandboxUnlimited', 'verifiedBadge', 'creatorBadgeTier',
+                         'totalLikes', 'totalComments', 'totalShares', 'totalReach',
+                         'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
+                         'followingIds', 'completedTaskIds', 'unlockedMilestoneIds', 'highlights',
+                         'growthHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'username', 'displayName', 'bio', 'website', 'category',
+                         'avatarPreset', 'profileTheme', 'profileLayout', 'darkMode',
+                         'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
+                         'reputation', 'sandboxUnlimited', 'verifiedBadge', 'creatorBadgeTier',
+                         'totalLikes', 'totalComments', 'totalShares', 'totalReach',
+                         'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
+                         'followingIds', 'completedTaskIds', 'unlockedMilestoneIds', 'highlights',
+                         'growthHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPlayerProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidPlayerProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Profile Customization & Theme Update
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'username', 'displayName', 'bio', 'website', 'category',
+                           'avatarPreset', 'profileTheme', 'profileLayout', 'darkMode',
+                           'verifiedBadge', 'highlights', 'updatedAt'
+                         ]) ||
+                         // Action: Gameplay Stats, Coins, Followers, Tasks & Milestones Progression
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
+                           'reputation', 'verifiedBadge', 'creatorBadgeTier',
+                           'totalLikes', 'totalComments', 'totalShares', 'totalReach',
+                           'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
+                           'followingIds', 'completedTaskIds', 'unlockedMilestoneIds',
+                           'highlights', 'growthHistory', 'updatedAt'
+                         ]) ||
+                         // Action: Sandbox Mode Unlock
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'sandboxUnlimited', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- POSTS SUBCOLLECTION ---
+      match /posts/{postId} {
+        allow get: if isOwner(userId) && isValidId(postId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaType', 'mediaKey', 'caption', 'hashtags', 'location',
+                           'taggedUsers', 'audioTrack', 'qualityScore', 'viralBoost', 'likesCount',
+                           'commentsCount', 'sharesCount', 'viewsCount', 'avgWatchSeconds',
+                           'likedByPlayer', 'savedByPlayer', 'sponsoredBrand', 'sampleComments',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaType', 'mediaKey', 'caption', 'hashtags', 'location',
+                           'taggedUsers', 'audioTrack', 'qualityScore', 'viralBoost', 'likesCount',
+                           'commentsCount', 'sharesCount', 'viewsCount', 'avgWatchSeconds',
+                           'likedByPlayer', 'savedByPlayer', 'sponsoredBrand', 'sampleComments',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCreatorPost(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(postId) &&
+                         isValidCreatorPost(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().mediaType == existing().mediaType &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Engagement / Player Interaction Update
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'likesCount', 'commentsCount', 'sharesCount', 'viewsCount',
+                             'avgWatchSeconds', 'viralBoost', 'likedByPlayer', 'savedByPlayer',
+                             'sampleComments', 'updatedAt'
+                           ]) ||
+                           // Action: Edit Caption / Location
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'caption', 'hashtags', 'location', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(postId);
+      }
+
+      // --- STORIES SUBCOLLECTION ---
+      match /stories/{storyId} {
+        allow get: if isOwner(userId) && isValidId(storyId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'mediaType', 'mediaKey', 'overlayText', 'sticker', 'musicTrack',
+                           'viewsCount', 'reactionsCount', 'replies', 'highlightTitle',
+                           'expiresAtEpochMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'mediaType', 'mediaKey', 'overlayText', 'sticker', 'musicTrack',
+                           'viewsCount', 'reactionsCount', 'replies', 'highlightTitle',
+                           'expiresAtEpochMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCreatorStory(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         isValidCreatorStory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Story Views/Replies or Highlight Pin
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'viewsCount', 'reactionsCount', 'replies', 'highlightTitle', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(storyId);
+      }
+
+      // --- SIMULATED FOLLOWERS SUBCOLLECTION ---
+      match /followers/{followerId} {
+        allow get: if isOwner(userId) && isValidId(followerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(followerId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'username', 'displayName', 'bio', 'avatarColorHex', 'avatarInitials',
+                           'followerCount', 'followingCount', 'interests', 'personality', 'activityStatus',
+                           'engagementRatePct', 'source', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'username', 'displayName', 'bio', 'avatarColorHex', 'avatarInitials',
+                           'followerCount', 'followingCount', 'interests', 'personality', 'activityStatus',
+                           'engagementRatePct', 'source', 'createdAt'
+                         ]) &&
+                         isValidSimulatedFollower(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(followerId);
+      }
+
+      // --- AI CHAT THREADS & MESSAGES SUBCOLLECTIONS ---
+      match /chats/{contactId} {
+        allow get: if isOwner(userId) && isValidId(contactId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'contactId', 'contactName', 'contactHandle', 'contactRole',
+                           'relationshipLevel', 'lastMessage', 'unreadCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'contactId', 'contactName', 'contactHandle', 'contactRole',
+                           'relationshipLevel', 'lastMessage', 'unreadCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidChatThread(incoming(), userId, contactId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         isValidChatThread(incoming(), userId, contactId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().contactId == existing().contactId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: New Message / Relationship Update / Read Marker
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'relationshipLevel', 'lastMessage', 'unreadCount', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(contactId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(contactId) && isValidId(messageId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(contactId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['userId', 'sender', 'text', 'createdAt']) &&
+                           incoming().keys().hasOnly(['userId', 'sender', 'text', 'createdAt']) &&
+                           isValidChatMessage(incoming(), userId);
+
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(contactId) && isValidId(messageId);
+        }
+      }
+
+      // --- BRAND SPONSORSHIPS SUBCOLLECTION ---
+      match /sponsorships/{dealId} {
+        allow get: if isOwner(userId) && isValidId(dealId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(dealId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'brandName', 'category', 'campaignTitle', 'description',
+                           'deliverableType', 'requiredPosts', 'completedPosts', 'rewardCoins',
+                           'reputationBoost', 'minFollowers', 'minReputation', 'deadlineDays',
+                           'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'brandName', 'category', 'campaignTitle', 'description',
+                           'deliverableType', 'requiredPosts', 'completedPosts', 'rewardCoins',
+                           'reputationBoost', 'minFollowers', 'minReputation', 'deadlineDays',
+                           'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBrandSponsorship(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(dealId) &&
+                         isValidBrandSponsorship(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         // Terminal State Locking: COMPLETED and DECLINED deals cannot be mutated
+                         existing().status in ['OFFERED', 'ACTIVE'] &&
+                         (
+                           // Action: Accept or Decline an Offer
+                           (existing().status == 'OFFERED' &&
+                            incoming().status in ['ACTIVE', 'DECLINED'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           // Action: Log Deliverable Progress / Complete Deal
+                           (existing().status == 'ACTIVE' &&
+                            incoming().status in ['ACTIVE', 'COMPLETED'] &&
+                            incoming().completedPosts >= existing().completedPosts &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['completedPosts', 'status', 'updatedAt']))
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(dealId);
+      }
+
+      // --- COIN TRANSACTIONS LEDGER ---
+      match /transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(txId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'category', 'amount', 'balanceAfter', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'category', 'amount', 'balanceAfter', 'createdAt']) &&
+                         isValidCoinTransaction(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(txId);
+      }
+
+      // --- NOTIFICATIONS SUBCOLLECTION ---
+      match /notifications/{notifId} {
+        allow get: if isOwner(userId) && isValidId(notifId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(notifId) &&
+                         incoming().keys().hasAll(['userId', 'type', 'actorHandle', 'message', 'readFlag', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'type', 'actorHandle', 'message', 'readFlag', 'createdAt']) &&
+                         isValidAppNotification(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(notifId) &&
+                         isValidAppNotification(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readFlag']);
+
+        allow delete: if isOwner(userId) && isValidId(notifId);
+      }
+    }
+  }
+}

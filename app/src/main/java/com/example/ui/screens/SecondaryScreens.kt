@@ -29,12 +29,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,6 +67,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +91,7 @@ import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
 import com.example.model.SimulatedFollower
 import com.example.ui.components.CreatorAvatar
+import com.example.ui.components.ExoReelPlayer
 import com.example.ui.components.FictionalSimulationBadge
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.VerifiedBadgeIcon
@@ -91,6 +101,7 @@ import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.profileThemeGradient
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // --- 1. FOLLOWERS & FOLLOWING BROWSER ---
 
@@ -291,9 +302,14 @@ fun PersonaProfileScreen(
     onBack: () -> Unit,
     onToggleFollow: () -> Unit,
     onSendDm: () -> Unit,
-    onOpenStory: () -> Unit
+    onOpenStory: () -> Unit,
+    onStartVoiceCall: () -> Unit = {},
+    onStartVideoCall: () -> Unit = {},
+    onBlockAccount: (String, String) -> Unit = { _, _ -> },
+    onReportAccount: (String, String) -> Unit = { _, _ -> }
 ) {
     val isFollowing = persona.id in playerProfile.followingIds
+    val isBlocked = persona.id in playerProfile.blockedAccountIds
     val collabUnlocked = playerProfile.followerCount >= persona.collabMinFollowers
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -310,6 +326,24 @@ fun PersonaProfileScreen(
             navigationIcon = {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("persona_profile_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            },
+            actions = {
+                IconButton(
+                    onClick = { onReportAccount(persona.id, "Inappropriate profile") },
+                    modifier = Modifier.testTag("persona_report_button")
+                ) {
+                    Icon(Icons.Default.Flag, contentDescription = "Report account")
+                }
+                IconButton(
+                    onClick = { onBlockAccount(persona.id, persona.handle) },
+                    modifier = Modifier.testTag("persona_block_button")
+                ) {
+                    Icon(
+                        Icons.Default.Block,
+                        contentDescription = if (isBlocked) "Unblock account" else "Block account",
+                        tint = if (isBlocked) BrandCoral else MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         )
@@ -402,6 +436,26 @@ fun PersonaProfileScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("AI DM", color = Color.White, fontWeight = FontWeight.Bold)
                     }
+                    Surface(
+                        onClick = onStartVoiceCall,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(46.dp).testTag("persona_voice_call_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Call, contentDescription = "Voice Call ${persona.name}", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Surface(
+                        onClick = onStartVideoCall,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(46.dp).testTag("persona_video_call_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Video Call ${persona.name}", modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
 
@@ -455,223 +509,16 @@ fun PersonaProfileScreen(
     }
 }
 
-// --- 3. FULL-SCREEN STORY VIEWER ---
-
-@Composable
-fun StoryViewerScreen(
-    handle: String,
-    initials: String,
-    avatarColorHex: String,
-    mediaKey: String,
-    overlayText: String,
-    sticker: String,
-    musicTrack: String,
-    viewsCount: Long,
-    reactionsCount: Long,
-    replies: List<String>,
-    ownStoryId: String?,
-    highlightTitle: String,
-    onClose: () -> Unit,
-    onPinToHighlight: ((String, String) -> Unit)? = null
-) {
-    var progress by remember { mutableFloatStateOf(0f) }
-    var highlightDraft by remember { mutableStateOf(highlightTitle.ifBlank { "Moments" }) }
-    var showHighlightBox by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        while (progress < 1f) {
-            delay(75L)
-            progress = (progress + 0.01f).coerceAtMost(1f)
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-    ) {
-        MediaArtwork(
-            mediaKey = mediaKey,
-            contentDescription = overlayText,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0x99000000),
-                        0.4f to Color.Transparent,
-                        1f to Color(0xDD000000)
-                    )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(16.dp)
-                .align(Alignment.TopCenter),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = Color.White,
-                trackColor = Color(0x55FFFFFF),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(50))
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CreatorAvatar(initials = initials, colorHex = avatarColorHex, size = 36.dp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text("@$handle", color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (musicTrack.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.MusicNote, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(13.dp))
-                                Text(musicTrack, color = Color(0xFFE0E0F0), style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
-                IconButton(onClick = onClose, modifier = Modifier.testTag("story_close_button")) {
-                    Icon(Icons.Default.Close, contentDescription = "Close story", tint = Color.White)
-                }
-            }
-        }
-
-        // Center Text & Sticker
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (sticker.isNotBlank()) {
-                Surface(color = BrandCoral, shape = RoundedCornerShape(50)) {
-                    Text(
-                        text = sticker,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-            }
-            if (overlayText.isNotBlank()) {
-                Surface(color = Color(0xAA000000), shape = RoundedCornerShape(14.dp)) {
-                    Text(
-                        text = overlayText,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
-                }
-            }
-        }
-
-        // Bottom Metrics, Replies & Highlight Pin
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("${formatCompactCount(viewsCount)} views", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.Favorite, contentDescription = null, tint = BrandCoral, modifier = Modifier.size(18.dp))
-                        Text("${formatCompactCount(reactionsCount)} reactions", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-                if (ownStoryId != null && onPinToHighlight != null) {
-                    Button(
-                        onClick = { showHighlightBox = !showHighlightBox },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandAmber),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("story_highlight_toggle")
-                    ) {
-                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Highlight", color = Color.Black, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            if (showHighlightBox && ownStoryId != null && onPinToHighlight != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = highlightDraft,
-                        onValueChange = { highlightDraft = it.take(30) },
-                        label = { Text("Highlight Name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            onPinToHighlight(ownStoryId, highlightDraft)
-                            showHighlightBox = false
-                        }
-                    ) {
-                        Text("Pin")
-                    }
-                }
-            }
-
-            if (replies.isNotEmpty()) {
-                Surface(color = Color(0x8814141F), shape = RoundedCornerShape(14.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text("Story Replies", color = BrandAmber, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        replies.take(3).forEach { entry ->
-                            val parts = entry.split("|", limit = 2)
-                            Text(
-                                text = "@${parts.getOrElse(0) { "fan" }}: ${parts.getOrElse(1) { entry }}",
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// --- 4. NOTIFICATIONS ACTIVITY SCREEN ---
+// --- 3. NOTIFICATIONS ACTIVITY SCREEN ---
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(
     notifications: List<AppNotification>,
     onBack: () -> Unit,
-    onMarkRead: () -> Unit
+    onMarkRead: () -> Unit,
+    onOpenNotificationSettings: () -> Unit = {},
+    onOpenNotificationTarget: (AppNotification) -> Unit = {}
 ) {
     LaunchedEffect(notifications.size) {
         onMarkRead()
@@ -683,6 +530,14 @@ fun NotificationsScreen(
             navigationIcon = {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("notifications_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            },
+            actions = {
+                IconButton(
+                    onClick = onOpenNotificationSettings,
+                    modifier = Modifier.testTag("notifications_open_settings")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = "Notification Settings")
                 }
             }
         )
@@ -706,7 +561,10 @@ fun NotificationsScreen(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (!n.readFlag) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenNotificationTarget(n) }
+                            .testTag("notif_item_${n.id.ifBlank { "row" }}")
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -716,7 +574,7 @@ fun NotificationsScreen(
                             CreatorAvatar(initials = n.actorHandle.take(2), size = 40.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "@${n.actorHandle}",
+                                    text = n.title.ifBlank { "@${n.actorHandle}" },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -757,7 +615,8 @@ fun EditProfileAndPreviewScreen(
         avatarPreset: String,
         profileTheme: String,
         profileLayout: String,
-        verifiedBadge: Boolean
+        verifiedBadge: Boolean,
+        coverBannerPreset: String
     ) -> Unit
 ) {
     var selectedTab by remember(startInPreview) { mutableIntStateOf(if (startInPreview) 1 else 0) }
@@ -767,16 +626,29 @@ fun EditProfileAndPreviewScreen(
     var website by remember(profile.website) { mutableStateOf(profile.website) }
     var category by remember(profile.category) { mutableStateOf(profile.category) }
     var avatarPreset by remember(profile.avatarPreset) { mutableStateOf(profile.avatarPreset) }
+    var coverBannerPreset by remember(profile.coverBannerPreset) { mutableStateOf(profile.coverBannerPreset) }
     var profileTheme by remember(profile.profileTheme) { mutableStateOf(profile.profileTheme) }
     var profileLayout by remember(profile.profileLayout) { mutableStateOf(profile.profileLayout) }
     var verifiedBadge by remember(profile.verifiedBadge) { mutableStateOf(profile.verifiedBadge) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            avatarPreset = copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+            scope.launch {
+                avatarPreset = copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+            }
+        }
+    }
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                coverBannerPreset = copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+            }
         }
     }
 
@@ -904,7 +776,41 @@ fun EditProfileAndPreviewScreen(
 
                 item(key = "theme_and_layout") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Profile Theme Banner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Profile Cover Banner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Upload Cover")
+                            }
+                            if (coverBannerPreset.isNotBlank()) {
+                                OutlinedButton(onClick = { coverBannerPreset = "" }) {
+                                    Text("Use Gradient")
+                                }
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(CURATED_MEDIA_PRESETS, key = { "cover_${it.key}" }) { preset ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 46.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .border(
+                                            width = if (coverBannerPreset == preset.key) 2.5.dp else 1.dp,
+                                            color = if (coverBannerPreset == preset.key) BrandAmber else MaterialTheme.colorScheme.outline,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { coverBannerPreset = preset.key }
+                                ) {
+                                    MediaArtwork(preset.key, preset.label, Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                        Text("Profile Theme Gradient", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(themes) { t ->
                                 FilterChip(
@@ -968,7 +874,8 @@ fun EditProfileAndPreviewScreen(
                                 avatarPreset,
                                 profileTheme,
                                 profileLayout,
-                                verifiedBadge
+                                verifiedBadge,
+                                coverBannerPreset
                             )
                             onBack()
                         },

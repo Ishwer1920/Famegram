@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,8 +17,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -30,9 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -49,10 +54,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
+import com.example.engine.CelebrityCatalog
 import com.example.engine.MilestoneAndTaskCatalog
+import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.model.BrandSponsorship
+import com.example.model.ChatThread
 import com.example.model.CreatorPost
+import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
+import com.example.ui.components.CreatorAvatar
+import com.example.ui.components.CreatorCredCircularGauge
 import com.example.ui.components.EngagementBarChart
 import com.example.ui.components.FollowerGrowthChart
 import com.example.ui.components.MediaArtwork
@@ -60,7 +71,9 @@ import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoinGold
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
+import com.example.ui.theme.BrandViolet
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,15 +82,27 @@ fun CreatorDashboardScreen(
     profile: PlayerProfile,
     posts: List<CreatorPost>,
     sponsorships: List<BrandSponsorship>,
+    chatThreads: List<ChatThread> = emptyList(),
     onBack: () -> Unit,
     onAcceptDeal: (BrandSponsorship) -> Unit,
     onDeclineDeal: (BrandSponsorship) -> Unit,
-    onRefreshOffers: () -> Unit
+    onRefreshOffers: () -> Unit,
+    onOpenChat: (DirectoryPersona) -> Unit = {},
+    onOpenCollaborations: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Sponsorships, 2=Milestones
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
     var weeklyPeriod by remember { mutableStateOf(true) }
 
     val totalInteractions = profile.totalLikes + profile.totalComments + profile.totalShares
+    val totalSaves = remember(posts) { posts.sumOf { it.savesCount } }
+    val avgWatchSec = remember(posts) {
+        val reels = posts.filter { it.mediaType == "REEL" }
+        if (reels.isEmpty()) 0L else reels.sumOf { it.avgWatchSeconds } / reels.size
+    }
+    val avgCompletion = remember(posts) {
+        val reels = posts.filter { it.mediaType == "REEL" }
+        if (reels.isEmpty()) 0L else reels.sumOf { it.completionRatePct } / reels.size
+    }
     val engagementRate = remember(profile.followerCount, totalInteractions, profile.totalReach) {
         val denom = profile.followerCount.coerceAtLeast(profile.totalReach).coerceAtLeast(1L)
         ((totalInteractions.toDouble() / denom.toDouble()) * 100.0).coerceIn(0.0, 99.9)
@@ -92,6 +117,9 @@ fun CreatorDashboardScreen(
             profile.followerCount
         }
     }
+    val demographics = remember(profile.category, profile.followerCount) {
+        QuotaAndLoyaltyEngine.computeAudienceDemographics(profile.category, profile.followerCount)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -100,10 +128,24 @@ fun CreatorDashboardScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("dashboard_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
+            },
+            actions = {
+                OutlinedButton(
+                    onClick = onOpenCollaborations,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .height(34.dp)
+                        .testTag("dashboard_open_collabs")
+                ) {
+                    Icon(Icons.Default.Handshake, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Collabs", style = MaterialTheme.typography.labelMedium)
+                }
             }
         )
 
-        TabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
@@ -113,12 +155,18 @@ fun CreatorDashboardScreen(
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Brand Deals") },
-                modifier = Modifier.testTag("dash_tab_sponsorships")
+                text = { Text("Loyalty") },
+                modifier = Modifier.testTag("dash_tab_loyalty")
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
+                text = { Text("Brand Deals") },
+                modifier = Modifier.testTag("dash_tab_sponsorships")
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
                 text = { Text("Milestones") },
                 modifier = Modifier.testTag("dash_tab_milestones")
             )
@@ -138,7 +186,7 @@ fun CreatorDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Audience Insights",
+                                text = "Creator Insights",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -155,6 +203,25 @@ fun CreatorDashboardScreen(
                                 )
                             }
                         }
+                    }
+
+                    // Reference-inspired luminous Creator Cred circular progress ring
+                    item(key = "creator_cred_ring") {
+                        val nextMs = MilestoneAndTaskCatalog.nextMilestoneFor(profile.followerCount)
+                        val credPoints = (profile.reputation * 10L + profile.followerCount / 25L + posts.size * 45L).coerceAtLeast(10L)
+                        val ringProgress = if (nextMs != null && nextMs.requiredFollowers > 0L) {
+                            (profile.followerCount.toFloat() / nextMs.requiredFollowers.toFloat()).coerceIn(0.08f, 1f)
+                        } else {
+                            1f
+                        }
+                        CreatorCredCircularGauge(
+                            primaryValueText = formatCompactCount(credPoints),
+                            primaryLabel = "Creator Cred",
+                            badgePillText = nextMs?.let { formatCompactCount(it.requiredFollowers) } ?: "MAX",
+                            progress = ringProgress,
+                            headline = "Your Influence Score",
+                            subtitle = "Amplify your reach, publish authentic posts, reels & live streams to unlock ${nextMs?.title ?: "Global Legend"} status."
+                        )
                     }
 
                     // Growth Line Chart Card
@@ -207,21 +274,90 @@ fun CreatorDashboardScreen(
                         }
                     }
 
-                    // Core KPI Grid
+                    // Expanded KPI Grid (Impressions, Saves, Watch Time, Completion Rate)
                     item(key = "kpi_grid") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AnalyticsKpiCard("Total Reach", formatCompactCount(profile.totalReach), Modifier.weight(1f))
-                                AnalyticsKpiCard("Engagement Rate", String.format(Locale.US, "%.1f%%", engagementRate), Modifier.weight(1f))
+                                AnalyticsKpiCard("Impressions", formatCompactCount(profile.totalReach), Modifier.weight(1f))
+                                AnalyticsKpiCard("Engagement", String.format(Locale.US, "%.1f%%", engagementRate), Modifier.weight(1f))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AnalyticsKpiCard("Total Likes", formatCompactCount(profile.totalLikes), Modifier.weight(1f))
                                 AnalyticsKpiCard("Comments", formatCompactCount(profile.totalComments), Modifier.weight(1f))
-                                AnalyticsKpiCard("Shares", formatCompactCount(profile.totalShares), Modifier.weight(1f))
+                                AnalyticsKpiCard("Saves", formatCompactCount(totalSaves), Modifier.weight(1f))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AnalyticsKpiCard("Reel Views", formatCompactCount(profile.totalReelViews), Modifier.weight(1f))
+                                AnalyticsKpiCard("Avg Watch", "${avgWatchSec}s", Modifier.weight(1f))
+                                AnalyticsKpiCard("Completion", "${avgCompletion}%", Modifier.weight(1f))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AnalyticsKpiCard("Story Views", formatCompactCount(profile.totalStoryViews), Modifier.weight(1f))
+                                AnalyticsKpiCard("Shares", formatCompactCount(profile.totalShares), Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Best Posting Time Recommendation Card
+                    item(key = "best_posting_time") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Default.AccessTime, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(28.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Best Posting Window", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Peak simulated audience activity for ${profile.category.ifBlank { "Creators" }} is 7:00 PM – 9:30 PM IST. Reels with trending audio earn up to 2.4x reach.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Simulated Audience Demographics Card
+                    item(key = "audience_demographics") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Simulated Audience Demographics",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Age Breakdown",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                demographics.ageGroups.forEach { (bucket, pct) ->
+                                    DemographicBarRow(label = bucket, pct = pct, barColor = BrandAmber)
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Top Regions",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandViolet,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                demographics.topRegions.forEach { (region, pct) ->
+                                    DemographicBarRow(label = region, pct = pct, barColor = BrandViolet)
+                                }
                             }
                         }
                     }
@@ -296,7 +432,7 @@ fun CreatorDashboardScreen(
                                             )
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
-                                                text = "${formatCompactCount(bestPost.likesCount)} likes • ${formatCompactCount(bestPost.viewsCount)} views • Quality ${bestPost.qualityScore}",
+                                                text = "${formatCompactCount(bestPost.likesCount)} likes • ${formatCompactCount(bestPost.viewsCount)} views • ${formatCompactCount(bestPost.savesCount)} saves",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = BrandCoral
                                             )
@@ -316,6 +452,143 @@ fun CreatorDashboardScreen(
             }
 
             1 -> {
+                // Relationship & Loyalty Dashboard Tab
+                val sortedThreads = remember(chatThreads) {
+                    chatThreads.sortedByDescending { it.relationshipLevel }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "loyalty_header") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "AI Relationship & Loyalty Hub",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Build lasting creator bonds from Stranger (0) to Inner Circle (85+). High loyalty unlocks collabs, shoutouts, and exclusive brand invites.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (sortedThreads.isEmpty()) {
+                        item(key = "no_loyalty_yet") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Start chatting with celebrities, rivals, best friends, or brand managers in DMs to build your loyalty network!",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(sortedThreads, key = { it.contactId }) { thread ->
+                            val persona = CelebrityCatalog.findById(thread.contactId)
+                            val tier = QuotaAndLoyaltyEngine.tierForScore(thread.relationshipLevel)
+                            val frac = (thread.relationshipLevel.toFloat() / 100f).coerceIn(0f, 1f)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (persona != null) onOpenChat(persona)
+                                    }
+                                    .testTag("loyalty_card_${thread.contactId}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CreatorAvatar(
+                                            initials = persona?.initials ?: thread.contactName.take(2),
+                                            colorHex = persona?.avatarColorHex ?: "#E8A23B",
+                                            accentHex = persona?.accentColorHex ?: "#FF6B57",
+                                            size = 46.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = thread.contactName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "@${thread.contactHandle} • ${thread.contactRole.replace("_", " ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Surface(
+                                            color = BrandGold.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Favorite, contentDescription = null, tint = BrandGold, modifier = Modifier.size(13.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "${tier.title} (${thread.relationshipLevel})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = BrandGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        color = if (thread.relationshipLevel >= 70) BrandGold else BrandAmber,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Perk: ${tier.perkSummary}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (persona != null) {
+                                            OutlinedButton(
+                                                onClick = { onOpenChat(persona) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Chat", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
                 // Brand Sponsorships Tab
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -452,6 +725,39 @@ fun CreatorDashboardScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DemographicBarRow(
+    label: String,
+    pct: Int,
+    barColor: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.width(86.dp)
+        )
+        LinearProgressIndicator(
+            progress = { (pct / 100f).coerceIn(0f, 1f) },
+            color = barColor,
+            modifier = Modifier
+                .weight(1f)
+                .height(7.dp)
+                .clip(RoundedCornerShape(50))
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "$pct%",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(38.dp)
+        )
     }
 }
 

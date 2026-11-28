@@ -144,4 +144,72 @@ class InfluencerSimEngineTest {
             assertTrue("Missing celebrity handle @$expectedHandle", expectedHandle in handles)
         }
     }
+
+    @Test
+    fun `progressive engagement waves start gently from zero and sum accurately to target`() {
+        val zeroWaves = FollowerSimulationEngine.buildProgressiveWaves(0L, steps = 12)
+        assertEquals(12, zeroWaves.size)
+        assertEquals(0L, zeroWaves.sum())
+
+        listOf(1L, 7L, 45L, 1_250L, 185_000L).forEach { target ->
+            val waves = FollowerSimulationEngine.buildProgressiveWaves(target, steps = 12)
+            assertEquals(12, waves.size)
+            assertEquals("Waves must sum exactly to target $target", target, waves.sum())
+            assertTrue("All wave increments must be non-negative", waves.all { it >= 0L })
+        }
+
+        val largeTarget = 10_000L
+        val largeWaves = FollowerSimulationEngine.buildProgressiveWaves(largeTarget, steps = 12)
+        assertTrue("First wave should start gently (<10% of target)", largeWaves.first() in 1L until 1_000L)
+        assertTrue("Mid rollout wave should peak above the opening wave", largeWaves[5] > largeWaves.first())
+    }
+
+    @Test
+    fun `long tail engagement ticks continue growing posts and stories after initial target`() {
+        val postRng = Random(99L)
+        var totalPostViews = 0L
+        var totalPostLikes = 0L
+        var totalPostComments = 0L
+        var totalPostShares = 0L
+
+        repeat(20) {
+            val tick = FollowerSimulationEngine.simulateLongTailPostTick(
+                currentFollowers = 25_000L,
+                qualityScore = 86L,
+                isReel = true,
+                viralBoost = true,
+                knownFollowerHandles = listOf("arjun.creates", "its_riya"),
+                random = postRng
+            )
+            assertTrue(tick.viewsDelta > 0L)
+            assertTrue(tick.likesDelta >= 0L)
+            assertTrue(tick.commentsDelta >= 0L)
+            assertTrue(tick.sharesDelta >= 0L)
+            totalPostViews += tick.viewsDelta
+            totalPostLikes += tick.likesDelta
+            totalPostComments += tick.commentsDelta
+            totalPostShares += tick.sharesDelta
+        }
+        assertTrue("Post views should keep increasing", totalPostViews > 0L)
+        assertTrue("Post likes should keep increasing", totalPostLikes > 0L)
+        assertTrue("Post comments should keep increasing", totalPostComments > 0L)
+        assertTrue("Post shares should keep increasing", totalPostShares > 0L)
+
+        val storyRng = Random(77L)
+        var totalStoryViews = 0L
+        var totalStoryReactions = 0L
+        repeat(20) {
+            val tick = FollowerSimulationEngine.simulateLongTailStoryTick(
+                currentFollowers = 25_000L,
+                knownFollowerHandles = listOf("arjun.creates", "its_riya"),
+                random = storyRng
+            )
+            assertTrue(tick.viewsDelta > 0L)
+            assertTrue(tick.reactionsDelta >= 0L)
+            totalStoryViews += tick.viewsDelta
+            totalStoryReactions += tick.reactionsDelta
+        }
+        assertTrue("Story views should keep increasing", totalStoryViews > 0L)
+        assertTrue("Story reactions should keep increasing", totalStoryReactions > 0L)
+    }
 }

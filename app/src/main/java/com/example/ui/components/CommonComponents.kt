@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,8 +48,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -58,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.formatCompactCount
 import com.example.core.resolvePresetDrawable
@@ -81,33 +81,25 @@ fun MediaArtwork(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
+    val context = LocalContext.current
     val presetRes = resolvePresetDrawable(mediaKey)
-    when {
-        presetRes != null -> {
-            Image(
-                painter = painterResource(id = presetRes),
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
-            )
-        }
-        mediaKey.startsWith("content://") || mediaKey.startsWith("file://") || mediaKey.startsWith("http") -> {
-            AsyncImage(
-                model = mediaKey,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
-            )
-        }
-        else -> {
-            Image(
-                painter = painterResource(id = R.drawable.img_feed_lifestyle),
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
-            )
-        }
+    val imageData: Any = when {
+        presetRes != null -> presetRes
+        mediaKey.startsWith("content://") || mediaKey.startsWith("file://") || mediaKey.startsWith("http") -> mediaKey
+        else -> R.drawable.img_feed_lifestyle
     }
+    val request = remember(context, imageData) {
+        ImageRequest.Builder(context)
+            .data(imageData)
+            .crossfade(true)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -584,3 +576,186 @@ fun SandboxUnlockedDialog(
         }
     }
 }
+
+@Composable
+fun PremiumUnlockedCelebrationDialog(
+    sourceLabel: String = "FameGram Premium Monthly",
+    onDismiss: () -> Unit
+) {
+    val scale = remember { Animatable(0.65f) }
+    LaunchedEffect(Unit) {
+        scale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF150B26),
+            modifier = Modifier
+                .fillMaxWidth()
+                .scale(scale.value)
+                .border(
+                    2.dp,
+                    Brush.linearGradient(listOf(BrandGold, BrandAmber, BrandViolet)),
+                    RoundedCornerShape(28.dp)
+                )
+                .testTag("premium_unlocked_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(BrandGold, BrandViolet))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = "FameGram Premium Unlocked",
+                        tint = Color.White,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "FAMEGRAM PREMIUM ACTIVE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = BrandGold,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Welcome to VIP Status",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "$sourceLabel is now active on your account. Enjoy unlimited AI DMs, posts, stories, likes, comments, VIP creator badges, and priority AI conversations.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFD5C8EB),
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BrandGold,
+                        contentColor = Color(0xFF1A1002)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("premium_unlocked_dismiss_button")
+                ) {
+                    Text("Explore Premium Features", fontWeight = FontWeight.Black)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FeedSkeletonLoadingView(modifier: Modifier = Modifier) {
+    val shimmerAlpha = remember { Animatable(0.35f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            shimmerAlpha.animateTo(0.85f)
+            shimmerAlpha.animateTo(0.35f)
+        }
+    }
+    val blockColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = shimmerAlpha.value)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(136.dp)
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(blockColor)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(blockColor)
+                    )
+                }
+            }
+        }
+
+        // Story tray shimmer
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            repeat(5) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(blockColor)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(48.dp)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(blockColor)
+                    )
+                }
+            }
+        }
+
+        // Feed cards shimmer
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(blockColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(blockColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(blockColor)
+                )
+            }
+        }
+    }
+}
+

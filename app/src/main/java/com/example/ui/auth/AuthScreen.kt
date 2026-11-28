@@ -3,7 +3,6 @@ package com.example.ui.auth
 import android.app.Activity
 import android.content.Context
 import android.util.Log
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,9 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -57,6 +56,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
@@ -214,6 +215,8 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
+        // Wait for the initial frame to commit to SurfaceFlinger before invoking CredentialManager IPC
+        withFrameNanos { }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -228,14 +231,27 @@ fun AuthScreen(
         )
     }
 
+    val heroBgRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_feed_studio)
+            .crossfade(true)
+            .build()
+    }
+    val emblemRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_launcher_mark)
+            .crossfade(true)
+            .build()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBackground)
     ) {
-        // Editorial creator studio hero artwork background
-        Image(
-            painter = painterResource(id = R.drawable.img_feed_studio),
+        // Editorial creator studio hero artwork background (decoded asynchronously off UI thread)
+        AsyncImage(
+            model = heroBgRequest,
             contentDescription = "Creator studio background",
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -309,8 +325,8 @@ fun AuthScreen(
                         .background(Color(0xFF120F1C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_launcher_mark),
+                    AsyncImage(
+                        model = emblemRequest,
                         contentDescription = "FameGram emblem",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -349,7 +365,7 @@ fun AuthScreen(
                         modifier = Modifier.weight(1f)
                     )
                     FeaturePill(
-                        icon = Icons.Default.TrendingUp,
+                        icon = Icons.AutoMirrored.Filled.TrendingUp,
                         label = "Live Analytics",
                         tint = BrandAmber,
                         modifier = Modifier.weight(1f)

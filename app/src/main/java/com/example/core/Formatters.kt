@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Log
 import com.example.R
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -13,21 +15,29 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
-fun copyPickedImageToAppStorage(context: Context, sourceUri: Uri): String? {
-    return try {
+suspend fun copyPickedMediaToAppStorage(
+    context: Context,
+    sourceUri: Uri,
+    extension: String = "jpg"
+): String? = withContext(Dispatchers.IO) {
+    try {
+        val safeExt = extension.lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "jpg" }
         val mediaDir = File(context.filesDir, "creator_media").apply { mkdirs() }
-        val targetFile = File(mediaDir, "media_${UUID.randomUUID().toString().take(12)}.jpg")
+        val targetFile = File(mediaDir, "media_${UUID.randomUUID().toString().take(12)}.$safeExt")
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
             targetFile.outputStream().use { output ->
                 input.copyTo(output)
             }
-        } ?: return null
+        } ?: return@withContext null
         "file://${targetFile.absolutePath}"
     } catch (e: Exception) {
         Log.w("Formatters", "Failed to persist picked media URI: ${e.message}")
         null
     }
 }
+
+suspend fun copyPickedImageToAppStorage(context: Context, sourceUri: Uri): String? =
+    copyPickedMediaToAppStorage(context, sourceUri, "jpg")
 
 fun formatCompactCount(count: Long): String {
     val value = abs(count)
@@ -44,6 +54,11 @@ fun formatCompactCount(count: Long): String {
 
 fun formatExactNumber(count: Long): String {
     return NumberFormat.getNumberInstance(Locale.US).format(count)
+}
+
+fun formatClockTime(timestamp: Timestamp?): String {
+    val date = timestamp?.toDate() ?: Date()
+    return SimpleDateFormat("h:mm a", Locale.US).format(date).lowercase()
 }
 
 fun formatRelativeTime(timestamp: Timestamp?): String {

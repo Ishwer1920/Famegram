@@ -1,0 +1,733 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.core.formatCompactCount
+import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandCoral
+import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandGold
+import com.example.ui.theme.BrandLiveRed
+import com.example.ui.theme.BrandViolet
+import com.example.ui.theme.GlassBorderDark
+import com.example.ui.theme.GlassPanelDark
+import com.example.ui.theme.GlassPanelElevated
+import com.example.ui.theme.GlassPillDark
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Reusable translucent glass pill surface with crisp hairline border matching the editorial reference UI.
+ */
+@Composable
+fun GlassPillSurface(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(28.dp),
+    containerColor: Color = GlassPanelDark,
+    borderColor: Color = GlassBorderDark,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = 8.dp,
+        content = content
+    )
+}
+
+/**
+ * Circular translucent glass button (minimum 48.dp touch target for Android accessibility).
+ */
+@Composable
+fun GlassCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    active: Boolean = false,
+    activeTint: Color = Color(0xFF101014),
+    activeBackground: Color = Color(0xFFF5F4F0),
+    inactiveTint: Color = Color.White,
+    inactiveBackground: Color = GlassPanelElevated,
+    badgeCount: Int = 0
+) {
+    Box(modifier = modifier) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = if (active) activeBackground else inactiveBackground,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (active) activeBackground else GlassBorderDark
+            ),
+            shadowElevation = if (active) 10.dp else 4.dp,
+            modifier = Modifier.size(size)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (active) activeTint else inactiveTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        if (badgeCount > 0) {
+            Surface(
+                shape = CircleShape,
+                color = BrandLiveRed,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+            ) {
+                Text(
+                    text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Cinematic Live status badge ("LIVE" pill) styled directly after the attached design reference.
+ */
+@Composable
+fun LiveBadgePill(
+    text: String = "LIVE",
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = BrandLiveRed
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+        }
+    }
+}
+
+/**
+ * Animated multi-bar audio waveform used in Voice & Video Calls and Voice Messages (matching reference UI).
+ */
+@Composable
+fun LiveAudioWaveformIndicator(
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+    barColor: Color = Color.White,
+    barCount: Int = 9
+) {
+    val transition = rememberInfiniteTransition(label = "audio_wave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until barCount) {
+            val weight = if (isActive) {
+                val raw = sin(phase + i * 0.85f)
+                0.28f + 0.72f * ((raw + 1f) / 2f)
+            } else {
+                0.22f
+            }
+            val barHeight = (6f + 22f * weight).dp
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(barHeight)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(barColor.copy(alpha = if (isActive) 0.92f else 0.35f))
+            )
+        }
+    }
+}
+
+/**
+ * Reference-inspired luminous circular Cred / Creator Score / Milestone Progress Ring Gauge
+ * (styled directly after the "Your cred / 1,080 Points" circular arc card in the reference image).
+ */
+@Composable
+fun CreatorCredCircularGauge(
+    primaryValueText: String,
+    primaryLabel: String,
+    badgePillText: String,
+    progress: Float,
+    headline: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    val clampedProgress = progress.coerceIn(0.05f, 1f)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = Color(0xFF141419),
+        border = BorderStroke(1.dp, GlassBorderDark)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier.size(210.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 15.dp.toPx()
+                    val diameter = size.minDimension - strokePx
+                    val topLeft = Offset(
+                        (size.width - diameter) / 2f,
+                        (size.height - diameter) / 2f
+                    )
+                    val arcSize = Size(diameter, diameter)
+
+                    // Background track ring
+                    drawArc(
+                        color = Color(0xFF262630),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+
+                    // Luminous sand-gold to violet progress arc
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color(0xFF8B5CF6),
+                                Color(0xFFE1749C),
+                                Color(0xFFF5B762),
+                                Color(0xFFFFE49E),
+                                Color(0xFF8B5CF6)
+                            )
+                        ),
+                        startAngle = -90f,
+                        sweepAngle = 360f * clampedProgress,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+
+                    // Endpoint luminous dot
+                    val angleRad = ((-90f + 360f * clampedProgress) * PI / 180.0)
+                    val radius = diameter / 2f
+                    val endX = size.width / 2f + (radius * cos(angleRad)).toFloat()
+                    val endY = size.height / 2f + (radius * sin(angleRad)).toFloat()
+                    drawCircle(
+                        color = Color.White,
+                        radius = 6.dp.toPx(),
+                        center = Offset(endX, endY)
+                    )
+                }
+
+                // Floating milestone target pill on upper-left of ring
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFFF5F4F0),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = 8.dp, y = 44.dp)
+                ) {
+                    Text(
+                        text = badgePillText,
+                        color = Color(0xFF141419),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = primaryValueText,
+                        color = Color.White,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp
+                    )
+                    Text(
+                        text = primaryLabel,
+                        color = Color(0xFF9C9AA6),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = headline,
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                color = Color(0xFF9C9AA6),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+/**
+ * Staggered layered visual collage preview inspired by the "Posts / My stories" screen in the reference image.
+ */
+@Composable
+fun StaggeredEditorialCollage(
+    items: List<Pair<String, String>>, // mediaKey to label
+    onItemClick: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (items.size < 3) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(226.dp)
+    ) {
+        // Left back card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, GlassBorderDark),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = 4.dp, y = 16.dp)
+                .rotate(-5f)
+                .size(width = 122.dp, height = 164.dp)
+                .clickable { onItemClick(0) }
+        ) {
+            Box {
+                MediaArtwork(
+                    mediaKey = items[0].first,
+                    contentDescription = items[0].second,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000))))
+                )
+                Text(
+                    text = items[0].second,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                )
+            }
+        }
+
+        // Right back card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, GlassBorderDark),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .offset(x = (-4).dp, y = 14.dp)
+                .rotate(5f)
+                .size(width = 122.dp, height = 164.dp)
+                .clickable { onItemClick(2) }
+        ) {
+            Box {
+                MediaArtwork(
+                    mediaKey = items[2].first,
+                    contentDescription = items[2].second,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000))))
+                )
+                Text(
+                    text = items[2].second,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                )
+            }
+        }
+
+        // Hero centered foreground card
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.2.dp, Color(0x38FFFFFF)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(width = 156.dp, height = 204.dp)
+                .clickable { onItemClick(1) }
+        ) {
+            Box {
+                MediaArtwork(
+                    mediaKey = items[1].first,
+                    contentDescription = items[1].second,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "Featured",
+                        color = BrandAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = items[1].second,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Modern Creation Menu bottom sheet opened from the floating circular '+' orb.
+ * Provides direct entry to all 6 creation modes:
+ * Upload Image, Record Video, Create Reel, Create Story, Go Live, Schedule Post.
+ */
+enum class CreateMenuOption(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accent: Color,
+    val testTagId: String
+) {
+    UPLOAD_IMAGE("Upload Image", "Multi-photo carousel, filters & edits", Icons.Default.CameraAlt, BrandAmber, "create_menu_image"),
+    RECORD_VIDEO("Upload / Record Video", "Trim clip, cover frame & captions", Icons.Default.Videocam, Color(0xFF60A5FA), "create_menu_video"),
+    CREATE_REEL("Create Reel", "Vertical short video + audio & text", Icons.Default.Movie, BrandViolet, "create_menu_reel"),
+    CREATE_STORY("Create 24h Story", "Polls, questions, countdown & stickers", Icons.Default.AutoAwesome, BrandEmerald, "create_menu_story"),
+    GO_LIVE("Go Live", "Real CameraX stream, live chat & guests", Icons.Default.LiveTv, BrandLiveRed, "create_menu_live"),
+    SCHEDULE_POST("Schedule Post", "Queue a drop on your real-world clock", Icons.Default.Schedule, BrandCoral, "create_menu_schedule")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModernCreateMenuSheet(
+    onDismiss: () -> Unit,
+    onSelectOption: (CreateMenuOption) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF141419),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Create Studio",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = "Choose how you want to share with your FameGram audience",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF9C9AA6)
+            )
+
+            // 2-column grid of rounded editorial glass creation tiles
+            val rows = CreateMenuOption.entries.chunked(2)
+            rows.forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pair.forEach { option ->
+                        Surface(
+                            onClick = {
+                                onDismiss()
+                                onSelectOption(option)
+                            },
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0xFF1E1E26),
+                            border = BorderStroke(
+                                1.dp,
+                                if (option == CreateMenuOption.GO_LIVE) BrandLiveRed.copy(alpha = 0.55f) else GlassBorderDark
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag(option.testTagId)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = option.accent.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = option.icon,
+                                            contentDescription = option.title,
+                                            tint = option.accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = option.title,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = option.subtitle,
+                                    color = Color(0xFF9C9AA6),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+/**
+ * Floating translucent circular bottom navigation cluster directly inspired by the attached UI reference.
+ * Respects WindowInsets.navigationBars cleanly with generous 48.dp+ touch targets.
+ */
+@Composable
+fun FloatingEditorialBottomDock(
+    items: List<Triple<String, ImageVector, Boolean>>, // route, icon, selected
+    onSelectRoute: (String) -> Unit,
+    onOpenCreateMenu: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        GlassPillSurface(
+            shape = RoundedCornerShape(34.dp),
+            containerColor = GlassPillDark,
+            borderColor = GlassBorderDark
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEachIndexed { idx, (route, icon, selected) ->
+                    if (idx == 2) {
+                        // Central luminous Create '+' circular button opening the Modern Create Menu
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .shadow(12.dp, CircleShape, ambientColor = BrandAmber, spotColor = BrandGold)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFFFFE5A3), BrandAmber, Color(0xFFE58C5A))
+                                    )
+                                )
+                                .clickable(onClick = onOpenCreateMenu)
+                                .testTag("nav_create_orb"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "Open Create Studio Menu",
+                                tint = Color(0xFF141008),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    GlassCircleButton(
+                        icon = icon,
+                        contentDescription = route.replaceFirstChar { it.uppercase() },
+                        onClick = { onSelectRoute(route) },
+                        size = 48.dp,
+                        active = selected,
+                        activeBackground = Color(0xFFF5F4F0),
+                        activeTint = Color(0xFF101014),
+                        inactiveBackground = Color(0x40FFFFFF).copy(alpha = 0.08f),
+                        inactiveTint = Color(0xFFD6D4DC),
+                        modifier = Modifier.testTag("nav_$route")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact viewer / engagement pill (e.g. "2 ✋", "37 👁") matching the live stream bottom bar in the reference image.
+ */
+@Composable
+fun GlassMetricPill(
+    icon: ImageVector,
+    count: Long,
+    contentDescription: String,
+    onClick: (() -> Unit)? = null,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = { onClick?.invoke() },
+        enabled = onClick != null,
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xB818181F),
+        border = BorderStroke(1.dp, GlassBorderDark),
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text(
+                text = formatCompactCount(count),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}

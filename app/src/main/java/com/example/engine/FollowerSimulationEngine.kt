@@ -435,4 +435,148 @@ object FollowerSimulationEngine {
             "$handle|$comment"
         }
     }
+
+    /**
+     * Splits a target count into realistic social-media S-curve waves (slow start,
+     * momentum surge, smooth finish) whose sum is guaranteed to equal [total].
+     */
+    fun buildProgressiveWaves(total: Long, steps: Int = 12): List<Long> {
+        val safeSteps = steps.coerceAtLeast(1)
+        if (total <= 0L) return List(safeSteps) { 0L }
+
+        val baseWeights = listOf(0.02, 0.04, 0.07, 0.11, 0.14, 0.15, 0.13, 0.11, 0.09, 0.06, 0.05, 0.03)
+        val weights = if (safeSteps == baseWeights.size) {
+            baseWeights
+        } else {
+            List(safeSteps) { idx ->
+                val t = (idx + 0.5) / safeSteps.toDouble()
+                // Bell-shaped organic velocity curve peaking around 45% through rollout
+                val peak = 0.45
+                val spread = 0.28
+                kotlin.math.exp(-((t - peak) * (t - peak)) / (2.0 * spread * spread))
+            }
+        }
+        val weightSum = weights.sum().coerceAtLeast(0.0001)
+        val result = LongArray(safeSteps)
+        var assigned = 0L
+        var cumulativeWeight = 0.0
+
+        for (i in 0 until safeSteps) {
+            cumulativeWeight += weights[i]
+            val targetCumulative = if (i == safeSteps - 1) {
+                total
+            } else {
+                ((cumulativeWeight / weightSum) * total.toDouble()).roundToLong().coerceIn(assigned, total)
+            }
+            val delta = (targetCumulative - assigned).coerceAtLeast(0L)
+            result[i] = delta
+            assigned += delta
+        }
+        return result.toList()
+    }
+
+    data class PostLongTailDelta(
+        val viewsDelta: Long,
+        val likesDelta: Long,
+        val commentsDelta: Long,
+        val sharesDelta: Long,
+        val newComment: String?
+    )
+
+    data class StoryLongTailDelta(
+        val viewsDelta: Long,
+        val reactionsDelta: Long,
+        val newReply: String?
+    )
+
+    /**
+     * Ongoing organic growth tick applied after a post reaches its initial rollout target
+     * so views, likes, comments, and shares keep increasing naturally over time.
+     */
+    fun simulateLongTailPostTick(
+        currentFollowers: Long,
+        qualityScore: Long,
+        isReel: Boolean,
+        viralBoost: Boolean,
+        knownFollowerHandles: List<String>,
+        random: Random = Random.Default
+    ): PostLongTailDelta {
+        val scale = max(1L, (currentFollowers / 2_500L))
+        val qualityBoost = if (qualityScore >= 80L) 1.4 else 1.0
+        val viralFactor = if (viralBoost) 2.2 else 1.0
+        val reelFactor = if (isReel) 1.8 else 1.0
+
+        val baseViews = (random.nextLong(2L, 9L) * scale * qualityBoost * viralFactor * reelFactor)
+            .roundToLong()
+            .coerceIn(1L, 12_000L)
+        val likesDelta = max(
+            if (random.nextDouble() < 0.72) 1L else 0L,
+            (baseViews * random.nextDouble(0.04, 0.14)).roundToLong()
+        ).coerceAtMost(baseViews)
+
+        val commentsDelta = if (likesDelta >= 3L && random.nextDouble() < 0.38) {
+            max(1L, (likesDelta * random.nextDouble(0.03, 0.08)).roundToLong()).coerceAtMost(25L)
+        } else if (random.nextDouble() < 0.16) {
+            1L
+        } else {
+            0L
+        }
+
+        val sharesDelta = if (likesDelta >= 2L && random.nextDouble() < 0.34) {
+            max(1L, (likesDelta * random.nextDouble(0.02, 0.07)).roundToLong()).coerceAtMost(20L)
+        } else if (random.nextDouble() < 0.14) {
+            1L
+        } else {
+            0L
+        }
+
+        val newComment = if (commentsDelta > 0L) {
+            buildSampleComments(knownFollowerHandles, random, count = 1).firstOrNull()
+        } else {
+            null
+        }
+
+        return PostLongTailDelta(
+            viewsDelta = baseViews,
+            likesDelta = likesDelta,
+            commentsDelta = commentsDelta,
+            sharesDelta = sharesDelta,
+            newComment = newComment
+        )
+    }
+
+    /**
+     * Ongoing organic growth tick applied to active unexpired 24h stories after their
+     * initial rollout target is reached.
+     */
+    fun simulateLongTailStoryTick(
+        currentFollowers: Long,
+        knownFollowerHandles: List<String>,
+        random: Random = Random.Default
+    ): StoryLongTailDelta {
+        val scale = max(1L, currentFollowers / 3_500L)
+        val viewsDelta = (random.nextLong(1L, 6L) * scale).coerceIn(1L, 4_000L)
+        val reactionsDelta = if (random.nextDouble() < 0.55) {
+            max(1L, (viewsDelta * random.nextDouble(0.08, 0.22)).roundToLong()).coerceAtMost(viewsDelta)
+        } else {
+            0L
+        }
+        val newReply = if (reactionsDelta > 0L && random.nextDouble() < 0.25) {
+            val pool = if (knownFollowerHandles.isNotEmpty()) {
+                knownFollowerHandles
+            } else {
+                listOf("its_riya", "arjun.creates", "rohan.vlogs", "lifestyle.with.isha")
+            }
+            val handle = pool[random.nextInt(pool.size)]
+            val text = STORY_REPLIES[random.nextInt(STORY_REPLIES.size)]
+            "$handle|$text"
+        } else {
+            null
+        }
+        return StoryLongTailDelta(
+            viewsDelta = viewsDelta,
+            reactionsDelta = reactionsDelta,
+            newReply = newReply
+        )
+    }
 }

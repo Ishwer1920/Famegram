@@ -6,6 +6,7 @@ import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.engine.AccessCodeGrant
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.engine.SubscriptionTier
 import com.example.model.AppNotification
 import com.example.model.BrandSponsorship
 import com.example.model.ChatMessage
@@ -13,7 +14,9 @@ import com.example.model.ChatThread
 import com.example.model.CoinTransaction
 import com.example.model.CollaborationInvite
 import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
 import com.example.model.CreatorStory
+import com.example.model.ModerationAppeal
 import com.example.model.NotificationPreferences
 import com.example.model.PlayerProfile
 import com.example.model.SimulatedFollower
@@ -34,6 +37,144 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+data class ProfileInitOutcome(
+    val wasCreated: Boolean,
+    val transferredSubscriptionLabel: String? = null
+)
+
+data class SubscriptionEntitlementSnapshot(
+    val isPremium: Boolean = false,
+    val subscriptionTier: String = "FREE",
+    val premiumPurchaseState: String = "NONE",
+    val premiumSubscriptionStatus: String = "NONE",
+    val premiumSource: String = "NONE",
+    val premiumExpiresAtEpochMs: Long = 0L,
+    val premiumAutoRenewing: Boolean = false,
+    val premiumPurchaseToken: String = "",
+    val sandboxUnlimited: Boolean = false,
+    val sandboxPurchaseState: String = "NONE",
+    val sandboxSubscriptionStatus: String = "NONE",
+    val sandboxSource: String = "NONE",
+    val sandboxExpiresAtEpochMs: Long = 0L,
+    val sandboxAutoRenewing: Boolean = false,
+    val sandboxPurchaseToken: String = ""
+)
+
+object SubscriptionTransferLogic {
+    fun normalizeEmailKey(email: String?): String? {
+        val clean = email?.trim()?.lowercase().orEmpty()
+        return if (clean.length in 3..160 && clean.contains("@") && !clean.contains("/")) clean else null
+    }
+
+    fun extractSnapshot(profile: PlayerProfile): SubscriptionEntitlementSnapshot =
+        SubscriptionEntitlementSnapshot(
+            isPremium = profile.isPremium,
+            subscriptionTier = profile.subscriptionTier.ifBlank { "FREE" },
+            premiumPurchaseState = profile.premiumPurchaseState.ifBlank { "NONE" },
+            premiumSubscriptionStatus = profile.premiumSubscriptionStatus.ifBlank { "NONE" },
+            premiumSource = profile.premiumSource.ifBlank { "NONE" },
+            premiumExpiresAtEpochMs = profile.premiumExpiresAtEpochMs.coerceAtLeast(0L),
+            premiumAutoRenewing = profile.premiumAutoRenewing,
+            premiumPurchaseToken = profile.premiumPurchaseToken.take(500),
+            sandboxUnlimited = profile.sandboxUnlimited,
+            sandboxPurchaseState = profile.sandboxPurchaseState.ifBlank { "NONE" },
+            sandboxSubscriptionStatus = profile.sandboxSubscriptionStatus.ifBlank { "NONE" },
+            sandboxSource = profile.sandboxSource.ifBlank { "NONE" },
+            sandboxExpiresAtEpochMs = profile.sandboxExpiresAtEpochMs.coerceAtLeast(0L),
+            sandboxAutoRenewing = profile.sandboxAutoRenewing,
+            sandboxPurchaseToken = profile.sandboxPurchaseToken.take(500)
+        )
+
+    fun extractSnapshotFromMap(data: Map<String, Any?>): SubscriptionEntitlementSnapshot =
+        SubscriptionEntitlementSnapshot(
+            isPremium = (data["isPremium"] as? Boolean) ?: false,
+            subscriptionTier = (data["subscriptionTier"] as? String)?.ifBlank { "FREE" } ?: "FREE",
+            premiumPurchaseState = (data["premiumPurchaseState"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            premiumSubscriptionStatus = (data["premiumSubscriptionStatus"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            premiumSource = (data["premiumSource"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            premiumExpiresAtEpochMs = ((data["premiumExpiresAtEpochMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+            premiumAutoRenewing = (data["premiumAutoRenewing"] as? Boolean) ?: false,
+            premiumPurchaseToken = ((data["premiumPurchaseToken"] as? String) ?: "").take(500),
+            sandboxUnlimited = (data["sandboxUnlimited"] as? Boolean) ?: false,
+            sandboxPurchaseState = (data["sandboxPurchaseState"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            sandboxSubscriptionStatus = (data["sandboxSubscriptionStatus"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            sandboxSource = (data["sandboxSource"] as? String)?.ifBlank { "NONE" } ?: "NONE",
+            sandboxExpiresAtEpochMs = ((data["sandboxExpiresAtEpochMs"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L),
+            sandboxAutoRenewing = (data["sandboxAutoRenewing"] as? Boolean) ?: false,
+            sandboxPurchaseToken = ((data["sandboxPurchaseToken"] as? String) ?: "").take(500)
+        )
+
+    fun toProfileProbe(snapshot: SubscriptionEntitlementSnapshot): PlayerProfile = PlayerProfile(
+        isPremium = snapshot.isPremium,
+        subscriptionTier = snapshot.subscriptionTier,
+        premiumPurchaseState = snapshot.premiumPurchaseState,
+        premiumSubscriptionStatus = snapshot.premiumSubscriptionStatus,
+        premiumSource = snapshot.premiumSource,
+        premiumExpiresAtEpochMs = snapshot.premiumExpiresAtEpochMs,
+        premiumAutoRenewing = snapshot.premiumAutoRenewing,
+        premiumPurchaseToken = snapshot.premiumPurchaseToken,
+        sandboxUnlimited = snapshot.sandboxUnlimited,
+        sandboxPurchaseState = snapshot.sandboxPurchaseState,
+        sandboxSubscriptionStatus = snapshot.sandboxSubscriptionStatus,
+        sandboxSource = snapshot.sandboxSource,
+        sandboxExpiresAtEpochMs = snapshot.sandboxExpiresAtEpochMs,
+        sandboxAutoRenewing = snapshot.sandboxAutoRenewing,
+        sandboxPurchaseToken = snapshot.sandboxPurchaseToken
+    )
+
+    fun hasTransferableSubscription(
+        snapshot: SubscriptionEntitlementSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val probe = toProfileProbe(snapshot)
+        val hasActivePremium = QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(probe, nowMs)
+        val hasPendingPremium = snapshot.premiumPurchaseState == "PENDING_VERIFICATION" &&
+            snapshot.premiumPurchaseToken.isNotBlank()
+        val hasActiveSandbox = QuotaAndLoyaltyEngine.hasActiveSandboxEntitlement(probe, nowMs)
+        val hasPendingSandbox = snapshot.sandboxPurchaseState == "PENDING_VERIFICATION" &&
+            snapshot.sandboxPurchaseToken.isNotBlank()
+        return hasActivePremium || hasPendingPremium || hasActiveSandbox || hasPendingSandbox
+    }
+
+    fun activeSubscriptionLabel(
+        snapshot: SubscriptionEntitlementSnapshot,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        val probe = toProfileProbe(snapshot)
+        val parts = mutableListOf<String>()
+        if (QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(probe, nowMs)) {
+            val tier = QuotaAndLoyaltyEngine.resolveActiveTier(probe, nowMs)
+            parts.add("${tier.displayName} Plan")
+        } else if (snapshot.premiumPurchaseState == "PENDING_VERIFICATION" && snapshot.premiumPurchaseToken.isNotBlank()) {
+            parts.add("Premium Subscription")
+        }
+        if (QuotaAndLoyaltyEngine.hasActiveSandboxEntitlement(probe, nowMs)) {
+            parts.add("Sandbox Membership")
+        } else if (snapshot.sandboxPurchaseState == "PENDING_VERIFICATION" && snapshot.sandboxPurchaseToken.isNotBlank()) {
+            parts.add("Sandbox Subscription")
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" + ")
+    }
+
+    fun entitlementFieldMap(snapshot: SubscriptionEntitlementSnapshot): Map<String, Any> = mapOf(
+        "isPremium" to snapshot.isPremium,
+        "subscriptionTier" to snapshot.subscriptionTier,
+        "premiumPurchaseState" to snapshot.premiumPurchaseState,
+        "premiumSubscriptionStatus" to snapshot.premiumSubscriptionStatus,
+        "premiumSource" to snapshot.premiumSource,
+        "premiumExpiresAtEpochMs" to snapshot.premiumExpiresAtEpochMs,
+        "premiumAutoRenewing" to snapshot.premiumAutoRenewing,
+        "premiumPurchaseToken" to snapshot.premiumPurchaseToken,
+        "sandboxUnlimited" to snapshot.sandboxUnlimited,
+        "sandboxPurchaseState" to snapshot.sandboxPurchaseState,
+        "sandboxSubscriptionStatus" to snapshot.sandboxSubscriptionStatus,
+        "sandboxSource" to snapshot.sandboxSource,
+        "sandboxExpiresAtEpochMs" to snapshot.sandboxExpiresAtEpochMs,
+        "sandboxAutoRenewing" to snapshot.sandboxAutoRenewing,
+        "sandboxPurchaseToken" to snapshot.sandboxPurchaseToken
+    )
+}
+
 class GameRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -52,6 +193,106 @@ class GameRepository(
     }
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
+
+    fun observeCreatorProfiles(userId: String): Flow<List<CreatorProfileSlot>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/profiles"
+        emitAll(
+            userDoc(uid).collection("profiles")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        CreatorProfileSlot::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    suspend fun checkCloudProfileExists(userId: String): Result<PlayerProfile?> {
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).get().await()
+            val profile = if (snap.exists()) {
+                snap.toObject(PlayerProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            Result.success(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCreatorProfileSlot(
+        userId: String,
+        slot: CreatorProfileSlot
+    ): Result<String> {
+        val slotId = slot.id.ifBlank { "prof_${System.currentTimeMillis()}" }
+        val path = "users/$userId/profiles/$slotId"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = userDoc(uid).collection("profiles").document(slotId)
+            val existingSnap = ref.get().await()
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "username" to slot.username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "").take(30).ifBlank { "creator" },
+                "displayName" to slot.displayName.trim().take(50).ifBlank { "Creator" },
+                "bio" to slot.bio.trim().take(200),
+                "website" to slot.website.trim().take(120),
+                "category" to slot.category.trim().take(40).ifBlank { "Digital Creator" },
+                "avatarPreset" to slot.avatarPreset.ifBlank { "preset_studio" }.take(300),
+                "coverBannerPreset" to slot.coverBannerPreset.ifBlank { "preset_travel" }.take(300),
+                "profileTheme" to slot.profileTheme.ifBlank { "SUNSET" },
+                "profileLayout" to slot.profileLayout.ifBlank { "GRID" },
+                "privateAccount" to slot.privateAccount,
+                "interests" to slot.interests.take(15),
+                "contentPreferences" to slot.contentPreferences.take(10),
+                "followerCount" to slot.followerCount.coerceAtLeast(0L),
+                "followingCount" to slot.followingCount.coerceAtLeast(0L),
+                "coins" to slot.coins.coerceAtLeast(0L),
+                "reputation" to slot.reputation.coerceIn(0L, 1000L),
+                "totalLikes" to slot.totalLikes.coerceAtLeast(0L),
+                "totalComments" to slot.totalComments.coerceAtLeast(0L),
+                "totalShares" to slot.totalShares.coerceAtLeast(0L),
+                "totalReach" to slot.totalReach.coerceAtLeast(0L),
+                "verifiedBadge" to slot.verifiedBadge,
+                "creatorBadgeTier" to slot.creatorBadgeTier.ifBlank { "NONE" },
+                "isPrimary" to slot.isPrimary,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existingSnap.exists()) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+            } else {
+                existingSnap.getTimestamp("createdAt")?.let { payload["createdAt"] = it }
+            }
+            ref.set(payload).await()
+            Result.success(slotId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCreatorProfileSlot(userId: String, profileId: String): Result<Unit> {
+        val path = "users/$userId/profiles/$profileId"
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("profiles").document(profileId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 
     // --- REALTIME OBSERVATION FLOWS ---
 
@@ -251,6 +492,24 @@ class GameRepository(
         )
     }
 
+    fun observeModerationAppeals(userId: String): Flow<List<ModerationAppeal>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/moderationAppeals"
+        emitAll(
+            userDoc(uid).collection("moderationAppeals")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        ModerationAppeal::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error -> logFlowErrorAndRethrow(error, OperationType.LIST, path, uid) }
+        )
+    }
+
     private fun logFlowErrorAndRethrow(
         error: Throwable,
         op: OperationType,
@@ -273,14 +532,15 @@ class GameRepository(
     suspend fun ensureProfileInitialized(
         userId: String,
         defaultDisplayName: String,
-        defaultUsername: String
-    ): Result<Boolean> {
+        defaultUsername: String,
+        userEmail: String = ""
+    ): Result<ProfileInitOutcome> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             val snap = userDoc(uid).get().await()
             if (snap.exists()) {
-                return Result.success(false)
+                return Result.success(ProfileInitOutcome(wasCreated = false))
             }
             val cleanHandle = defaultUsername
                 .lowercase()
@@ -289,7 +549,13 @@ class GameRepository(
                 .let { if (it.length < 3) "creator_${uid.take(6).lowercase()}" else it }
             val cleanName = defaultDisplayName.trim().ifBlank { "New Creator" }.take(50)
 
-            val payload = mapOf(
+            // Zero-trust rule (Phase 4.3): New accounts ALWAYS initialize with FREE entitlements.
+            // Paid subscriptions are NEVER granted merely by matching an email address; active
+            // Google Play subscriptions are re-linked strictly via Play Billing Restore Purchases
+            // and verified server-side purchase token ownership.
+            val entitlementFields = SubscriptionTransferLogic.entitlementFieldMap(SubscriptionEntitlementSnapshot())
+
+            val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "username" to cleanHandle,
                 "displayName" to cleanName,
@@ -301,23 +567,27 @@ class GameRepository(
                 "profileTheme" to "SUNSET",
                 "profileLayout" to "GRID",
                 "darkMode" to true,
+                "privateAccount" to false,
                 "followerCount" to 0L,
                 "purchasedFollowers" to 0L,
                 "followingCount" to 0L,
                 "coins" to 0L,
                 "reputation" to 10L,
-                "sandboxUnlimited" to false,
-                "sandboxPurchaseState" to "NONE",
-                "sandboxSource" to "NONE",
-                "sandboxExpiresAtEpochMs" to 0L,
-                "sandboxPurchaseToken" to "",
-                "isPremium" to false,
-                "premiumPurchaseState" to "NONE",
-                "premiumSubscriptionStatus" to "NONE",
-                "premiumSource" to "NONE",
-                "premiumExpiresAtEpochMs" to 0L,
-                "premiumAutoRenewing" to false,
-                "premiumPurchaseToken" to "",
+                "onboardingCompleted" to false,
+                "onboardingStep" to 0L,
+                "dateOfBirth" to "",
+                "genderOptional" to "",
+                "countryRegion" to "India",
+                "interests" to emptyList<String>(),
+                "contentPreferences" to emptyList<String>(),
+                "discoveryCreatorPreference" to "ALL",
+                "discoveryPriorityTags" to emptyList<String>(),
+                "prioritizeCelebrities" to false,
+                "prioritizeNewCreators" to false,
+                "premiumPromoDismissedCount" to 0L,
+                "premiumPromoLastShownEpochMs" to 0L,
+                "liveViewerCap" to 100_000_000L,
+                "storyTopViewersCount" to 35,
                 "lastWorldSyncEpochMs" to System.currentTimeMillis(),
                 "worldSpeedMultiplier" to 1L,
                 "verifiedBadge" to false,
@@ -342,12 +612,48 @@ class GameRepository(
                 "quotaCommentTimestamps" to emptyList<Long>(),
                 "savedDirectoryPostIds" to emptyList<String>(),
                 "blockedAccountIds" to emptyList<String>(),
+                "restrictedAccountIds" to emptyList<String>(),
                 "reportedContentIds" to emptyList<String>(),
+                "activeProfileId" to "primary",
+                "accountSuspended" to false,
+                "suspensionReason" to "",
+                "coverOffsetY" to 0.5,
+                "purchasedCoins" to 0L,
+                "totalCoinsEarned" to 0L,
+                "totalCoinsSpent" to 0L,
+                "notInterestedIds" to emptyList<String>(),
+                "recentSearches" to emptyList<String>(),
+                "joinedCommunityIds" to emptyList<String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            )
+            ).apply {
+                putAll(entitlementFields)
+            }
+
             userDoc(uid).set(payload).await()
-            Result.success(true)
+
+            // Seed default primary CreatorProfileSlot under /users/{uid}/profiles/primary
+            runCatching {
+                upsertCreatorProfileSlot(
+                    userId = uid,
+                    slot = CreatorProfileSlot(
+                        id = "primary",
+                        userId = uid,
+                        username = cleanHandle,
+                        displayName = cleanName,
+                        bio = "Starting from 0 followers. Building my creator story.",
+                        category = "Digital Creator",
+                        isPrimary = true
+                    )
+                )
+            }
+
+            Result.success(
+                ProfileInitOutcome(
+                    wasCreated = true,
+                    transferredSubscriptionLabel = null
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -367,6 +673,33 @@ class GameRepository(
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             userDoc(uid).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Resilient minimal fallback for completing onboarding so a single legacy or
+     * unexpected profile field can never prevent persisting onboardingCompleted = true.
+     */
+    suspend fun markOnboardingCompletedMinimal(
+        userId: String,
+        step: Long = 5L
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).update(
+                mapOf(
+                    "onboardingCompleted" to true,
+                    "onboardingStep" to step.coerceIn(0L, 6L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -416,14 +749,14 @@ class GameRepository(
     }
 
     /**
-     * Zero-trust Google Play monthly subscription handoff:
-     * Records ONLY the pending subscription token so a trusted backend validates it via
-     * Google Play Developer API (`purchases.subscriptionsv2.get`) before setting `isPremium = true`.
+     * Zero-trust Google Play monthly subscription handoff for Basic / Pro / Max (1 month ONLY).
+     * Never self-elevates `isPremium` or `subscriptionTier` locally.
      */
     suspend fun submitMonthlySubscriptionForVerification(
         userId: String,
         purchaseToken: String,
-        autoRenewing: Boolean
+        autoRenewing: Boolean,
+        requestedTier: SubscriptionTier = SubscriptionTier.MAX
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -434,7 +767,7 @@ class GameRepository(
                     "premiumSubscriptionStatus" to "PENDING_VERIFICATION",
                     "premiumSource" to "PLAY_SUBSCRIPTION",
                     "premiumAutoRenewing" to autoRenewing,
-                    "premiumPurchaseToken" to purchaseToken.take(500),
+                    "premiumPurchaseToken" to "${requestedTier.id}|${purchaseToken.take(480)}",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -448,12 +781,13 @@ class GameRepository(
     }
 
     /**
-     * Zero-trust Google Play one-time Sandbox purchase handoff (`famegram_sandbox_lifetime`, ₹99 INR).
-     * Strictly separate from FameGram Premium (`famegram_premium_monthly`).
+     * Zero-trust Google Play Sandbox Monthly Membership handoff (`famegram_sandbox_monthly`, ₹99 / month).
+     * Strictly separate from Basic / Pro / Max Premium plans.
      */
-    suspend fun submitSandboxLifetimeForVerification(
+    suspend fun submitSandboxMonthlyForVerification(
         userId: String,
-        purchaseToken: String
+        purchaseToken: String,
+        autoRenewing: Boolean = true
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -461,7 +795,9 @@ class GameRepository(
             userDoc(uid).update(
                 mapOf(
                     "sandboxPurchaseState" to "PENDING_VERIFICATION",
-                    "sandboxSource" to "PLAY_INAPP",
+                    "sandboxSubscriptionStatus" to "PENDING_VERIFICATION",
+                    "sandboxSource" to "PLAY_SUBSCRIPTION",
+                    "sandboxAutoRenewing" to autoRenewing,
                     "sandboxPurchaseToken" to purchaseToken.take(500),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -475,12 +811,14 @@ class GameRepository(
         }
     }
 
+    suspend fun submitSandboxLifetimeForVerification(
+        userId: String,
+        purchaseToken: String
+    ): Result<Unit> = submitSandboxMonthlyForVerification(userId, purchaseToken, autoRenewing = true)
+
     /**
-     * Development-build unified access code redemption supporting all 3 official codes:
-     * - `wasted` -> Lifetime Premium + Lifetime Sandbox
-     * - `12345`  -> Sandbox for 1 year
-     * - `1234`   -> Premium for 1 month
-     * Only invoked when `BuildConfig.DEBUG == true`; production builds require server-side verification.
+     * Development-build unified access code redemption supporting Basic/Pro/Max & strictly separate Sandbox grants.
+     * Only invoked when `BuildConfig.DEBUG == true`; production builds route through `redeemAccessCode` Cloud Function.
      */
     suspend fun redeemDevAccessCode(
         userId: String,
@@ -492,6 +830,7 @@ class GameRepository(
             val uid = requireUserId(userId)
             val updates: Map<String, Any> = when (grant) {
                 AccessCodeGrant.LIFETIME_ALL -> mapOf(
+                    "subscriptionTier" to SubscriptionTier.MAX.id,
                     "isPremium" to true,
                     "premiumPurchaseState" to "VERIFIED",
                     "premiumSubscriptionStatus" to "ACTIVE",
@@ -500,24 +839,44 @@ class GameRepository(
                     "premiumAutoRenewing" to false,
                     "sandboxUnlimited" to true,
                     "sandboxPurchaseState" to "VERIFIED",
+                    "sandboxSubscriptionStatus" to "ACTIVE",
                     "sandboxSource" to "ACCESS_CODE",
                     "sandboxExpiresAtEpochMs" to 0L,
+                    "sandboxAutoRenewing" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                AccessCodeGrant.BASIC_ONE_MONTH,
+                AccessCodeGrant.PRO_ONE_MONTH,
+                AccessCodeGrant.MAX_ONE_MONTH,
+                AccessCodeGrant.PREMIUM_ONE_MONTH -> {
+                    val tier = grant.grantedTier ?: SubscriptionTier.MAX
+                    mapOf(
+                        "subscriptionTier" to tier.id,
+                        "isPremium" to true,
+                        "premiumPurchaseState" to "VERIFIED",
+                        "premiumSubscriptionStatus" to "ACTIVE",
+                        "premiumSource" to "ACCESS_CODE",
+                        "premiumExpiresAtEpochMs" to (nowMs + QuotaAndLoyaltyEngine.PREMIUM_SUBSCRIPTION_DURATION_MS),
+                        "premiumAutoRenewing" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                }
+                AccessCodeGrant.SANDBOX_ONE_MONTH -> mapOf(
+                    "sandboxUnlimited" to true,
+                    "sandboxPurchaseState" to "VERIFIED",
+                    "sandboxSubscriptionStatus" to "ACTIVE",
+                    "sandboxSource" to "ACCESS_CODE",
+                    "sandboxExpiresAtEpochMs" to (nowMs + QuotaAndLoyaltyEngine.SANDBOX_ONE_MONTH_DURATION_MS),
+                    "sandboxAutoRenewing" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 AccessCodeGrant.SANDBOX_ONE_YEAR -> mapOf(
                     "sandboxUnlimited" to true,
                     "sandboxPurchaseState" to "VERIFIED",
+                    "sandboxSubscriptionStatus" to "ACTIVE",
                     "sandboxSource" to "ACCESS_CODE",
                     "sandboxExpiresAtEpochMs" to (nowMs + QuotaAndLoyaltyEngine.SANDBOX_ONE_YEAR_DURATION_MS),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                AccessCodeGrant.PREMIUM_ONE_MONTH -> mapOf(
-                    "isPremium" to true,
-                    "premiumPurchaseState" to "VERIFIED",
-                    "premiumSubscriptionStatus" to "ACTIVE",
-                    "premiumSource" to "ACCESS_CODE",
-                    "premiumExpiresAtEpochMs" to (nowMs + QuotaAndLoyaltyEngine.PREMIUM_SUBSCRIPTION_DURATION_MS),
-                    "premiumAutoRenewing" to false,
+                    "sandboxAutoRenewing" to false,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             }
@@ -527,6 +886,38 @@ class GameRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitModerationAppeal(
+        userId: String,
+        appeal: ModerationAppeal
+    ): Result<String> {
+        var path = "users/$userId/moderationAppeals"
+        return try {
+            val uid = requireUserId(userId)
+            val ref = userDoc(uid).collection("moderationAppeals").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "contactId" to appeal.contactId.take(80),
+                    "contactName" to appeal.contactName.take(60),
+                    "warningCountAtBlock" to appeal.warningCountAtBlock.coerceIn(1L, 10L),
+                    "blockReason" to appeal.blockReason.take(200),
+                    "userExplanation" to appeal.userExplanation.take(500),
+                    "status" to "SUBMITTED",
+                    "reviewNotes" to "Your free review request has been queued for FameGram safety review.",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
@@ -604,23 +995,55 @@ class GameRepository(
         }
     }
 
+    /**
+     * Phase 4.3 Security Rule: Never transfer subscriptions based solely on an email string.
+     * Subscription restoration uses verified Google Play Billing purchase tokens (`Restore Purchases`)
+     * verified on the backend. This method returns active subscription metadata only for UI notice.
+     */
+    suspend fun getActiveSubscriptionNoticeBeforeDelete(userId: String): String? {
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).get().await()
+            val rawData = snap.data ?: return null
+            val snapshot = SubscriptionTransferLogic.extractSnapshotFromMap(rawData)
+            if (SubscriptionTransferLogic.hasTransferableSubscription(snapshot)) {
+                SubscriptionTransferLogic.activeSubscriptionLabel(snapshot)
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun deleteAllUserData(userId: String): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             val doc = userDoc(uid)
-            // Delete chats and nested messages first
-            val chatsSnap = doc.collection("chats").get().await()
-            for (chatDoc in chatsSnap.documents) {
-                val msgsSnap = chatDoc.reference.collection("messages").get().await()
-                msgsSnap.documents.chunked(200).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { batch.delete(it.reference) }
-                    batch.commit().await()
+
+            // 1. Delete nested subcollections first so no orphaned child documents remain
+            val nestedParents = listOf(
+                "chats" to "messages",
+                "groupChats" to "messages",
+                "liveSessions" to "chat"
+            )
+            for ((parentCol, childCol) in nestedParents) {
+                val parentSnap = doc.collection(parentCol).get().await()
+                for (parentDoc in parentSnap.documents) {
+                    val childSnap = parentDoc.reference.collection(childCol).get().await()
+                    childSnap.documents.chunked(200).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                    parentDoc.reference.delete().await()
                 }
-                chatDoc.reference.delete().await()
             }
+
+            // 2. Delete all remaining top-level user subcollections (including multi-profile slots & FCM tokens)
             val subcollections = listOf(
+                "profiles",
                 "posts",
                 "stories",
                 "followers",
@@ -630,9 +1053,9 @@ class GameRepository(
                 "notifications",
                 "fcmTokens",
                 "preferences",
-                "liveSessions",
                 "calls",
-                "groupChats"
+                "moderationAppeals",
+                "promotions"
             )
             for (sub in subcollections) {
                 val snap = doc.collection(sub).get().await()
@@ -642,6 +1065,8 @@ class GameRepository(
                     batch.commit().await()
                 }
             }
+
+            // 3. Delete root user profile document
             doc.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1028,6 +1453,36 @@ class GameRepository(
         }
     }
 
+    /**
+     * Loads the latest messages strictly for a single [contactId] in chronological order
+     * so multi-turn AI context can never bleed across different character conversations.
+     */
+    suspend fun getRecentChatMessages(
+        userId: String,
+        contactId: String,
+        limit: Long = 40L
+    ): List<ChatMessage> {
+        val path = "users/$userId/chats/$contactId/messages"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("chats").document(contactId)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limit.coerceIn(1L, 100L))
+                .get()
+                .await()
+            snap.toObjects(
+                ChatMessage::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).asReversed()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            emptyList()
+        }
+    }
+
     suspend fun updateChatMessage(
         userId: String,
         contactId: String,
@@ -1252,6 +1707,145 @@ class GameRepository(
         }
     }
 
+    // --- PROMOTIONS (PHASE 2: ATOMIC COIN DEDUCTION + ORGANIC DISCOVERY BOOST) ---
+
+    fun observePromotions(userId: String): Flow<List<com.example.model.PromotionCampaign>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/promotions"
+        emitAll(
+            userDoc(uid).collection("promotions")
+                .orderBy("startedAtEpochMs", Query.Direction.DESCENDING)
+                .limit(50)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        com.example.model.PromotionCampaign::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    /**
+     * Atomically verifies owner-only content ownership, prevents duplicate active campaigns,
+     * verifies sufficient coin balance (>= cost), deducts coins once with idempotency key,
+     * records a `CoinTransaction` (`PROMOTION`), and creates the `PromotionCampaign`.
+     * NEVER grants instant fake likes, views, or followers.
+     */
+    suspend fun launchPromotionAtomic(
+        userId: String,
+        campaign: com.example.model.PromotionCampaign
+    ): Result<String> {
+        val path = "users/$userId/promotions/${campaign.idempotencyKey}"
+        return try {
+            val uid = requireUserId(userId)
+            val userRef = userDoc(uid)
+            val postRef = userRef.collection("posts").document(campaign.contentId)
+            val promoRef = userRef.collection("promotions").document(campaign.idempotencyKey.take(80))
+            val txRef = userRef.collection("transactions").document()
+
+            val promoId = db.runTransaction { tx ->
+                val existingPromo = tx.get(promoRef)
+                if (existingPromo.exists()) {
+                    return@runTransaction promoRef.id
+                }
+                val postSnap = tx.get(postRef)
+                if (!postSnap.exists() || postSnap.getString("userId") != uid) {
+                    throw IllegalStateException("You can only promote your own posts or reels.")
+                }
+                val userSnap = tx.get(userRef)
+                val currentCoins = userSnap.getLong("coins") ?: 0L
+                val cost = campaign.coinsSpent.coerceAtLeast(1L)
+                if (currentCoins < cost) {
+                    throw IllegalStateException("Not enough Creator Coins. Need $cost, available $currentCoins.")
+                }
+                val nextCoins = (currentCoins - cost).coerceAtLeast(0L)
+                val prevSpent = userSnap.getLong("totalCoinsSpent") ?: 0L
+
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coins" to nextCoins,
+                        "totalCoinsSpent" to (prevSpent + cost),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    promoRef,
+                    mapOf(
+                        "userId" to uid,
+                        "contentId" to campaign.contentId.take(80),
+                        "contentType" to campaign.contentType.take(20),
+                        "contentCaption" to campaign.contentCaption.take(120),
+                        "contentMediaKey" to campaign.contentMediaKey.take(300),
+                        "planId" to campaign.planId.take(20),
+                        "coinsSpent" to cost,
+                        "durationHours" to campaign.durationHours.coerceIn(1L, 168L),
+                        "discoveryMultiplier" to campaign.discoveryMultiplier.coerceIn(1.0, 5.0),
+                        "estimatedReachMin" to campaign.estimatedReachMin.coerceAtLeast(0L),
+                        "estimatedReachMax" to campaign.estimatedReachMax.coerceAtLeast(0L),
+                        "impressions" to 0L,
+                        "reach" to 0L,
+                        "plays" to 0L,
+                        "likes" to 0L,
+                        "comments" to 0L,
+                        "shares" to 0L,
+                        "saves" to 0L,
+                        "profileVisits" to 0L,
+                        "followsAttributed" to 0L,
+                        "status" to "ACTIVE",
+                        "idempotencyKey" to campaign.idempotencyKey.take(80),
+                        "startedAtEpochMs" to campaign.startedAtEpochMs,
+                        "endsAtEpochMs" to campaign.endsAtEpochMs,
+                        "lastTickEpochMs" to campaign.lastTickEpochMs,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    txRef,
+                    mapOf(
+                        "userId" to uid,
+                        "title" to "Promote ${campaign.contentType.lowercase().replaceFirstChar { it.uppercase() }} (${campaign.planId})",
+                        "category" to "PROMOTION",
+                        "amount" to -cost,
+                        "balanceAfter" to nextCoins,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                promoRef.id
+            }.await()
+            Result.success(promoId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePromotionMetrics(
+        userId: String,
+        promotionId: String,
+        updates: Map<String, Any>
+    ): Result<Unit> {
+        val path = "users/$userId/promotions/$promotionId"
+        return try {
+            val uid = requireUserId(userId)
+            val payload = updates.toMutableMap().apply {
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            userDoc(uid).collection("promotions").document(promotionId).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- NOTIFICATION PREFERENCES & FCM TOKENS ---
 
     suspend fun saveNotificationPreferences(
@@ -1277,6 +1871,8 @@ class GameRepository(
                     "newFollowers" to prefs.newFollowers,
                     "postLikes" to prefs.postLikes,
                     "comments" to prefs.comments,
+                    "postShares" to prefs.postShares,
+                    "postSaves" to prefs.postSaves,
                     "reelEngagement" to prefs.reelEngagement,
                     "storyActivity" to prefs.storyActivity,
                     "directMessages" to prefs.directMessages,
@@ -1288,6 +1884,8 @@ class GameRepository(
                     "creatorMilestones" to prefs.creatorMilestones,
                     "dailyRewards" to prefs.dailyRewards,
                     "events" to prefs.events,
+                    "adminAnnouncements" to prefs.adminAnnouncements,
+                    "importantAccountUpdates" to prefs.importantAccountUpdates,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1300,7 +1898,14 @@ class GameRepository(
         }
     }
 
-    suspend fun upsertFcmToken(userId: String, token: String): Result<Unit> {
+    suspend fun upsertFcmToken(
+        userId: String,
+        token: String,
+        profileId: String = "primary",
+        deviceModel: String = android.os.Build.MODEL.orEmpty(),
+        osVersion: String = "Android ${android.os.Build.VERSION.RELEASE ?: android.os.Build.VERSION.SDK_INT}",
+        appVersion: String = com.example.BuildConfig.VERSION_NAME
+    ): Result<Unit> {
         val clean = token.trim().take(400)
         if (clean.isEmpty()) return Result.success(Unit)
         val tokenDocId = "tok_${kotlin.math.abs(clean.hashCode())}"
@@ -1312,7 +1917,12 @@ class GameRepository(
                     "userId" to uid,
                     "token" to clean,
                     "platform" to "ANDROID",
+                    "deviceModel" to deviceModel.take(80),
+                    "osVersion" to osVersion.take(40),
+                    "appVersion" to appVersion.take(30),
+                    "profileId" to profileId.take(60),
                     "active" to true,
+                    "lastRefreshedEpochMs" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1322,6 +1932,24 @@ class GameRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun deactivateFcmToken(userId: String, token: String): Result<Unit> {
+        val clean = token.trim().take(400)
+        if (clean.isEmpty()) return Result.success(Unit)
+        val tokenDocId = "tok_${kotlin.math.abs(clean.hashCode())}"
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("fcmTokens").document(tokenDocId).update(
+                mapOf(
+                    "active" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 
@@ -1339,7 +1967,9 @@ class GameRepository(
         relatedProfileId: String = "",
         deepLinkDestination: String = "",
         eventId: String = "",
-        groupedCount: Long = 1L
+        groupedCount: Long = 1L,
+        priority: String = "NORMAL",
+        expiresAtEpochMs: Long = 0L
     ): Result<Unit> {
         var path = "users/$userId/notifications"
         return try {
@@ -1356,6 +1986,8 @@ class GameRepository(
                     "DM", "CELEB", "AI_DM" -> if (relatedConversationId.isNotBlank()) "chat:$relatedConversationId" else "dm_inbox"
                     "COLLAB" -> "collaborations"
                     "BRAND", "MILESTONE" -> "dashboard"
+                    "PROMOTION" -> "wallet"
+                    "COMMUNITY" -> "communities"
                     "REEL", "VIRAL" -> "reels"
                     "FOLLOW" -> if (relatedProfileId.isNotBlank()) "profile:$relatedProfileId" else "followers"
                     "DAILY" -> "tasks"
@@ -1367,6 +1999,7 @@ class GameRepository(
                     "userId" to uid,
                     "eventId" to eventId.take(80),
                     "type" to type,
+                    "priority" to priority.uppercase().take(20),
                     "title" to title.take(100),
                     "actorHandle" to actorHandle.take(40).ifBlank { "famegram" },
                     "senderId" to senderId.take(80),
@@ -1375,7 +2008,9 @@ class GameRepository(
                     "relatedConversationId" to relatedConversationId.take(80),
                     "relatedProfileId" to relatedProfileId.take(80),
                     "deepLinkDestination" to resolvedDest.take(120),
-                    "deliveryStatus" to "DELIVERED",
+                    "deliveryStatus" to "BACKEND_CREATED",
+                    "expiresAtEpochMs" to expiresAtEpochMs.coerceAtLeast(0L),
+                    "fcmErrorSummary" to "",
                     "groupedCount" to groupedCount.coerceIn(1L, 9999L),
                     "readFlag" to false,
                     "createdAt" to FieldValue.serverTimestamp()
@@ -1387,6 +2022,22 @@ class GameRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationOpened(userId: String, notificationDocId: String): Result<Unit> {
+        if (notificationDocId.isBlank()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("notifications").document(notificationDocId).update(
+                mapOf(
+                    "readFlag" to true,
+                    "deliveryStatus" to "OPENED"
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 

@@ -83,11 +83,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import com.example.core.CURATED_MEDIA_PRESETS
+import androidx.core.content.FileProvider
 import com.example.core.copyPickedImageToAppStorage
 import com.example.core.copyPickedMediaToAppStorage
 import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
+import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
@@ -98,6 +99,7 @@ import com.example.ui.components.ExoReelPlayer
 import com.example.ui.components.GlassCircleButton
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.capturePhotoToAppStorage
+import java.io.File
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
@@ -260,6 +262,23 @@ fun CreateContentScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) showCameraModal = true
+    }
+
+    // Real video recording via Android Camera + FileProvider (Phase 5)
+    var pendingRecordedVideoFile by remember { mutableStateOf<File?>(null) }
+    val recordVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        val file = pendingRecordedVideoFile
+        if (success && file != null && file.exists() && file.length() > 0L) {
+            pickedVideoUri = file.absolutePath
+            if (selectedTab == 3) storyMediaType = "VIDEO"
+        }
+    }
+    var selectedMediaCategory by remember { mutableStateOf("All") }
+    val filteredPresets = remember(selectedMediaCategory) {
+        if (selectedMediaCategory == "All") MediaLibraryCatalog.ASSETS
+        else MediaLibraryCatalog.byCategory(selectedMediaCategory)
     }
 
     val taggableAccounts = remember {
@@ -507,20 +526,57 @@ fun CreateContentScreen(
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("pick_video_media_button")
                             ) {
                                 Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text("Video", fontSize = 12.sp)
                             }
                         }
                     }
 
-                    // Studio presets strip
+                    if (isVideoOrReelTab || isStoryTab) {
+                        OutlinedButton(
+                            onClick = {
+                                val dir = File(context.filesDir, "captured_media").apply { mkdirs() }
+                                val outFile = File(dir, "reel_${System.currentTimeMillis()}.mp4")
+                                pendingRecordedVideoFile = outFile
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    outFile
+                                )
+                                recordVideoLauncher.launch(uri)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("record_video_camera_button")
+                        ) {
+                            Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Record Video with Camera", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    // Expanded 10-Category Curated Media Library (20 Editorial Presets)
+                    Text(
+                        "Creator Media Library (${MediaLibraryCatalog.ASSETS.size} presets • 10 categories)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandAmber
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("All") + MediaLibraryCatalog.CATEGORIES) { cat ->
+                            FilterChip(
+                                selected = selectedMediaCategory == cat,
+                                onClick = { selectedMediaCategory = cat },
+                                label = { Text(cat, fontSize = 11.sp) }
+                            )
+                        }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(CURATED_MEDIA_PRESETS, key = { it.key }) { preset ->
+                        items(filteredPresets, key = { it.key }) { preset ->
                             val isSelected = mediaKey == preset.key
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .width(74.dp)
+                                    .width(78.dp)
                                     .clickable {
                                         mediaKey = preset.key
                                         if (preset.key !in mediaKeys) {
@@ -531,7 +587,7 @@ fun CreateContentScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(66.dp)
+                                        .size(68.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .border(
                                             width = if (isSelected) 2.5.dp else 1.dp,
@@ -539,7 +595,7 @@ fun CreateContentScreen(
                                             shape = RoundedCornerShape(14.dp)
                                         )
                                 ) {
-                                    MediaArtwork(mediaKey = preset.key, contentDescription = preset.label, modifier = Modifier.fillMaxSize())
+                                    MediaArtwork(mediaKey = preset.key, contentDescription = preset.title, modifier = Modifier.fillMaxSize())
                                     if (isSelected) {
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
@@ -549,7 +605,7 @@ fun CreateContentScreen(
                                         )
                                     }
                                 }
-                                Text(preset.niche, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                Text(preset.title, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                     }

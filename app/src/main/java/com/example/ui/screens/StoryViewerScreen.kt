@@ -100,8 +100,12 @@ import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.StoryDeckNavigator
+import com.example.engine.StoryTopViewerEngine
 import com.example.engine.StoryViewerEntry
+import com.example.model.ChatThread
+import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
+import com.example.model.PlayerProfile
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.ExoReelPlayer
 import com.example.ui.components.MediaArtwork
@@ -175,6 +179,9 @@ fun InteractiveStoryViewerScreen(
     decks: List<StoryAccountDeck>,
     initialAccountIndex: Int,
     initialSegmentIndex: Int = 0,
+    ownerProfile: PlayerProfile = PlayerProfile(),
+    chatThreads: List<ChatThread> = emptyList(),
+    onUpdateTopViewersLimit: (Int) -> Unit = {},
     onClose: () -> Unit,
     onPinToHighlight: (storyId: String, title: String) -> Unit,
     onDeleteOwnStory: (storyId: String) -> Unit,
@@ -984,55 +991,190 @@ fun InteractiveStoryViewerScreen(
 
                 HorizontalDivider()
 
-                Text(
-                    text = "Viewers (${parsedViewers.size} shown)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
+                val presentation = remember(
+                    currentSegment.id,
+                    currentSegment.viewers,
+                    currentSegment.replies,
+                    currentSegment.viewsCount,
+                    ownerProfile.followerCount,
+                    ownerProfile.storyTopViewersCount,
+                    chatThreads
+                ) {
+                    StoryTopViewerEngine.buildPresentation(
+                        story = CreatorStory(
+                            id = currentSegment.id,
+                            viewsCount = currentSegment.viewsCount,
+                            reactionsCount = currentSegment.reactionsCount,
+                            viewers = currentSegment.viewers,
+                            replies = currentSegment.replies
+                        ),
+                        profile = ownerProfile,
+                        chatThreads = chatThreads,
+                        configuredTopLimit = ownerProfile.storyTopViewersCount
+                    )
+                }
 
-                if (parsedViewers.isEmpty()) {
-                    Box(
+                if (presentation.isTopViewersMode) {
+                    // Phase 16: Accounts >= 1M followers -> Dedicated Top Viewers section (30-100, default 35)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "No viewers yet — your story is live and people will start watching shortly!",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Top Viewers (${presentation.displayedViewers.size} of ${presentation.configuredTopLimit})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.testTag("story_top_viewers_header")
+                                )
+                                Text(
+                                    text = presentation.explanationBanner,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(35, 50, 75, 100).forEach { limitOption ->
+                                val selected = presentation.configuredTopLimit == limitOption
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) BrandAmber else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onUpdateTopViewersLimit(limitOption) }
+                                        .testTag("top_viewers_limit_$limitOption")
+                                ) {
+                                    Text(
+                                        text = "Top $limitOption",
+                                        color = if (selected) Color(0xFF1A1002) else MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                } else {
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(340.dp),
+                            .height(330.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(parsedViewers, key = { "${it.handle}_${it.viewedAtEpochMs}" }) { viewer ->
-                            val matchingPersona = remember(viewer.handle) {
+                        itemsIndexed(
+                            presentation.displayedViewers,
+                            key = { idx, item -> "top_${idx}_${item.handle}" }
+                        ) { idx, ranked ->
+                            val matchingPersona = remember(ranked.handle) {
                                 CelebrityCatalog.DIRECTORY.firstOrNull {
-                                    it.handle.equals(viewer.handle, ignoreCase = true)
+                                    it.handle.equals(ranked.handle, ignoreCase = true)
                                 }
                             }
-                            StoryViewerRow(
-                                viewer = viewer,
-                                hasDirectoryPersona = matchingPersona != null,
-                                onOpenProfile = {
-                                    matchingPersona?.let {
-                                        showViewersSheet = false
-                                        onOpenPersonaProfile(it)
-                                    }
-                                },
-                                onMessage = {
-                                    val target = matchingPersona ?: CelebrityCatalog.DIRECTORY.first()
-                                    showViewersSheet = false
-                                    onOpenPersonaChat(target)
-                                }
+                            val entry = StoryViewerEntry(
+                                handle = ranked.handle,
+                                displayName = ranked.displayName,
+                                avatarColorHex = ranked.avatarColorHex,
+                                liked = ranked.reactionEmoji == "❤️",
+                                reactionEmoji = ranked.reactionEmoji,
+                                isOnline = ranked.relationshipLevel >= 30L
                             )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        color = BrandGold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = ranked.scoreBreakdown,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                StoryViewerRow(
+                                    viewer = entry,
+                                    hasDirectoryPersona = matchingPersona != null,
+                                    onOpenProfile = {
+                                        matchingPersona?.let {
+                                            showViewersSheet = false
+                                            onOpenPersonaProfile(it)
+                                        }
+                                    },
+                                    onMessage = {
+                                        val target = matchingPersona ?: CelebrityCatalog.DIRECTORY.first()
+                                        showViewersSheet = false
+                                        onOpenPersonaChat(target)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Viewers (${parsedViewers.size} shown)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+
+                    if (parsedViewers.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No viewers yet — your story is live and people will start watching shortly!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(340.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(parsedViewers, key = { "${it.handle}_${it.viewedAtEpochMs}" }) { viewer ->
+                                val matchingPersona = remember(viewer.handle) {
+                                    CelebrityCatalog.DIRECTORY.firstOrNull {
+                                        it.handle.equals(viewer.handle, ignoreCase = true)
+                                    }
+                                }
+                                StoryViewerRow(
+                                    viewer = viewer,
+                                    hasDirectoryPersona = matchingPersona != null,
+                                    onOpenProfile = {
+                                        matchingPersona?.let {
+                                            showViewersSheet = false
+                                            onOpenPersonaProfile(it)
+                                        }
+                                    },
+                                    onMessage = {
+                                        val target = matchingPersona ?: CelebrityCatalog.DIRECTORY.first()
+                                        showViewersSheet = false
+                                        onOpenPersonaChat(target)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

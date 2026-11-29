@@ -1,8 +1,11 @@
 package com.example
 
+import com.example.engine.AccessCodeGrant
+import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
 import com.example.engine.MilestoneAndTaskCatalog
+import com.example.engine.QuotaAndLoyaltyEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,11 +64,18 @@ class InfluencerSimEngineTest {
     }
 
     @Test
-    fun `sandbox secret code validates wasted accurately and rejects invalid codes`() {
-        assertTrue(FollowerSimulationEngine.validateSandboxCode("wasted"))
-        assertTrue(FollowerSimulationEngine.validateSandboxCode("  WASTED "))
+    fun `sandbox secret code removes raw client bypass and validates scoped debug codes only`() {
+        assertFalse(FollowerSimulationEngine.validateSandboxCode("12345"))
         assertFalse(FollowerSimulationEngine.validateSandboxCode("cheat"))
         assertFalse(FollowerSimulationEngine.validateSandboxCode(""))
+        assertEquals(
+            AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_MONTH),
+            QuotaAndLoyaltyEngine.validateAccessCode("  sandbox30 ", isDebugBuild = true)
+        )
+        assertEquals(
+            AccessCodeValidationResult.RequiresBackendValidation,
+            QuotaAndLoyaltyEngine.validateAccessCode("sandbox30", isDebugBuild = false)
+        )
     }
 
     @Test
@@ -128,7 +138,8 @@ class InfluencerSimEngineTest {
 
     @Test
     fun `milestone ladder and celebrity directory contain all required tiers and handles`() {
-        assertEquals(12, MilestoneAndTaskCatalog.MILESTONES.size)
+        assertEquals(13, MilestoneAndTaskCatalog.MILESTONES.size)
+        assertEquals("First 10 Followers", MilestoneAndTaskCatalog.currentMilestoneFor(10L)?.title)
         assertEquals("New Creator", MilestoneAndTaskCatalog.currentMilestoneFor(100L)?.title)
         assertEquals("Verified-Style Influencer", MilestoneAndTaskCatalog.currentMilestoneFor(10_000L)?.title)
         assertEquals("Social Media Star", MilestoneAndTaskCatalog.currentMilestoneFor(1_000_000L)?.title)

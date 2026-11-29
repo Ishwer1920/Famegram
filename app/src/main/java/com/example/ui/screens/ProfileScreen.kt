@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PersonPin
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
@@ -106,7 +108,9 @@ fun ProfileScreen(
     onOpenStory: (CreatorStory) -> Unit,
     onOpenPersonaProfile: (DirectoryPersona) -> Unit = {},
     onDeletePost: (CreatorPost) -> Unit = {},
-    onOpenGoLive: () -> Unit = {}
+    onOpenGoLive: () -> Unit = {},
+    onOpenWallet: () -> Unit = {},
+    onPromotePost: (CreatorPost) -> Unit = {}
 ) {
     var selectedGridTab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Reels, 2=Tagged, 3=Saved
     var detailPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -163,6 +167,7 @@ fun ProfileScreen(
                             MediaArtwork(
                                 mediaKey = profile.coverBannerPreset,
                                 contentDescription = "Profile cover banner",
+                                alignment = androidx.compose.ui.BiasAlignment(0f, ((profile.coverOffsetY.toFloat() * 2f) - 1f).coerceIn(-1f, 1f)),
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -224,6 +229,17 @@ fun ProfileScreen(
                                         Icons.Default.LiveTv,
                                         contentDescription = "Go Live",
                                         tint = Color(0xFFFF4D5A),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                CoverIconCircle(
+                                    onClick = onOpenWallet,
+                                    tag = "profile_wallet_button"
+                                ) {
+                                    Icon(
+                                        Icons.Default.AccountBalanceWallet,
+                                        contentDescription = "Coin Wallet & Promotions",
+                                        tint = BrandGold,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -830,6 +846,28 @@ fun ProfileScreen(
                     PostMiniMetric("Shares", formatCompactCount(post.sharesCount))
                     PostMiniMetric("Saves", formatCompactCount(post.savesCount))
                     PostMiniMetric("Views", formatCompactCount(post.viewsCount))
+                }
+                if (post.userId.isBlank() || post.userId == profile.userId) {
+                    Button(
+                        onClick = {
+                            detailPost = null
+                            onPromotePost(post)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandAmber),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_promote_post_btn")
+                    ) {
+                        Icon(Icons.Default.Campaign, contentDescription = null, tint = Color(0xFF1A1002), modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (post.mediaType == "REEL") "Promote Reel (Boost Discovery)" else "Promote Post (Boost Discovery)",
+                            color = Color(0xFF1A1002),
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(18.dp))
             }

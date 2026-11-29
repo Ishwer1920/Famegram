@@ -68,13 +68,22 @@ import com.example.billing.BillingUiState
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.QuotaStatus
+import com.example.engine.SubscriptionTier
 import com.example.model.PlayerProfile
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandCopper
+import com.example.ui.theme.BrandCopperDark
+import com.example.ui.theme.BrandCopperGlow
+import com.example.ui.theme.BrandCopperSoft
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
-import com.example.ui.theme.BrandRoyalPurple
 import com.example.ui.theme.BrandViolet
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkOnSurface
+import com.example.ui.theme.DarkOnSurfaceMuted
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.PremiumGoldGradient
 import com.example.ui.theme.PremiumLuxuryGradient
 import java.text.SimpleDateFormat
@@ -82,36 +91,38 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Luxury dark + purple & gold FameGram Premium Membership page.
- * Price: ₹1,999 INR / month — Monthly Recurring Google Play Subscription (`famegram_premium_monthly`).
- * Supports:
- * - Option A: Access Code redemption (`wasted` unlocks Premium in development builds; server-validated in release).
- * - Option B: Google Play Monthly Subscription (`ProductType.SUBS`, zero-trust backend verification).
+ * Phases 4, 5 & 7: FameGram 3-Tier 1-Month Premium Membership Screen.
+ * - Basic (₹599/month) — `famegram_basic_monthly`
+ * - Pro (₹999/month) — `famegram_pro_monthly`
+ * - Max (₹1,999/month) — `famegram_max_monthly`
+ * Strictly 1-Month subscriptions only (no yearly plans).
+ * Strictly NEVER lists Sandbox (Sandbox lives exclusively under Settings -> Sandbox at ₹99/month).
+ * Includes independent "Have an access code?" entry available from every tier card.
  */
 @Composable
 fun PremiumMembershipScreen(
     profile: PlayerProfile,
     billingState: BillingUiState,
     onBack: () -> Unit,
-    onLaunchSubscription: () -> Unit,
+    onLaunchTierSubscription: (SubscriptionTier) -> Unit,
     onRestoreSubscription: () -> Unit,
     onRedeemAccessCode: (code: String, onError: (String) -> Unit) -> Unit
 ) {
     var showTermsDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showAccessCodeDialog by remember { mutableStateOf(false) }
     var accessCodeDraft by remember { mutableStateOf("") }
     var accessCodeError by remember { mutableStateOf<String?>(null) }
 
     val haptics = LocalHapticFeedback.current
-    val isActivePremium = remember(
+    val activeTier = remember(
         profile.isPremium,
+        profile.subscriptionTier,
         profile.premiumSubscriptionStatus,
         profile.premiumExpiresAtEpochMs
     ) {
-        QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
+        QuotaAndLoyaltyEngine.resolveActiveTier(profile)
     }
-
-    val displayPrice = billingState.formattedPrice.ifBlank { "₹1,999/month" }
     val isPendingVerification = profile.premiumPurchaseState == "PENDING_VERIFICATION" ||
         profile.premiumSubscriptionStatus == "PENDING_VERIFICATION" ||
         billingState.hasPendingPurchase
@@ -130,12 +141,13 @@ fun PremiumMembershipScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF130824),
-                        Color(0xFF0B0A0D),
-                        Color(0xFF0E0916)
+                        Color(0xFF1A120F),
+                        DarkBackground,
+                        Color(0xFF100E12)
                     )
                 )
-            ),
+            )
+            .testTag("premium_membership_screen"),
         contentPadding = PaddingValues(bottom = 110.dp)
     ) {
         // Top Header
@@ -153,482 +165,409 @@ fun PremiumMembershipScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = Color.White
+                        tint = DarkOnSurface
                     )
                 }
-                Text(
-                    text = "FameGram Premium",
-                    color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "FameGram Premium",
+                        color = DarkOnSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                    Text(
+                        text = "1-Month Subscriptions • Basic, Pro & Max",
+                        color = DarkOnSurfaceMuted,
+                        fontSize = 11.sp
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = BrandGold.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.45f))
+                    color = if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.18f) else BrandCopper.copy(alpha = 0.18f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.6f) else BrandCopper.copy(alpha = 0.5f)
+                    )
                 ) {
                     Text(
-                        text = if (isActivePremium) "VIP ACTIVE" else "MONTHLY",
-                        color = BrandGold,
+                        text = if (activeTier != SubscriptionTier.FREE) "${activeTier.displayName.uppercase()} ACTIVE" else "1-MONTH PLANS",
+                        color = if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandCopperGlow,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
         }
 
-        // Luxury Hero Card
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF19102A)),
-                border = BorderStroke(1.5.dp, PremiumGoldGradient)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    BrandRoyalPurple.copy(alpha = 0.44f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                        .padding(22.dp)
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(66.dp)
-                                .clip(CircleShape)
-                                .background(PremiumLuxuryGradient),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Premium Crown",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "FameGram Premium",
-                            color = Color.White,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Unlimited AI DMs, unlimited posts & stories, VIP creator badges, and advanced analytics.",
-                            color = Color(0xFFC8BEDE),
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(18.dp))
-
-                        // Pricing Pill
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFF261842),
-                            border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.55f))
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp)
-                            ) {
-                                Text(
-                                    text = displayPrice,
-                                    color = BrandGold,
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                                Text(
-                                    text = "Monthly Recurring Subscription • Cancel Anytime",
-                                    color = Color(0xFFE7D9FF),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(18.dp))
-
-                        // Entitlement / Subscription Status or Subscribe CTA
-                        when {
-                            isActivePremium -> {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = BrandEmerald.copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, BrandEmerald),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Verified,
-                                                contentDescription = "Premium Active",
-                                                tint = BrandEmerald
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = when (profile.premiumSubscriptionStatus) {
-                                                    "GRACE_PERIOD" -> "PREMIUM ACTIVE (GRACE PERIOD)"
-                                                    "CANCELLED" -> "PREMIUM ACTIVE (CANCELS AT END)"
-                                                    else -> "FAMEGRAM PREMIUM ACTIVE"
-                                                },
-                                                color = BrandEmerald,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
-                                        val detailText = buildString {
-                                            append(
-                                                if (profile.premiumSource == "ACCESS_CODE") {
-                                                    "Activated via Access Code"
-                                                } else if (profile.premiumAutoRenewing) {
-                                                    "Google Play Monthly • Auto-renewing"
-                                                } else {
-                                                    "Google Play Monthly Subscription"
-                                                }
-                                            )
-                                            if (expiryLabel != null) {
-                                                append(" • Valid until $expiryLabel")
-                                            }
-                                        }
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = detailText,
-                                            color = Color(0xFFD7F7E8),
-                                            fontSize = 11.sp,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-                            isPendingVerification -> {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = BrandAmber.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.5f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = "Subscription Pending Server Verification",
-                                            color = BrandAmber,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
-                                        )
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(
-                                            text = "Your Google Play monthly subscription receipt has been submitted securely. Premium activates automatically once verified via Google Play Developer API.",
-                                            color = Color(0xFFE4DCEB),
-                                            fontSize = 12.sp,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-                            else -> {
-                                Button(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onLaunchSubscription()
-                                    },
-                                    enabled = !billingState.isPurchaseInFlight,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .testTag("unlock_famegram_premium_button"),
-                                    shape = RoundedCornerShape(28.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = BrandGold,
-                                        contentColor = Color(0xFF1A1002)
-                                    )
-                                ) {
-                                    if (billingState.isPurchaseInFlight) {
-                                        CircularProgressIndicator(
-                                            color = Color(0xFF1A1002),
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                    }
-                                    Text(
-                                        text = "SUBSCRIBE • ₹1,999 / MONTH",
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 14.sp,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        val statusMsg = billingState.statusMessage
-                        if (!statusMsg.isNullOrBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = statusMsg,
-                                color = Color(0xFFBEB2D6),
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = onRestoreSubscription,
-                            shape = RoundedCornerShape(22.dp),
-                            border = BorderStroke(1.dp, Color(0xFF473766)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("restore_purchase_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Restore subscription",
-                                tint = Color(0xFFD7C8F5),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Restore & Resync Subscription",
-                                color = Color(0xFFD7C8F5),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Option A: Access Code Redemption Card (Separate from Sandbox Mode)
-        if (!isActivePremium) {
+        // Current Active Membership Banner / Pending Verification
+        if (activeTier != SubscriptionTier.FREE || isPendingVerification) {
             item {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF171124)),
-                    border = BorderStroke(1.dp, BrandViolet.copy(alpha = 0.45f))
+                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandAmber
+                    )
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = "Premium access code",
-                                tint = BrandGold,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = if (activeTier != SubscriptionTier.FREE) Icons.Filled.Verified else Icons.Filled.Schedule,
+                                contentDescription = null,
+                                tint = if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandAmber
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Have a Premium Access Code?",
-                                color = Color.White,
+                                text = if (activeTier != SubscriptionTier.FREE) {
+                                    "Current Plan: FameGram ${activeTier.displayName} (${activeTier.priceDisplay})"
+                                } else {
+                                    "Subscription Pending Server Verification"
+                                },
+                                color = DarkOnSurface,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                fontSize = 14.sp
                             )
+                        }
+                        val statusDetail = if (activeTier != SubscriptionTier.FREE) {
+                            buildString {
+                                append("Status: ${profile.premiumSubscriptionStatus}")
+                                if (profile.premiumSource.isNotBlank() && profile.premiumSource != "NONE") {
+                                    append(" • Source: ${profile.premiumSource}")
+                                }
+                                if (expiryLabel != null) {
+                                    append(" • Valid until $expiryLabel")
+                                }
+                            }
+                        } else {
+                            "Your Google Play monthly purchase token has been submitted securely. Entitlement unlocks once verified by the backend."
                         }
                         Text(
-                            text = if (BuildConfig.DEBUG) {
-                                "Development build active: enter an authorized Premium access code below to unlock and sync FameGram Premium on your account."
-                            } else {
-                                "Enter a valid promotional or creator partner code. Production codes are verified securely via our backend."
-                            },
-                            color = Color(0xFFB5A9CE),
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
+                            text = statusDetail,
+                            color = DarkOnSurfaceMuted,
+                            fontSize = 12.sp
                         )
-                        OutlinedTextField(
-                            value = accessCodeDraft,
-                            onValueChange = {
-                                accessCodeDraft = it.take(32)
-                                accessCodeError = null
-                            },
-                            placeholder = { Text("Enter access code...", color = Color(0xFF7D7296)) },
-                            singleLine = true,
-                            isError = accessCodeError != null,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = BrandGold,
-                                unfocusedBorderColor = Color(0xFF3E3259),
-                                focusedContainerColor = Color(0xFF1F1633),
-                                unfocusedContainerColor = Color(0xFF1F1633)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("premium_access_code_input")
-                        )
-                        if (accessCodeError != null) {
-                            Text(
-                                text = accessCodeError!!,
-                                color = BrandCoral,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onRedeemAccessCode(accessCodeDraft) { err ->
-                                    accessCodeError = err
-                                }
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandViolet,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("premium_access_code_submit")
-                        ) {
-                            Text("Redeem Access Code", fontWeight = FontWeight.ExtraBold)
-                        }
                     }
                 }
             }
         }
 
-        // Free vs Premium Comparison Matrix
+        // 3 Distinct Monthly Plan Cards: Basic (₹599), Pro (₹999), Max (₹1,999)
+        val paidTiers = listOf(SubscriptionTier.BASIC, SubscriptionTier.PRO, SubscriptionTier.MAX)
+        items(paidTiers.size) { idx ->
+            val tier = paidTiers[idx]
+            val ent = QuotaAndLoyaltyEngine.entitlementsFor(tier)
+            val isCurrent = activeTier == tier
+            val isRecommended = tier == SubscriptionTier.PRO
+            val priceLabel = billingState.tierPriceLabels[tier] ?: tier.priceDisplay
+
+            val cardBorder = when {
+                isCurrent -> BorderStroke(2.dp, BrandEmerald)
+                tier == SubscriptionTier.MAX -> BorderStroke(1.5.dp, PremiumGoldGradient)
+                isRecommended -> BorderStroke(1.5.dp, BrandCopper)
+                else -> BorderStroke(1.dp, Color(0xFF342E38))
+            }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("tier_card_${tier.name.lowercase()}"),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                border = cardBorder
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "FameGram ${tier.displayName}",
+                                    color = DarkOnSurface,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                if (isRecommended) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = BrandCopper.copy(alpha = 0.22f)
+                                    ) {
+                                        Text(
+                                            text = "POPULAR",
+                                            color = BrandCopperGlow,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                if (tier == SubscriptionTier.MAX) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = BrandGold.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = "ULTIMATE",
+                                            color = BrandGold,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = when (tier) {
+                                    SubscriptionTier.BASIC -> "Essential upgrade for active creators"
+                                    SubscriptionTier.PRO -> "Priority AI, deeper analytics & discovery controls"
+                                    SubscriptionTier.MAX -> "Maximum creator power, highest limits & VIP perks"
+                                    SubscriptionTier.FREE -> ""
+                                },
+                                color = DarkOnSurfaceMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = priceLabel,
+                                color = if (tier == SubscriptionTier.MAX) BrandGold else BrandCopperSoft,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "1 month only",
+                                color = DarkOnSurfaceMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFF26222B))
+
+                    val highlights = when (tier) {
+                        SubscriptionTier.BASIC -> listOf(
+                            "${ent.dailyDmLimit} AI Direct Messages / 24h (up from 20)",
+                            "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
+                            "${ent.dailyLikesLimit} Likes & ${ent.dailyCommentsLimit} Comments / 24h",
+                            "Basic Creator Analytics + Verified Style Badge",
+                            "Standard AI priority & basic discovery controls"
+                        )
+                        SubscriptionTier.PRO -> listOf(
+                            "${ent.dailyDmLimit} AI Direct Messages / 24h",
+                            "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
+                            "Advanced Creator Analytics + Discovery Preferences",
+                            "Priority Gemini AI Responses + Pro Badge",
+                            "Full celebrity & creator persona access"
+                        )
+                        SubscriptionTier.MAX -> listOf(
+                            "${ent.dailyDmLimit} AI Direct Messages / 24h (Highest Capacity)",
+                            "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
+                            "Full Pro Analytics + Top Discovery Controls & Boosts",
+                            "Fastest VIP Gemini AI Priority + Exclusive Gold Max Badge",
+                            "Priority live creator controls & maximum customization"
+                        )
+                        SubscriptionTier.FREE -> emptyList()
+                    }
+
+                    highlights.forEach { perk ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = if (tier == SubscriptionTier.MAX) BrandGold else BrandCopperSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = perk,
+                                color = DarkOnSurface,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLaunchTierSubscription(tier)
+                        },
+                        enabled = !isCurrent && !billingState.isPurchaseInFlight,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("subscribe_tier_${tier.name.lowercase()}"),
+                        shape = RoundedCornerShape(25.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = when {
+                                isCurrent -> BrandEmerald
+                                tier == SubscriptionTier.MAX -> BrandGold
+                                else -> BrandCopper
+                            },
+                            contentColor = if (tier == SubscriptionTier.MAX && !isCurrent) Color(0xFF1A1002) else Color.White
+                        )
+                    ) {
+                        if (billingState.isPurchaseInFlight && !isCurrent) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (isCurrent) {
+                                "Active Plan"
+                            } else {
+                                "Subscribe to ${tier.displayName} • $priceLabel"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    // Phase 5: Access code option accessible from every plan card
+                    TextButton(
+                        onClick = { showAccessCodeDialog = true },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("tier_access_code_${tier.name.lowercase()}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = DarkOnSurfaceMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Have an access code?",
+                            color = DarkOnSurfaceMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Restore Purchases & Billing Status
         item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val statusMsg = billingState.statusMessage
+                if (!statusMsg.isNullOrBlank()) {
+                    Text(
+                        text = statusMsg,
+                        color = BrandCopperGlow,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRestoreSubscription,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, Color(0xFF3E3845)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_purchase_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Restore purchases",
+                        tint = DarkOnSurface,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Restore & Resync Purchases",
+                        color = DarkOnSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Phase 7: Full Free | Basic | Pro | Max Entitlement Comparison Table
+        item {
+            val freeE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.FREE)
+            val basicE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.BASIC)
+            val proE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.PRO)
+            val maxE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.MAX)
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF15121D)),
-                border = BorderStroke(1.dp, Color(0xFF2B243A))
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                border = BorderStroke(1.dp, Color(0xFF2B2730))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Free vs. FameGram Premium",
-                        color = Color.White,
+                        text = "Compare Monthly Plans",
+                        color = DarkOnSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Feature",
-                            color = Color(0xFF9F96B5),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1.4f)
-                        )
-                        Text(
-                            text = "Free (24h)",
-                            color = Color(0xFF9F96B5),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(0.8f)
-                        )
-                        Text(
-                            text = "Premium",
-                            color = BrandGold,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(0.9f)
-                        )
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        color = Color(0xFF282236)
+                    Spacer(Modifier.height(10.dp))
+                    ComparisonRow(
+                        label = "Feature",
+                        c1 = "Free",
+                        c2 = "Basic",
+                        c3 = "Pro",
+                        c4 = "Max",
+                        isHeader = true
                     )
-                    val rows = listOf(
-                        Triple("AI Direct Messages", "20 / 24h", "Unlimited"),
-                        Triple("Photo & Reel Posts", "3 / 24h", "Unlimited"),
-                        Triple("24h Stories", "5 / 24h", "Unlimited"),
-                        Triple("Likes", "100 / 24h", "Unlimited"),
-                        Triple("Comments", "30 / 24h", "Unlimited"),
-                        Triple("AI Chat Priority & Memory", "Standard", "Priority VIP"),
-                        Triple("All 10 AI Personality Types", "Standard", "VIP Access"),
-                        Triple("Creator Analytics Suite", "Core", "Advanced Pro"),
-                        Triple("Profile Themes & Badge", "5 Themes", "Exclusive Gold")
-                    )
-                    rows.forEachIndexed { idx, (label, freeVal, premVal) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = label,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                modifier = Modifier.weight(1.4f)
-                            )
-                            Text(
-                                text = freeVal,
-                                color = Color(0xFFA79EB8),
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.weight(0.8f)
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.weight(0.9f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = BrandGold,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = premVal,
-                                    color = BrandGold,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        if (idx < rows.lastIndex) {
-                            HorizontalDivider(color = Color(0xFF211C2E))
-                        }
-                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFF28242D))
+                    ComparisonRow("Price / mo", "₹0", "₹599", "₹999", "₹1,999")
+                    ComparisonRow("AI Chats/24h", "${freeE.dailyDmLimit}", "${basicE.dailyDmLimit}", "${proE.dailyDmLimit}", "${maxE.dailyDmLimit}")
+                    ComparisonRow("Posts/24h", "${freeE.dailyPostsLimit}", "${basicE.dailyPostsLimit}", "${proE.dailyPostsLimit}", "${maxE.dailyPostsLimit}")
+                    ComparisonRow("Stories/24h", "${freeE.dailyStoriesLimit}", "${basicE.dailyStoriesLimit}", "${proE.dailyStoriesLimit}", "${maxE.dailyStoriesLimit}")
+                    ComparisonRow("Likes/24h", "${freeE.dailyLikesLimit}", "${basicE.dailyLikesLimit}", "${proE.dailyLikesLimit}", "${maxE.dailyLikesLimit}")
+                    ComparisonRow("Comments/24h", "${freeE.dailyCommentsLimit}", "${basicE.dailyCommentsLimit}", "${proE.dailyCommentsLimit}", "${maxE.dailyCommentsLimit}")
+                    ComparisonRow("Analytics", "Core", "Basic+", "Pro", "Max")
+                    ComparisonRow("Discovery", "Basic", "Basic", "Full", "Full+")
+                    ComparisonRow("AI Priority", "Std", "Std+", "Fast", "VIP")
                 }
             }
         }
 
-        // Fair-Play & Subscription Transparency Notice
+        // Subscription Transparency Notice (strictly noting Sandbox is separate)
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF15121D)),
-                border = BorderStroke(1.dp, Color(0xFF2A2438))
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
+                border = BorderStroke(1.dp, Color(0xFF2D2933))
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -637,21 +576,21 @@ fun PremiumMembershipScreen(
                     Icon(
                         imageVector = Icons.Filled.Shield,
                         contentDescription = "Subscription security",
-                        tint = BrandViolet,
+                        tint = BrandCopperSoft,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Google Play Monthly Subscription & Fair Play",
-                            color = Color.White,
+                            text = "Monthly Billing & Fair-Play Transparency",
+                            color = DarkOnSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Billed via Google Play as a monthly recurring subscription (${QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID}) at ₹1,999 INR/month. Renews automatically unless cancelled at least 24 hours before the end of the current period in Google Play Subscriptions. Sandbox Mode remains strictly separate.",
-                            color = Color(0xFFA79EB8),
+                            text = "Basic (₹599/month), Pro (₹999/month), and Max (₹1,999/month) are 1-month recurring Google Play subscriptions verified server-side. Cancel anytime via Google Play Store > Subscriptions. Sandbox Mode is a separate add-on managed only inside Settings.",
+                            color = DarkOnSurfaceMuted,
                             fontSize = 11.sp,
                             lineHeight = 16.sp
                         )
@@ -669,14 +608,86 @@ fun PremiumMembershipScreen(
                 horizontalArrangement = Arrangement.Center
             ) {
                 TextButton(onClick = { showTermsDialog = true }) {
-                    Text("Terms of Service", color = Color(0xFFBBAAD9), fontSize = 12.sp)
+                    Text("Terms of Service", color = DarkOnSurfaceMuted, fontSize = 12.sp)
                 }
-                Text("•", color = Color(0xFF6B6082), modifier = Modifier.padding(top = 12.dp))
+                Text("•", color = DarkOnSurfaceMuted, modifier = Modifier.padding(top = 12.dp))
                 TextButton(onClick = { showPrivacyDialog = true }) {
-                    Text("Privacy Policy", color = Color(0xFFBBAAD9), fontSize = 12.sp)
+                    Text("Privacy Policy", color = DarkOnSurfaceMuted, fontSize = 12.sp)
                 }
             }
         }
+    }
+
+    if (showAccessCodeDialog) {
+        AlertDialog(
+            onDismissRequest = { showAccessCodeDialog = false },
+            containerColor = DarkSurface,
+            titleContentColor = DarkOnSurface,
+            textContentColor = DarkOnSurfaceMuted,
+            title = { Text("Have an access code?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (BuildConfig.DEBUG) {
+                            "Enter an authorized plan access code to unlock Basic, Pro, or Max on this account."
+                        } else {
+                            "Enter your promotional or partner access code. Production codes are verified securely via our backend."
+                        },
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = accessCodeDraft,
+                        onValueChange = {
+                            accessCodeDraft = it.take(36)
+                            accessCodeError = null
+                        },
+                        placeholder = { Text("Enter access code...") },
+                        singleLine = true,
+                        isError = accessCodeError != null,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = DarkOnSurface,
+                            unfocusedTextColor = DarkOnSurface,
+                            focusedBorderColor = BrandCopper
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("premium_access_code_input")
+                    )
+                    if (accessCodeError != null) {
+                        Text(
+                            text = accessCodeError!!,
+                            color = BrandCoral,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRedeemAccessCode(accessCodeDraft) { err ->
+                            accessCodeError = err
+                        }
+                        if (accessCodeError == null && accessCodeDraft.isNotBlank()) {
+                            accessCodeDraft = ""
+                            showAccessCodeDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCopper),
+                    modifier = Modifier.testTag("premium_access_code_submit")
+                ) {
+                    Text("Redeem", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccessCodeDialog = false }) {
+                    Text("Cancel", color = DarkOnSurfaceMuted)
+                }
+            }
+        )
     }
 
     if (showTermsDialog) {
@@ -685,7 +696,7 @@ fun PremiumMembershipScreen(
             title = { Text("FameGram Terms of Service") },
             text = {
                 Text(
-                    "FameGram is a fictional social media simulation game. All follower counts, simulated fans, brand campaigns, and AI persona chats are simulated for entertainment. FameGram Premium (₹1,999 INR / month recurring subscription) is processed via Google Play Billing and verified server-side. Cancel anytime via Google Play Store > Subscriptions."
+                    "FameGram is a fictional social media simulation experience. Simulated audiences, AI personalities, and creator milestones are for entertainment. Monthly memberships (Basic ₹599/mo, Pro ₹999/mo, Max ₹1,999/mo) are processed via Google Play Billing and verified server-side. Cancel anytime via Google Play Store > Subscriptions."
                 )
             },
             confirmButton = {
@@ -700,7 +711,7 @@ fun PremiumMembershipScreen(
             title = { Text("FameGram Privacy Policy") },
             text = {
                 Text(
-                    "FameGram stores your game profile, posts, stories, and chat history securely in your private Firebase Firestore workspace tied to your Google Sign-In UID. Uploaded photos and videos remain stored in app-private storage. You may permanently delete your account and all cloud data at any time in Settings > Account & Safety."
+                    "FameGram stores your creator profile, onboarding preferences, posts, stories, and chat history securely in your private Firebase Firestore workspace tied to your authenticated account. You can permanently delete your account and cloud data anytime in Settings."
                 )
             },
             confirmButton = {
@@ -710,8 +721,65 @@ fun PremiumMembershipScreen(
     }
 }
 
+@Composable
+private fun ComparisonRow(
+    label: String,
+    c1: String,
+    c2: String,
+    c3: String,
+    c4: String,
+    isHeader: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = if (isHeader) DarkOnSurfaceMuted else DarkOnSurface,
+            fontSize = 11.sp,
+            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.weight(1.35f)
+        )
+        Text(
+            text = c1,
+            color = DarkOnSurfaceMuted,
+            fontSize = 11.sp,
+            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(0.65f)
+        )
+        Text(
+            text = c2,
+            color = if (isHeader) BrandCopperSoft else DarkOnSurface,
+            fontSize = 11.sp,
+            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(0.7f)
+        )
+        Text(
+            text = c3,
+            color = if (isHeader) BrandCopper else BrandCopperSoft,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(0.7f)
+        )
+        Text(
+            text = c4,
+            color = BrandGold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(0.75f)
+        )
+    }
+}
+
 /**
- * Friendly modal shown whenever a Free-tier player hits any rolling 24-hour quota.
+ * Friendly modal shown whenever a user hits their tier's rolling 24-hour quota.
  */
 @Composable
 fun QuotaLimitDialog(
@@ -721,9 +789,9 @@ fun QuotaLimitDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171224),
-        titleContentColor = Color.White,
-        textContentColor = Color(0xFFDCD4EC),
+        containerColor = DarkSurface,
+        titleContentColor = DarkOnSurface,
+        textContentColor = DarkOnSurfaceMuted,
         icon = {
             Box(
                 modifier = Modifier
@@ -741,7 +809,7 @@ fun QuotaLimitDialog(
         },
         title = {
             Text(
-                text = "Daily ${status.action.label} Limit Reached",
+                text = "Daily ${status.action.displayName} Limit Reached",
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center
             )
@@ -749,14 +817,14 @@ fun QuotaLimitDialog(
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "You've reached today's creator limit. Upgrade to FameGram Premium for unlimited access or wait for your rolling 24-hour window to reset.",
+                    text = "You've reached your ${status.activeTier.displayName} plan's 24-hour limit. Upgrade your monthly plan for higher limits or wait for your rolling window to reset.",
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(12.dp))
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF231A38)
+                    color = DarkSurfaceVariant
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -786,22 +854,22 @@ fun QuotaLimitDialog(
                     onUpgrade()
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrandGold,
-                    contentColor = Color(0xFF1A1002)
+                    containerColor = BrandCopper,
+                    contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.testTag("quota_dialog_upgrade_button")
             ) {
                 Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Go Premium • ₹1,999/mo", fontWeight = FontWeight.ExtraBold)
+                Text("Explore Plans", fontWeight = FontWeight.ExtraBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Wait for Reset", color = Color(0xFFB5A8CC))
+                Text("Wait for Reset", color = DarkOnSurfaceMuted)
             }
         }
     )
@@ -816,16 +884,17 @@ fun DailyQuotaOverviewCard(
     onUpgradeClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isActivePremium = remember(
+    val activeTier = remember(
         profile.isPremium,
+        profile.subscriptionTier,
         profile.premiumSubscriptionStatus,
         profile.premiumExpiresAtEpochMs
     ) {
-        QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
+        QuotaAndLoyaltyEngine.resolveActiveTier(profile)
     }
 
     val statuses = remember(
-        isActivePremium,
+        activeTier,
         profile.quotaDmTimestamps,
         profile.quotaPostTimestamps,
         profile.quotaStoryTimestamps,
@@ -833,11 +902,11 @@ fun DailyQuotaOverviewCard(
         profile.quotaCommentTimestamps
     ) {
         listOf(
-            QuotaAndLoyaltyEngine.evaluate(QuotaAction.DIRECT_MESSAGE, profile.quotaDmTimestamps, isActivePremium),
-            QuotaAndLoyaltyEngine.evaluate(QuotaAction.POST, profile.quotaPostTimestamps, isActivePremium),
-            QuotaAndLoyaltyEngine.evaluate(QuotaAction.STORY, profile.quotaStoryTimestamps, isActivePremium),
-            QuotaAndLoyaltyEngine.evaluate(QuotaAction.LIKE, profile.quotaLikeTimestamps, isActivePremium),
-            QuotaAndLoyaltyEngine.evaluate(QuotaAction.COMMENT, profile.quotaCommentTimestamps, isActivePremium)
+            QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.DIRECT_MESSAGE, profile.quotaDmTimestamps, profile),
+            QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.POST, profile.quotaPostTimestamps, profile),
+            QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.STORY, profile.quotaStoryTimestamps, profile),
+            QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.LIKE, profile.quotaLikeTimestamps, profile),
+            QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.COMMENT, profile.quotaCommentTimestamps, profile)
         )
     }
 
@@ -854,25 +923,24 @@ fun DailyQuotaOverviewCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isActivePremium) "FameGram Premium Quotas" else "Rolling 24h Free Quotas",
+                        text = "${activeTier.displayName} Plan Rolling 24h Quotas",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isActivePremium) "Unlimited access unlocked across all creator tools"
-                        else "Each action resets automatically 24 hours after use",
+                        text = "Each action resets automatically 24 hours after use",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (!isActivePremium) {
+                if (activeTier != SubscriptionTier.MAX) {
                     Button(
                         onClick = onUpgradeClick,
                         shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandGold,
-                            contentColor = Color(0xFF1A1002)
+                            containerColor = BrandCopper,
+                            contentColor = Color.White
                         )
                     ) {
                         Text("Upgrade", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
@@ -889,7 +957,7 @@ fun DailyQuotaOverviewCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = st.action.label,
+                        text = st.action.displayName,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.width(120.dp)
@@ -908,7 +976,7 @@ fun DailyQuotaOverviewCard(
                                 .weight(1f)
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = if (st.remaining == 0) BrandCoral else BrandAmber,
+                            color = if (st.remaining == 0) BrandCoral else BrandCopper,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         )
                         Spacer(Modifier.width(10.dp))

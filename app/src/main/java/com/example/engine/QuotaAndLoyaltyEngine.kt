@@ -1,157 +1,222 @@
 package com.example.engine
 
 import com.example.model.PlayerProfile
-import kotlin.math.abs
+
+object QuotaConfig {
+    const val DM_LIMIT_PER_24H = 20
+    const val POST_LIMIT_PER_24H = 3
+    const val STORY_LIMIT_PER_24H = 5
+    const val LIKE_LIMIT_PER_24H = 100
+    const val COMMENT_LIMIT_PER_24H = 30
+    const val ROLLING_WINDOW_MS = 24L * 60L * 60L * 1000L
+}
+
+enum class QuotaAction(
+    val displayName: String,
+    val freeDailyLimit: Int,
+    val profileFieldKey: String
+) {
+    DIRECT_MESSAGE("Direct & AI Messages", QuotaConfig.DM_LIMIT_PER_24H, "quotaDmTimestamps"),
+    POST("Photo & Video Posts / Reels", QuotaConfig.POST_LIMIT_PER_24H, "quotaPostTimestamps"),
+    STORY("24-Hour Stories", QuotaConfig.STORY_LIMIT_PER_24H, "quotaStoryTimestamps"),
+    LIKE("Post Likes", QuotaConfig.LIKE_LIMIT_PER_24H, "quotaLikeTimestamps"),
+    COMMENT("Post Comments", QuotaConfig.COMMENT_LIMIT_PER_24H, "quotaCommentTimestamps")
+}
 
 /**
- * Centralized rolling 24-hour quota configuration for Free vs. FameGram Premium tiers.
- * Mirrors the server-side validation contract documented in PLAY_STORE_RELEASE_GUIDE.md.
+ * Monthly FameGram Premium tiers (Phases 4 & 7).
+ * IMPORTANT: Every Premium plan is valid for ONE MONTH ONLY (no yearly subscriptions).
+ * Sandbox (₹99 / month) is NEVER included in Basic, Pro, or Max.
  */
-object QuotaConfig {
-    const val ROLLING_WINDOW_MS: Long = 24L * 60L * 60L * 1_000L
-    const val DM_LIMIT_PER_24H: Int = 20
-    const val POST_LIMIT_PER_24H: Int = 3
-    const val STORY_LIMIT_PER_24H: Int = 5
-    const val LIKE_LIMIT_PER_24H: Int = 100
-    const val COMMENT_LIMIT_PER_24H: Int = 30
-}
-
-enum class QuotaFeature(
+enum class SubscriptionTier(
+    val id: String,
     val displayName: String,
-    val freeLimitPer24h: Int
+    val monthlyPriceInr: Int,
+    val priceDisplay: String,
+    val productId: String,
+    val tagline: String,
+    val badgeLabel: String
 ) {
-    DIRECT_MESSAGE("Direct Messages", QuotaConfig.DM_LIMIT_PER_24H),
-    POST("Posts & Reels", QuotaConfig.POST_LIMIT_PER_24H),
-    STORY("24h Stories", QuotaConfig.STORY_LIMIT_PER_24H),
-    LIKE("Likes", QuotaConfig.LIKE_LIMIT_PER_24H),
-    COMMENT("Comments", QuotaConfig.COMMENT_LIMIT_PER_24H);
-
-    val label: String get() = displayName
-    val freeDailyLimit: Int get() = freeLimitPer24h
-}
-
-typealias QuotaAction = QuotaFeature
-
-data class QuotaStatus(
-    val feature: QuotaFeature,
-    val isPremium: Boolean,
-    val usedInWindow: Int,
-    val limit: Int,
-    val remaining: Int,
-    val resetInMs: Long
-) {
-    val isAllowed: Boolean get() = isPremium || remaining > 0
-    val allowed: Boolean get() = isAllowed
-    val action: QuotaFeature get() = feature
-    val isUnlimited: Boolean get() = isPremium
-    val used: Int get() = usedInWindow
-    val resetInMillis: Long get() = resetInMs
-}
-
-enum class RelationshipTier(
-    val label: String,
-    val minScore: Long,
-    val maxScore: Long,
-    val badgeColorHex: String,
-    val unlockedPerks: List<String>
-) {
-    STRANGER(
-        label = "Stranger",
-        minScore = 0L,
-        maxScore = 19L,
-        badgeColorHex = "#8E8E9E",
-        unlockedPerks = listOf("Public DMs open")
+    FREE(
+        id = "FREE",
+        displayName = "Free",
+        monthlyPriceInr = 0,
+        priceDisplay = "₹0 / month",
+        productId = "",
+        tagline = "Core creator experience with daily allowances",
+        badgeLabel = "FREE"
     ),
-    ACQUAINTANCE(
-        label = "Acquaintance",
-        minScore = 20L,
-        maxScore = 39L,
-        badgeColorHex = "#60A5FA",
-        unlockedPerks = listOf("Warm replies", "Occasional story views")
+    BASIC(
+        id = "BASIC",
+        displayName = "Basic",
+        monthlyPriceInr = 599,
+        priceDisplay = "₹599 / month",
+        productId = "famegram_basic_monthly",
+        tagline = "Increased posts, Stories, AI chats & discovery controls",
+        badgeLabel = "BASIC"
     ),
-    FRIEND(
-        label = "Friend",
-        minScore = 40L,
-        maxScore = 59L,
-        badgeColorHex = "#34D399",
-        unlockedPerks = listOf("Priority story replies", "Post shoutouts")
+    PRO(
+        id = "PRO",
+        displayName = "Pro",
+        monthlyPriceInr = 999,
+        priceDisplay = "₹999 / month",
+        productId = "famegram_pro_monthly",
+        tagline = "Advanced analytics, higher quotas & creator tools",
+        badgeLabel = "PRO"
     ),
-    CLOSE_FRIEND(
-        label = "Close Friend",
-        minScore = 60L,
-        maxScore = 79L,
-        badgeColorHex = "#FBBF24",
-        unlockedPerks = listOf("Exclusive conversations", "Collab invitations")
-    ),
-    BEST_FRIEND(
-        label = "Best Friend",
-        minScore = 80L,
-        maxScore = 94L,
-        badgeColorHex = "#FB7185",
-        unlockedPerks = listOf("Private creator events", "Viral co-post boosts")
-    ),
-    INNER_CIRCLE(
-        label = "Inner Circle",
-        minScore = 95L,
-        maxScore = 100L,
-        badgeColorHex = "#C084FC",
-        unlockedPerks = listOf("VIP brand introductions", "Inner Circle exclusives", "Max friendship trophy")
+    MAX(
+        id = "MAX",
+        displayName = "Max",
+        monthlyPriceInr = 1999,
+        priceDisplay = "₹1,999 / month",
+        productId = "famegram_max_monthly",
+        tagline = "Highest allowances, priority collabs & full discovery controls",
+        badgeLabel = "MAX"
     );
 
-    val title: String get() = label
-    val perkSummary: String get() = unlockedPerks.joinToString(" • ")
-    val perkDescription: String get() = perkSummary
+    companion object {
+        fun fromId(raw: String?): SubscriptionTier =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: FREE
+
+        fun fromProductId(productId: String): SubscriptionTier? =
+            entries.firstOrNull { it.productId.isNotEmpty() && it.productId == productId }
+                ?: if (productId == QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID) MAX else null
+    }
+}
+
+/**
+ * Central configurable Entitlement Matrix (Phase 7).
+ * All limits are transparent, configurable, and enforced per active tier.
+ */
+data class TierEntitlements(
+    val tier: SubscriptionTier,
+    val dailyPostsLimit: Int,
+    val dailyReelsLimit: Int,
+    val dailyStoriesLimit: Int,
+    val dailyDmLimit: Int,
+    val dailyAiInteractionsLimit: Int,
+    val dailyLikesLimit: Int,
+    val dailyCommentsLimit: Int,
+    val analyticsLevel: String,
+    val discoveryPreferencesLevel: String,
+    val profileCustomizationLevel: String,
+    val creatorToolsLevel: String,
+    val supportsAdvancedDiscovery: Boolean,
+    val supportsPriorityCollaborations: Boolean,
+    val maxProfiles: Int = 1,
+    val discoveryBoostMultiplier: Double = 1.0
+)
+
+data class QuotaStatus(
+    val action: QuotaAction,
+    val used: Int,
+    val limit: Int,
+    val remaining: Int,
+    val resetInMillis: Long,
+    val allowed: Boolean,
+    val isUnlimited: Boolean,
+    val activeTier: SubscriptionTier = SubscriptionTier.FREE
+)
+
+enum class RelationshipTier(
+    val title: String,
+    val minScore: Long,
+    val badgeHex: String,
+    val description: String
+) {
+    STRANGER("Stranger", 0L, "#9CA3AF", "Polite first impressions & casual creator replies."),
+    ACQUAINTANCE("Acquaintance", 15L, "#38BDF8", "Remembers your handle & reacts warmly."),
+    FRIEND("Friend", 35L, "#34D399", "Shares candid advice & hypes your new drops."),
+    CLOSE_FRIEND("Close Friend", 55L, "#F59E0B", "Frequent check-ins & authentic creator banter."),
+    BEST_FRIEND("Best Friend", 75L, "#D9733F", "Deep trust, co-planning reels & strong support."),
+    INNER_CIRCLE("Inner Circle", 90L, "#F43F5E", "VIP priority collabs, shoutouts & loyalty.")
 }
 
 data class AudienceDemographics(
     val ageGroups: List<Pair<String, Int>>,
     val topRegions: List<Pair<String, Int>>,
-    val bestPostingWindow: String,
-    val peakDay: String
+    val peakActiveHourLabel: String = "8:00 PM – 10:00 PM"
 )
 
-sealed interface PremiumAccessCodeResult {
-    data object UnlockedDev : PremiumAccessCodeResult
-    data object RequiresBackendValidation : PremiumAccessCodeResult
-    data class Invalid(val message: String) : PremiumAccessCodeResult
+data class StoryViewerEntry(
+    val handle: String,
+    val displayName: String,
+    val reactionEmoji: String = "",
+    val liked: Boolean = false,
+    val viewedAtEpochMs: Long = 0L,
+    val avatarColorHex: String = "#D9733F",
+    val isOnline: Boolean = false
+)
+
+data class StoryDeckPosition(
+    val accountIndex: Int,
+    val segmentIndex: Int,
+    val shouldClose: Boolean
+)
+
+object StoryDeckNavigator {
+    fun nextSegmentOrAccount(
+        segmentCountsPerAccount: List<Int>,
+        currentAccount: Int,
+        currentSegment: Int
+    ): StoryDeckPosition {
+        if (segmentCountsPerAccount.isEmpty() || currentAccount !in segmentCountsPerAccount.indices) {
+            return StoryDeckPosition(0, 0, shouldClose = true)
+        }
+        val countInCurrent = segmentCountsPerAccount[currentAccount].coerceAtLeast(1)
+        if (currentSegment + 1 < countInCurrent) {
+            return StoryDeckPosition(currentAccount, currentSegment + 1, shouldClose = false)
+        }
+        if (currentAccount + 1 < segmentCountsPerAccount.size) {
+            return StoryDeckPosition(currentAccount + 1, 0, shouldClose = false)
+        }
+        return StoryDeckPosition(currentAccount, currentSegment, shouldClose = true)
+    }
+
+    fun previousSegmentOrAccount(
+        segmentCountsPerAccount: List<Int>,
+        currentAccount: Int,
+        currentSegment: Int
+    ): StoryDeckPosition {
+        if (segmentCountsPerAccount.isEmpty() || currentAccount !in segmentCountsPerAccount.indices) {
+            return StoryDeckPosition(0, 0, shouldClose = true)
+        }
+        if (currentSegment > 0) {
+            return StoryDeckPosition(currentAccount, currentSegment - 1, shouldClose = false)
+        }
+        if (currentAccount > 0) {
+            val prevCount = segmentCountsPerAccount[currentAccount - 1].coerceAtLeast(1)
+            return StoryDeckPosition(currentAccount - 1, prevCount - 1, shouldClose = false)
+        }
+        return StoryDeckPosition(0, 0, shouldClose = false)
+    }
+
+    fun nextAccount(totalAccounts: Int, currentAccount: Int): StoryDeckPosition {
+        if (currentAccount + 1 < totalAccounts) {
+            return StoryDeckPosition(currentAccount + 1, 0, shouldClose = false)
+        }
+        return StoryDeckPosition(currentAccount.coerceAtLeast(0), 0, shouldClose = true)
+    }
+
+    fun previousAccount(totalAccounts: Int, currentAccount: Int): StoryDeckPosition {
+        if (totalAccounts <= 0) return StoryDeckPosition(0, 0, shouldClose = true)
+        return StoryDeckPosition((currentAccount - 1).coerceAtLeast(0), 0, shouldClose = false)
+    }
 }
 
 enum class AccessCodeGrant(
-    val title: String,
-    val grantsPremium: Boolean,
-    val premiumLifetime: Boolean,
-    val premiumDurationMs: Long,
+    val label: String,
+    val grantedTier: SubscriptionTier?,
     val grantsSandbox: Boolean,
-    val sandboxLifetime: Boolean,
-    val sandboxDurationMs: Long
+    val durationDays: Long
 ) {
-    LIFETIME_ALL(
-        title = "Lifetime Premium + Lifetime Sandbox",
-        grantsPremium = true,
-        premiumLifetime = true,
-        premiumDurationMs = 0L,
-        grantsSandbox = true,
-        sandboxLifetime = true,
-        sandboxDurationMs = 0L
-    ),
-    SANDBOX_ONE_YEAR(
-        title = "Sandbox Membership (1 Year)",
-        grantsPremium = false,
-        premiumLifetime = false,
-        premiumDurationMs = 0L,
-        grantsSandbox = true,
-        sandboxLifetime = false,
-        sandboxDurationMs = 365L * 24L * 60L * 60L * 1_000L
-    ),
-    PREMIUM_ONE_MONTH(
-        title = "FameGram Premium (1 Month)",
-        grantsPremium = true,
-        premiumLifetime = false,
-        premiumDurationMs = 30L * 24L * 60L * 60L * 1_000L,
-        grantsSandbox = false,
-        sandboxLifetime = false,
-        sandboxDurationMs = 0L
-    )
+    LIFETIME_ALL("Developer QA Override (Max + Sandbox)", SubscriptionTier.MAX, true, 0L),
+    BASIC_ONE_MONTH("FameGram Basic (1 Month)", SubscriptionTier.BASIC, false, 30L),
+    PRO_ONE_MONTH("FameGram Pro (1 Month)", SubscriptionTier.PRO, false, 30L),
+    MAX_ONE_MONTH("FameGram Max (1 Month)", SubscriptionTier.MAX, false, 30L),
+    PREMIUM_ONE_MONTH("FameGram Max (1 Month)", SubscriptionTier.MAX, false, 30L),
+    SANDBOX_ONE_MONTH("FameGram Sandbox (1 Month)", null, true, 30L),
+    SANDBOX_ONE_YEAR("FameGram Sandbox (1 Year)", null, true, 365L)
 }
 
 sealed interface AccessCodeValidationResult {
@@ -160,369 +225,357 @@ sealed interface AccessCodeValidationResult {
     data class Invalid(val message: String) : AccessCodeValidationResult
 }
 
-/**
- * Structured representation of a viewer entry on the player's own story.
- * Serialized compactly as `"handle|displayName|reaction|liked|timestampMs|avatarHex|isOnline"`
- * while preserving backward compatibility with legacy plain-handle entries.
- */
-data class StoryViewerEntry(
-    val handle: String,
-    val displayName: String,
-    val reactionEmoji: String = "",
-    val liked: Boolean = false,
-    val viewedAtEpochMs: Long = 0L,
-    val avatarColorHex: String = "#E8A23B",
-    val isOnline: Boolean = false
-)
-
-data class StoryDeckPosition(
-    val accountIndex: Int,
-    val segmentIndex: Int,
-    val shouldClose: Boolean = false
-)
-
-/**
- * Pure navigation state machine for multi-account, multi-segment Story Viewer gestures.
- */
-object StoryDeckNavigator {
-
-    fun nextSegmentOrAccount(
-        accountSegmentCounts: List<Int>,
-        accountIndex: Int,
-        segmentIndex: Int
-    ): StoryDeckPosition {
-        if (accountSegmentCounts.isEmpty()) return StoryDeckPosition(0, 0, shouldClose = true)
-        val safeAcc = accountIndex.coerceIn(0, accountSegmentCounts.lastIndex)
-        val segCount = accountSegmentCounts[safeAcc].coerceAtLeast(1)
-        return when {
-            segmentIndex + 1 < segCount -> StoryDeckPosition(safeAcc, segmentIndex + 1)
-            safeAcc + 1 < accountSegmentCounts.size -> StoryDeckPosition(safeAcc + 1, 0)
-            else -> StoryDeckPosition(safeAcc, segCount - 1, shouldClose = true)
-        }
-    }
-
-    fun previousSegmentOrAccount(
-        accountSegmentCounts: List<Int>,
-        accountIndex: Int,
-        segmentIndex: Int
-    ): StoryDeckPosition {
-        if (accountSegmentCounts.isEmpty()) return StoryDeckPosition(0, 0, shouldClose = true)
-        val safeAcc = accountIndex.coerceIn(0, accountSegmentCounts.lastIndex)
-        return when {
-            segmentIndex > 0 -> StoryDeckPosition(safeAcc, segmentIndex - 1)
-            safeAcc > 0 -> {
-                val prevSegments = accountSegmentCounts[safeAcc - 1].coerceAtLeast(1)
-                StoryDeckPosition(safeAcc - 1, prevSegments - 1)
-            }
-            else -> StoryDeckPosition(0, 0, shouldClose = false)
-        }
-    }
-
-    fun nextAccount(accountCount: Int, accountIndex: Int): StoryDeckPosition {
-        if (accountCount <= 0) return StoryDeckPosition(0, 0, shouldClose = true)
-        return if (accountIndex + 1 < accountCount) {
-            StoryDeckPosition(accountIndex + 1, 0)
-        } else {
-            StoryDeckPosition(accountCount - 1, 0, shouldClose = true)
-        }
-    }
-
-    fun previousAccount(accountCount: Int, accountIndex: Int): StoryDeckPosition {
-        if (accountCount <= 0) return StoryDeckPosition(0, 0, shouldClose = true)
-        return if (accountIndex > 0) {
-            StoryDeckPosition(accountIndex - 1, 0)
-        } else {
-            StoryDeckPosition(0, 0, shouldClose = false)
-        }
-    }
+sealed interface PremiumAccessCodeResult {
+    data object UnlockedDev : PremiumAccessCodeResult
+    data object RequiresBackendValidation : PremiumAccessCodeResult
+    data class Invalid(val message: String) : PremiumAccessCodeResult
 }
 
 object QuotaAndLoyaltyEngine {
 
-    const val ROLLING_WINDOW_MS: Long = QuotaConfig.ROLLING_WINDOW_MS
-    const val PREMIUM_PRODUCT_ID: String = "famegram_premium_monthly"
-    const val PREMIUM_PRICE_INR: Int = 1999
-    const val PREMIUM_BILLING_PERIOD: String = "month"
-    const val PREMIUM_SUBSCRIPTION_DURATION_MS: Long = 30L * 24L * 60L * 60L * 1_000L
+    const val ROLLING_WINDOW_MS = QuotaConfig.ROLLING_WINDOW_MS
+    const val PREMIUM_SUBSCRIPTION_DURATION_MS = 30L * 24L * 60L * 60L * 1000L
+    const val SANDBOX_ONE_MONTH_DURATION_MS = 30L * 24L * 60L * 60L * 1000L
+    const val SANDBOX_ONE_YEAR_DURATION_MS = 365L * 24L * 60L * 60L * 1000L
 
-    const val SANDBOX_PRODUCT_ID: String = "famegram_sandbox_lifetime"
-    const val SANDBOX_PRICE_INR: Int = 99
-    const val SANDBOX_ONE_YEAR_DURATION_MS: Long = 365L * 24L * 60L * 60L * 1_000L
+    // 3 Monthly Premium Plan Product IDs (1 MONTH ONLY)
+    const val BASIC_MONTHLY_PRODUCT_ID = "famegram_basic_monthly"
+    const val PRO_MONTHLY_PRODUCT_ID = "famegram_pro_monthly"
+    const val MAX_MONTHLY_PRODUCT_ID = "famegram_max_monthly"
 
-    private const val CODE_LIFETIME_ALL: String = "wasted"
-    private const val CODE_SANDBOX_YEAR: String = "12345"
-    private const val CODE_PREMIUM_MONTH: String = "1234"
+    // Legacy constants retained for backward compatibility with existing tests/screens
+    const val PREMIUM_PRODUCT_ID = "famegram_premium_monthly"
+    const val PREMIUM_PRICE_INR = 1999
+    const val PREMIUM_BILLING_PERIOD = "month"
+
+    // Strictly Separate Sandbox Monthly Membership (₹99 / month, Settings -> Sandbox ONLY)
+    const val SANDBOX_MONTHLY_PRODUCT_ID = "famegram_sandbox_monthly"
+    const val SANDBOX_PRODUCT_ID = SANDBOX_MONTHLY_PRODUCT_ID
+    const val SANDBOX_PRICE_INR = 99
+    const val SANDBOX_PRICE_DISPLAY = "₹99 / month"
+
+    val ENTITLEMENT_MATRIX: Map<SubscriptionTier, TierEntitlements> = mapOf(
+        SubscriptionTier.FREE to TierEntitlements(
+            tier = SubscriptionTier.FREE,
+            dailyPostsLimit = QuotaConfig.POST_LIMIT_PER_24H,
+            dailyReelsLimit = QuotaConfig.POST_LIMIT_PER_24H,
+            dailyStoriesLimit = QuotaConfig.STORY_LIMIT_PER_24H,
+            dailyDmLimit = QuotaConfig.DM_LIMIT_PER_24H,
+            dailyAiInteractionsLimit = QuotaConfig.DM_LIMIT_PER_24H,
+            dailyLikesLimit = QuotaConfig.LIKE_LIMIT_PER_24H,
+            dailyCommentsLimit = QuotaConfig.COMMENT_LIMIT_PER_24H,
+            analyticsLevel = "Basic",
+            discoveryPreferencesLevel = "Basic",
+            profileCustomizationLevel = "Basic",
+            creatorToolsLevel = "Basic",
+            supportsAdvancedDiscovery = false,
+            supportsPriorityCollaborations = false,
+            maxProfiles = 1,
+            discoveryBoostMultiplier = 1.0
+        ),
+        SubscriptionTier.BASIC to TierEntitlements(
+            tier = SubscriptionTier.BASIC,
+            dailyPostsLimit = 12,
+            dailyReelsLimit = 10,
+            dailyStoriesLimit = 15,
+            dailyDmLimit = 75,
+            dailyAiInteractionsLimit = 75,
+            dailyLikesLimit = 250,
+            dailyCommentsLimit = 90,
+            analyticsLevel = "Standard",
+            discoveryPreferencesLevel = "More options",
+            profileCustomizationLevel = "More",
+            creatorToolsLevel = "Standard",
+            supportsAdvancedDiscovery = true,
+            supportsPriorityCollaborations = false,
+            maxProfiles = 2,
+            discoveryBoostMultiplier = 1.15
+        ),
+        SubscriptionTier.PRO to TierEntitlements(
+            tier = SubscriptionTier.PRO,
+            dailyPostsLimit = 30,
+            dailyReelsLimit = 25,
+            dailyStoriesLimit = 35,
+            dailyDmLimit = 200,
+            dailyAiInteractionsLimit = 200,
+            dailyLikesLimit = 600,
+            dailyCommentsLimit = 200,
+            analyticsLevel = "Advanced",
+            discoveryPreferencesLevel = "Advanced",
+            profileCustomizationLevel = "Advanced",
+            creatorToolsLevel = "Advanced",
+            supportsAdvancedDiscovery = true,
+            supportsPriorityCollaborations = true,
+            maxProfiles = 3,
+            discoveryBoostMultiplier = 1.38
+        ),
+        SubscriptionTier.MAX to TierEntitlements(
+            tier = SubscriptionTier.MAX,
+            dailyPostsLimit = 100,
+            dailyReelsLimit = 80,
+            dailyStoriesLimit = 100,
+            dailyDmLimit = 600,
+            dailyAiInteractionsLimit = 600,
+            dailyLikesLimit = 1500,
+            dailyCommentsLimit = 500,
+            analyticsLevel = "Full",
+            discoveryPreferencesLevel = "Maximum",
+            profileCustomizationLevel = "Maximum",
+            creatorToolsLevel = "Full",
+            supportsAdvancedDiscovery = true,
+            supportsPriorityCollaborations = true,
+            maxProfiles = 6,
+            discoveryBoostMultiplier = 1.65
+        )
+    )
+
+    fun maxProfilesForTier(tier: SubscriptionTier): Int = entitlementsFor(tier).maxProfiles
+
+    fun maxProfilesForProfile(profile: PlayerProfile, nowMillis: Long = System.currentTimeMillis()): Int =
+        maxProfilesForTier(resolveActiveTier(profile, nowMillis))
+
+    fun canCreateAdditionalProfile(existingProfileCount: Int, tier: SubscriptionTier): Boolean =
+        existingProfileCount < maxProfilesForTier(tier)
+
+    fun discoveryBoostForProfile(profile: PlayerProfile, nowMillis: Long = System.currentTimeMillis()): Double =
+        entitlementsFor(resolveActiveTier(profile, nowMillis)).discoveryBoostMultiplier
+
+    fun entitlementsFor(tier: SubscriptionTier): TierEntitlements =
+        ENTITLEMENT_MATRIX[tier] ?: ENTITLEMENT_MATRIX.getValue(SubscriptionTier.FREE)
+
+    fun entitlementsFor(profile: PlayerProfile, nowMillis: Long = System.currentTimeMillis()): TierEntitlements =
+        entitlementsFor(resolveActiveTier(profile, nowMillis))
+
+    fun resolveActiveTier(profile: PlayerProfile, nowMillis: Long = System.currentTimeMillis()): SubscriptionTier {
+        if (!hasActivePremiumEntitlement(profile, nowMillis)) return SubscriptionTier.FREE
+        val explicit = SubscriptionTier.fromId(profile.subscriptionTier)
+        return if (explicit != SubscriptionTier.FREE) explicit else SubscriptionTier.MAX
+    }
+
+    fun hasActivePremiumEntitlement(
+        profile: PlayerProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        val hasPaidFlag = profile.isPremium || SubscriptionTier.fromId(profile.subscriptionTier) != SubscriptionTier.FREE
+        if (!hasPaidFlag) return false
+        if (profile.premiumSubscriptionStatus == "EXPIRED") return false
+        return profile.premiumExpiresAtEpochMs == 0L || profile.premiumExpiresAtEpochMs > nowMillis
+    }
+
+    fun hasActiveSandboxEntitlement(
+        profile: PlayerProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!profile.sandboxUnlimited) return false
+        if (profile.sandboxSubscriptionStatus == "EXPIRED" &&
+            profile.sandboxExpiresAtEpochMs > 0L &&
+            nowMillis > profile.sandboxExpiresAtEpochMs
+        ) {
+            return false
+        }
+        return profile.sandboxExpiresAtEpochMs == 0L || profile.sandboxExpiresAtEpochMs > nowMillis
+    }
+
+    fun dailyLimitFor(action: QuotaAction, tier: SubscriptionTier): Int {
+        val ent = entitlementsFor(tier)
+        return when (action) {
+            QuotaAction.DIRECT_MESSAGE -> ent.dailyDmLimit
+            QuotaAction.POST -> ent.dailyPostsLimit
+            QuotaAction.STORY -> ent.dailyStoriesLimit
+            QuotaAction.LIKE -> ent.dailyLikesLimit
+            QuotaAction.COMMENT -> ent.dailyCommentsLimit
+        }
+    }
+
+    fun evaluateForProfile(
+        action: QuotaAction,
+        recordedTimestamps: List<Long>,
+        profile: PlayerProfile,
+        nowMillis: Long = System.currentTimeMillis()
+    ): QuotaStatus {
+        val activeTier = resolveActiveTier(profile, nowMillis)
+        val limit = dailyLimitFor(action, activeTier)
+        val cutoff = nowMillis - ROLLING_WINDOW_MS
+        val active = recordedTimestamps.filter { it > cutoff }.sorted()
+        val used = active.size
+        val remaining = (limit - used).coerceAtLeast(0)
+        val resetIn = if (used >= limit && active.isNotEmpty()) {
+            (active.first() + ROLLING_WINDOW_MS - nowMillis).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return QuotaStatus(
+            action = action,
+            used = used,
+            limit = limit,
+            remaining = remaining,
+            resetInMillis = resetIn,
+            allowed = used < limit,
+            isUnlimited = activeTier == SubscriptionTier.MAX && used < limit,
+            activeTier = activeTier
+        )
+    }
 
     /**
-     * Validates all three FameGram access codes:
-     * - `wasted` -> Lifetime Premium + Lifetime Sandbox
-     * - `12345`  -> Sandbox for 1 year
-     * - `1234`   -> Premium for 1 month
-     *
-     * Development builds (`isDebugBuild = true`) activate via Firestore immediately for testing;
-     * Release/Production builds (`isDebugBuild = false`) NEVER unlock locally and route to backend validation.
+     * Backward-compatible evaluation helper preserved for existing screens & tests.
      */
-    fun validateAccessCode(code: String, isDebugBuild: Boolean): AccessCodeValidationResult {
-        val clean = code.trim()
+    fun evaluate(
+        action: QuotaAction,
+        recordedTimestamps: List<Long>,
+        isPremium: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): QuotaStatus {
+        val cutoff = nowMillis - ROLLING_WINDOW_MS
+        val active = recordedTimestamps.filter { it > cutoff }.sorted()
+        if (isPremium) {
+            return QuotaStatus(
+                action = action,
+                used = active.size,
+                limit = Int.MAX_VALUE,
+                remaining = Int.MAX_VALUE,
+                resetInMillis = 0L,
+                allowed = true,
+                isUnlimited = true,
+                activeTier = SubscriptionTier.MAX
+            )
+        }
+        val limit = action.freeDailyLimit
+        val used = active.size
+        val remaining = (limit - used).coerceAtLeast(0)
+        val resetIn = if (used >= limit && active.isNotEmpty()) {
+            (active.first() + ROLLING_WINDOW_MS - nowMillis).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return QuotaStatus(
+            action = action,
+            used = used,
+            limit = limit,
+            remaining = remaining,
+            resetInMillis = resetIn,
+            allowed = used < limit,
+            isUnlimited = false,
+            activeTier = SubscriptionTier.FREE
+        )
+    }
+
+    fun recordUsage(
+        recordedTimestamps: List<Long>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<Long> {
+        val cutoff = nowMillis - ROLLING_WINDOW_MS
+        return (recordedTimestamps.filter { it > cutoff } + nowMillis).takeLast(600)
+    }
+
+    fun formatResetCountdown(millis: Long): String {
+        if (millis <= 0L) return "now"
+        val totalMinutes = (millis / 60_000L).coerceAtLeast(1L)
+        val hours = totalMinutes / 60L
+        val mins = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
+    }
+
+    /**
+     * Unified access code validation (Phase 5).
+     * Never trusts public hardcoded production codes in release builds:
+     * release builds return [AccessCodeValidationResult.RequiresBackendValidation]
+     * to be handled by the `redeemAccessCode` Cloud Function.
+     */
+    fun validateAccessCode(rawCode: String, isDebugBuild: Boolean): AccessCodeValidationResult {
+        val clean = rawCode.trim()
         if (clean.isEmpty()) {
-            return AccessCodeValidationResult.Invalid("Enter an access code to continue.")
+            return AccessCodeValidationResult.Invalid("Please enter an access code.")
         }
         if (!isDebugBuild) {
             return AccessCodeValidationResult.RequiresBackendValidation
         }
-        return when {
-            clean.equals(CODE_LIFETIME_ALL, ignoreCase = true) ->
-                AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.LIFETIME_ALL)
-            clean == CODE_SANDBOX_YEAR ->
-                AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_YEAR)
-            clean == CODE_PREMIUM_MONTH ->
-                AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.PREMIUM_ONE_MONTH)
-            else ->
-                AccessCodeValidationResult.Invalid("Invalid access code. Please check and try again.")
+        return when (clean.lowercase()) {
+            "basic30", "dev_basic" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.BASIC_ONE_MONTH)
+            "pro30", "dev_pro" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.PRO_ONE_MONTH)
+            "max30", "dev_max", "1234" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.MAX_ONE_MONTH)
+            "sandbox30", "dev_sandbox" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_MONTH)
+            "12345" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_YEAR)
+            else -> AccessCodeValidationResult.Invalid("Invalid development access code.")
         }
     }
 
-    /**
-     * Backward-compatible wrapper for Premium access code validation.
-     */
-    fun validatePremiumAccessCode(code: String, isDebugBuild: Boolean): PremiumAccessCodeResult {
-        return when (val res = validateAccessCode(code, isDebugBuild)) {
-            is AccessCodeValidationResult.UnlockedDev -> {
-                if (res.grant.grantsPremium) PremiumAccessCodeResult.UnlockedDev
-                else PremiumAccessCodeResult.Invalid("This code unlocks Sandbox only. Redeem it in Settings -> Sandbox.")
-            }
+    fun validatePremiumAccessCode(rawCode: String, isDebugBuild: Boolean): PremiumAccessCodeResult {
+        return when (val res = validateAccessCode(rawCode, isDebugBuild)) {
+            is AccessCodeValidationResult.UnlockedDev -> PremiumAccessCodeResult.UnlockedDev
             AccessCodeValidationResult.RequiresBackendValidation -> PremiumAccessCodeResult.RequiresBackendValidation
             is AccessCodeValidationResult.Invalid -> PremiumAccessCodeResult.Invalid(res.message)
         }
     }
 
-    fun hasActivePremiumEntitlement(
-        profile: PlayerProfile,
-        nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        if (!profile.isPremium) return false
-        val status = profile.premiumSubscriptionStatus
-        if (status == "EXPIRED") return false
-        if (profile.premiumExpiresAtEpochMs > 0L && nowMs > profile.premiumExpiresAtEpochMs) {
-            return false
-        }
-        return true
+    fun tierForScore(score: Long): RelationshipTier {
+        return RelationshipTier.entries.lastOrNull { score >= it.minScore } ?: RelationshipTier.STRANGER
     }
 
-    /**
-     * Strictly separate Sandbox entitlement evaluation:
-     * Premium NEVER automatically unlocks Sandbox, and Sandbox NEVER automatically unlocks Premium.
-     */
-    fun hasActiveSandboxEntitlement(
-        profile: PlayerProfile,
-        nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        if (!profile.sandboxUnlimited) return false
-        if (profile.sandboxExpiresAtEpochMs > 0L && nowMs > profile.sandboxExpiresAtEpochMs) {
-            return false
+    fun evaluateMessageRelationshipDelta(text: String): Long {
+        val lower = text.lowercase()
+        val hostileWords = listOf("hate", "fake", "trash", "stupid", "worst", "boring", "ugly", "loser")
+        if (hostileWords.any { lower.contains(it) }) return -3L
+        val positiveWords = listOf("love", "thank", "awesome", "great", "collab", "amazing", "respect", "fire", "excited")
+        val bonus = if (positiveWords.any { lower.contains(it) }) 3L else 1L
+        val depthBonus = if (text.trim().length >= 35) 1L else 0L
+        return (bonus + depthBonus).coerceIn(1L, 5L)
+    }
+
+    fun computeAudienceDemographics(category: String, followerCount: Long): AudienceDemographics {
+        val cat = category.lowercase()
+        val ageGroups = when {
+            cat.contains("gaming") || cat.contains("music") ->
+                listOf("13-17" to 22, "18-24" to 44, "25-34" to 24, "35-44" to 7, "45+" to 3)
+            cat.contains("business") || cat.contains("tech") || cat.contains("finance") ->
+                listOf("13-17" to 6, "18-24" to 32, "25-34" to 38, "35-44" to 16, "45+" to 8)
+            else ->
+                listOf("13-17" to 14, "18-24" to 40, "25-34" to 29, "35-44" to 12, "45+" to 5)
         }
-        return true
+        val regions = if (followerCount >= 1_000_000L) {
+            listOf("India" to 38, "United States" to 24, "United Kingdom" to 14, "UAE" to 12, "Global" to 12)
+        } else {
+            listOf("India" to 52, "United States" to 18, "United Kingdom" to 11, "Canada" to 10, "Other" to 9)
+        }
+        return AudienceDemographics(ageGroups = ageGroups, topRegions = regions)
     }
 
     fun encodeStoryViewer(entry: StoryViewerEntry): String {
-        val safeHandle = entry.handle.replace("|", "").trim().ifBlank { "fan" }
-        val safeName = entry.displayName.replace("|", "").trim().ifBlank { safeHandle }
-        val safeEmoji = entry.reactionEmoji.replace("|", "").trim()
-        val safeHex = entry.avatarColorHex.replace("|", "").trim().ifBlank { "#E8A23B" }
+        val safeHandle = entry.handle.replace("|", "")
+        val safeName = entry.displayName.replace("|", "")
+        val safeEmoji = entry.reactionEmoji.replace("|", "")
+        val safeColor = entry.avatarColorHex.replace("|", "")
         return listOf(
             safeHandle,
             safeName,
             safeEmoji,
             if (entry.liked) "1" else "0",
             entry.viewedAtEpochMs.toString(),
-            safeHex,
+            safeColor,
             if (entry.isOnline) "1" else "0"
         ).joinToString("|")
     }
 
     fun parseStoryViewer(raw: String): StoryViewerEntry {
         val parts = raw.split("|")
-        if (parts.size < 4) {
-            val clean = raw.trim().ifBlank { "fan" }
-            val persona = CelebrityCatalog.DIRECTORY.firstOrNull { it.handle.equals(clean, ignoreCase = true) }
+        if (parts.size >= 7) {
             return StoryViewerEntry(
-                handle = clean,
-                displayName = persona?.name ?: clean.replace(".", " ").replace("_", " ")
-                    .split(" ")
-                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } },
-                avatarColorHex = persona?.avatarColorHex ?: "#E8A23B",
-                isOnline = true
+                handle = parts[0],
+                displayName = parts[1].ifBlank { parts[0] },
+                reactionEmoji = parts[2],
+                liked = parts[3] == "1",
+                viewedAtEpochMs = parts[4].toLongOrNull() ?: 0L,
+                avatarColorHex = parts[5].ifBlank { "#D9733F" },
+                isOnline = parts[6] == "1"
             )
         }
+        val clean = raw.trim().removePrefix("@")
         return StoryViewerEntry(
-            handle = parts[0].ifBlank { "fan" },
-            displayName = parts.getOrNull(1)?.ifBlank { parts[0] } ?: parts[0],
-            reactionEmoji = parts.getOrNull(2).orEmpty(),
-            liked = parts.getOrNull(3) == "1",
-            viewedAtEpochMs = parts.getOrNull(4)?.toLongOrNull() ?: 0L,
-            avatarColorHex = parts.getOrNull(5)?.ifBlank { "#E8A23B" } ?: "#E8A23B",
-            isOnline = parts.getOrNull(6) == "1"
-        )
-    }
-
-    fun pruneRollingWindow(timestamps: List<Long>, nowMs: Long): List<Long> {
-        val cutoff = nowMs - ROLLING_WINDOW_MS
-        return timestamps.filter { it > cutoff && it <= nowMs + 60_000L }.sorted()
-    }
-
-    fun evaluate(
-        action: QuotaFeature,
-        recordedTimestamps: List<Long>,
-        isPremium: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
-    ): QuotaStatus = checkQuota(
-        feature = action,
-        timestamps = recordedTimestamps,
-        isPremium = isPremium,
-        nowMs = nowMillis
-    )
-
-    fun checkQuota(
-        feature: QuotaFeature,
-        timestamps: List<Long>,
-        isPremium: Boolean,
-        nowMs: Long = System.currentTimeMillis()
-    ): QuotaStatus {
-        val active = pruneRollingWindow(timestamps, nowMs)
-        val used = active.size
-        val limit = feature.freeLimitPer24h
-        val remaining = if (isPremium) Int.MAX_VALUE else (limit - used).coerceAtLeast(0)
-        val resetInMs = if (!isPremium && active.isNotEmpty()) {
-            ((active.first() + ROLLING_WINDOW_MS) - nowMs).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-        return QuotaStatus(
-            feature = feature,
-            isPremium = isPremium,
-            usedInWindow = used,
-            limit = limit,
-            remaining = remaining,
-            resetInMs = resetInMs
-        )
-    }
-
-    fun checkProfileQuota(
-        profile: PlayerProfile,
-        feature: QuotaFeature,
-        nowMs: Long = System.currentTimeMillis()
-    ): QuotaStatus {
-        val raw = when (feature) {
-            QuotaFeature.DIRECT_MESSAGE -> profile.quotaDmTimestamps
-            QuotaFeature.POST -> profile.quotaPostTimestamps
-            QuotaFeature.STORY -> profile.quotaStoryTimestamps
-            QuotaFeature.LIKE -> profile.quotaLikeTimestamps
-            QuotaFeature.COMMENT -> profile.quotaCommentTimestamps
-        }
-        return checkQuota(feature, raw, hasActivePremiumEntitlement(profile, nowMs), nowMs)
-    }
-
-    fun recordUsage(
-        timestamps: List<Long>,
-        nowMillis: Long = System.currentTimeMillis()
-    ): List<Long> {
-        val active = pruneRollingWindow(timestamps, nowMillis)
-        return active + nowMillis
-    }
-
-    fun recordQuotaEvent(
-        timestamps: List<Long>,
-        feature: QuotaFeature,
-        nowMs: Long = System.currentTimeMillis()
-    ): List<Long> {
-        val active = pruneRollingWindow(timestamps, nowMs)
-        return (active + nowMs).takeLast(feature.freeLimitPer24h.coerceAtLeast(100))
-    }
-
-    fun allQuotaStatuses(
-        profile: PlayerProfile,
-        nowMs: Long = System.currentTimeMillis()
-    ): List<QuotaStatus> = QuotaFeature.entries.map { checkProfileQuota(profile, it, nowMs) }
-
-    fun formatResetCountdown(resetInMs: Long): String {
-        if (resetInMs <= 0L) return "Ready now"
-        val totalMins = (resetInMs / 60_000L).coerceAtLeast(1L)
-        val hours = totalMins / 60L
-        val mins = totalMins % 60L
-        return if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
-    }
-
-    // --- 6-TIER RELATIONSHIP & LOYALTY ENGINE ---
-
-    fun tierForScore(score: Long): RelationshipTier = relationshipTierFor(score)
-
-    fun relationshipTierFor(score: Long): RelationshipTier {
-        val clamped = score.coerceIn(0L, 100L)
-        return RelationshipTier.entries.firstOrNull { clamped in it.minScore..it.maxScore }
-            ?: RelationshipTier.STRANGER
-    }
-
-    fun applyRelationshipDelta(
-        currentScore: Long,
-        delta: Long
-    ): Long = (currentScore + delta).coerceIn(0L, 100L)
-
-    fun evaluateMessageRelationshipDelta(messageText: String): Long {
-        val lower = messageText.lowercase()
-        val negativeSignals = listOf("hate", "boring", "fake", "unfollow", "shut up", "worst", "trash", "spam")
-        val positiveSignals = listOf("collab", "love", "awesome", "thank", "inspire", "tips", "amazing", "fire", "respect", "support")
-        return when {
-            negativeSignals.any { it in lower } -> -5L
-            positiveSignals.any { it in lower } -> 6L
-            messageText.length >= 28 -> 4L
-            else -> 3L
-        }
-    }
-
-    // --- SIMULATED AUDIENCE DEMOGRAPHICS ---
-
-    fun computeAudienceDemographics(profile: PlayerProfile): AudienceDemographics =
-        computeAudienceDemographics(profile.category, profile.followerCount)
-
-    fun computeAudienceDemographics(category: String, followerCount: Long): AudienceDemographics {
-        val seed = abs(category.hashCode() + (followerCount % 997L).toInt())
-        val genZ = 38 + (seed % 12)
-        val youngAdult = 32 - (seed % 6)
-        val mill = 18 - (seed % 4)
-        val mature = (100 - genZ - youngAdult - mill).coerceAtLeast(2)
-
-        val rIndia = 34 + (seed % 10)
-        val rUs = 22 + (seed % 6)
-        val rUk = 13 + (seed % 4)
-        val rEu = 14 - (seed % 4)
-        val rGlobal = (100 - rIndia - rUs - rUk - rEu).coerceAtLeast(4)
-
-        val regions = listOf(
-            "India" to rIndia,
-            "United States" to rUs,
-            "United Kingdom" to rUk,
-            "UAE & Europe" to rEu,
-            "Global" to rGlobal
-        )
-
-        val bestWindows = listOf(
-            "6:30 PM – 9:00 PM IST",
-            "7:00 PM – 10:00 PM Local",
-            "12:30 PM – 2:30 PM Local",
-            "8:00 PM – 11:00 PM Local"
-        )
-        val peakDays = listOf("Friday & Sunday", "Saturday & Wednesday", "Thursday & Sunday")
-
-        return AudienceDemographics(
-            ageGroups = listOf(
-                "18–24" to genZ,
-                "25–34" to youngAdult,
-                "35–44" to mill,
-                "45+" to mature
-            ),
-            topRegions = regions,
-            bestPostingWindow = bestWindows[seed % bestWindows.size],
-            peakDay = peakDays[seed % peakDays.size]
+            handle = clean,
+            displayName = clean.replace('.', ' ').replace('_', ' ')
+                .split(" ")
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+                .ifBlank { "Creator Fan" }
         )
     }
 }

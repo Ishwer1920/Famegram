@@ -25,6 +25,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +65,7 @@ import com.example.model.ChatThread
 import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
+import com.example.model.PromotionCampaign
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.CreatorCredCircularGauge
 import com.example.ui.components.EngagementBarChart
@@ -83,12 +87,15 @@ fun CreatorDashboardScreen(
     posts: List<CreatorPost>,
     sponsorships: List<BrandSponsorship>,
     chatThreads: List<ChatThread> = emptyList(),
+    promotions: List<PromotionCampaign> = emptyList(),
     onBack: () -> Unit,
     onAcceptDeal: (BrandSponsorship) -> Unit,
     onDeclineDeal: (BrandSponsorship) -> Unit,
     onRefreshOffers: () -> Unit,
     onOpenChat: (DirectoryPersona) -> Unit = {},
-    onOpenCollaborations: () -> Unit = {}
+    onOpenCollaborations: () -> Unit = {},
+    onOpenWallet: () -> Unit = {},
+    onPromotePost: (CreatorPost) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
     var weeklyPeriod by remember { mutableStateOf(true) }
@@ -130,6 +137,18 @@ fun CreatorDashboardScreen(
                 }
             },
             actions = {
+                OutlinedButton(
+                    onClick = onOpenWallet,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .height(34.dp)
+                        .testTag("dashboard_open_wallet")
+                ) {
+                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = BrandGold, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(formatCompactCount(profile.coins), style = MaterialTheme.typography.labelMedium)
+                }
                 OutlinedButton(
                     onClick = onOpenCollaborations,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -294,6 +313,91 @@ fun CreatorDashboardScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 AnalyticsKpiCard("Story Views", formatCompactCount(profile.totalStoryViews), Modifier.weight(1f))
                                 AnalyticsKpiCard("Shares", formatCompactCount(profile.totalShares), Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Views vs Reach vs Impressions Educational Insights Card (Phase 13)
+                    item(key = "views_reach_impressions_card") {
+                        val totalViews = posts.sumOf { it.viewsCount }
+                        val uniqueReach = profile.totalReach.coerceAtLeast((totalViews * 0.72).toLong())
+                        val totalImpressions = (uniqueReach * 1.38).toLong().coerceAtLeast(totalViews)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Insights, contentDescription = null, tint = BrandEmerald, modifier = Modifier.size(20.dp))
+                                    Text("Views vs. Reach vs. Impressions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "• Views (${formatCompactCount(totalViews)}): Total plays & full opens across your Posts and Reels.\n• Reach (${formatCompactCount(uniqueReach)}): Estimated unique viewers who saw your content.\n• Impressions (${formatCompactCount(totalImpressions)}): Total times your posts appeared in feeds, including repeat views.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Promotion Analytics Summary Card
+                    item(key = "promotion_analytics_summary") {
+                        val activePromos = promotions.count { it.status == "ACTIVE" }
+                        val promoImpressions = promotions.sumOf { it.impressions }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Default.Campaign, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(20.dp))
+                                        Text("Promotions & Discovery Boosts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(
+                                        text = "$activePromos active",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (activePromos > 0) BrandEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "${promotions.size} campaigns • ${formatCompactCount(promoImpressions)} organic discovery impressions delivered. Promotions expand feed reach naturally without buying fake likes.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = onOpenWallet,
+                                        modifier = Modifier.weight(1f).testTag("dashboard_wallet_promos_btn")
+                                    ) {
+                                        Text("Wallet & Analytics")
+                                    }
+                                    if (bestPost != null) {
+                                        Button(
+                                            onClick = { onPromotePost(bestPost) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = BrandAmber),
+                                            modifier = Modifier.weight(1f).testTag("dashboard_promote_top_post_btn")
+                                        ) {
+                                            Text("Promote Top Post", color = Color(0xFF1A1002), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -564,7 +668,7 @@ fun CreatorDashboardScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Perk: ${tier.perkSummary}",
+                                            text = "Perk: ${tier.description}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f)
@@ -658,15 +762,63 @@ fun CreatorDashboardScreen(
             }
 
             else -> {
-                // 12-Tier Influencer Milestones Tab
+                // Zero-to-Star Achievements + 13-Tier Influencer Milestones Tab
+                val zeroToStarAchievements = remember(profile, posts, sponsorships) {
+                    MilestoneAndTaskCatalog.evaluateZeroToStarAchievements(
+                        profile = profile,
+                        postsCount = posts.size,
+                        hasViralReel = posts.any { it.mediaType == "REEL" && (it.viralBoost || it.viewsCount >= 10_000L) },
+                        hasCollab = profile.reputation >= 25L,
+                        hasBrandOffer = sponsorships.isNotEmpty(),
+                        hasCompletedLive = profile.totalReach >= 500L
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item(key = "ms_intro") {
+                    item(key = "zero_to_star_header") {
                         Text(
-                            text = "Influencer Milestone Ladder (100 → 100M+)",
+                            text = "Creator Journey: Starting From Zero",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(zeroToStarAchievements, key = { it.id }) { ach ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (ach.achieved) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (ach.achieved) Icons.Default.CheckCircle else Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = if (ach.achieved) BrandEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ach.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(ach.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = if (ach.achieved) "Unlocked" else "${(ach.progressRatio * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (ach.achieved) BrandEmerald else BrandAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    item(key = "ms_intro") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Influencer Milestone Ladder (10 → 100M+)",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )

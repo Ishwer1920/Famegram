@@ -149,10 +149,21 @@ test("Owner can create, customize, progress, and unlock sandbox on PlayerProfile
     })
   );
 
-  // Sandbox unlock update
+  // Zero-trust: raw self-elevation of sandboxUnlimited without verified source MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      sandboxUnlimited: true,
+      updatedAt: updated,
+    })
+  );
+
+  // Authorized sandbox unlock with explicit QA ACCESS_CODE source succeeds
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       sandboxUnlimited: true,
+      sandboxSource: "ACCESS_CODE",
+      sandboxPurchaseState: "VERIFIED",
+      sandboxSubscriptionStatus: "ACTIVE",
       updatedAt: updated,
     })
   );
@@ -429,3 +440,345 @@ test("BrandSponsorship enforces state transitions and terminal state locking", a
     dealRef.update({ status: "ACTIVE", updatedAt: updated })
   );
 });
+
+test("Email-only subscription transfer bypass is strictly denied (Phase 4 Play Billing verification only)", async () => {
+  const email = "ishwer1920@gmail.com";
+  const aliceUid = "alice_recreated_uid";
+  const aliceDb = testEnv
+    .authenticatedContext(aliceUid, { email, email_verified: true })
+    .firestore();
+  const ts = new Date(Date.now() - 4000);
+  const futureExpiry = Date.now() + 20 * 24 * 60 * 60 * 1000;
+
+  // Legacy subscriptionTransfers collection is completely locked down
+  await assertFails(
+    aliceDb.collection("subscriptionTransfers").doc(email).set({
+      email,
+      isPremium: true,
+      subscriptionTier: "PRO",
+      updatedAt: ts,
+    })
+  );
+
+  // Creating a new account with self-elevated PRO entitlement MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(aliceUid).set({
+      ...validProfilePayload(aliceUid, ts),
+      isPremium: true,
+      subscriptionTier: "PRO",
+      premiumPurchaseState: "VERIFIED",
+      premiumSubscriptionStatus: "ACTIVE",
+      premiumSource: "PLAY_SUBSCRIPTION",
+      premiumExpiresAtEpochMs: futureExpiry,
+    })
+  );
+
+  // Creating a clean FREE account SUCCEEDS (verified Play Restore Purchases upgrades via backend)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(aliceUid).set(validProfilePayload(aliceUid, ts))
+  );
+});
+
+test("Multi-profile subcollection enforces owner-only CRUD isolation (Phase 5)", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  const slotRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("profiles")
+    .doc("profile_tech_alt");
+
+  await assertSucceeds(
+    slotRef.set({
+      userId: ALICE_UID,
+      username: "arjun.tech",
+      displayName: "Arjun Tech Reviews",
+      bio: "Gadgets and creator rigs",
+      category: "Technology",
+      followerCount: 0,
+      coins: 0,
+      reputation: 10,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(slotRef.get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("profile_tech_alt").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("profile_tech_alt").delete()
+  );
+  await assertSucceeds(slotRef.delete());
+});
+
+test("Admin security rules enforce allowlist, non-admin denial, and immutable audit logs (Phase 3)", async () => {
+  const adminUid = "admin_ishwer_uid";
+  const adminDb = testEnv
+    .authenticatedContext(adminUid, { email: "ishwer1920@gmail.com", email_verified: true })
+    .firestore();
+  const regularDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "stranger@gmail.com", email_verified: true })
+    .firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  // Regular user CANNOT write adminConfig/global or read adminConfig/security
+  await assertFails(
+    regularDb.collection("adminConfig").doc("global").set({
+      defaultLiveViewerCap: 500000,
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+  await assertFails(regularDb.collection("adminConfig").doc("security").get());
+  await assertFails(
+    regularDb.collection("adminSessions").doc(BOB_UID).set({
+      uid: BOB_UID,
+      role: "SUPER_ADMIN",
+      active: true,
+    })
+  );
+  await assertFails(regularDb.collection("adminAuditLogs").get());
+
+  // Authorized admin CAN write adminConfig/global, create adminSessions, and append immutable audit logs
+  await assertSucceeds(
+    adminDb.collection("adminConfig").doc("global").set({
+      defaultLiveViewerCap: 100000000,
+      liveGrowthScaleFactor: 1.0,
+      featureStates: { live_streaming: "ENABLED" },
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+  // Signed-in regular user CAN read adminConfig/global for live feature flags
+  await assertSucceeds(regularDb.collection("adminConfig").doc("global").get());
+
+  await assertSucceeds(
+    adminDb.collection("adminSessions").doc(adminUid).set({
+      uid: adminUid,
+      email: "ishwer1920@gmail.com",
+      role: "SUPER_ADMIN",
+      active: true,
+      issuedAtEpochMs: Date.now(),
+      expiresAtEpochMs: Date.now() + 1800000,
+    })
+  );
+
+  const logRef = adminDb.collection("adminAuditLogs").doc("audit_1");
+  await assertSucceeds(
+    logRef.set({
+      actorUid: adminUid,
+      actorEmail: "ishwer1920@gmail.com",
+      action: "FEATURE_FLAG_UPDATE",
+      targetUid: "global",
+      summary: "Updated Live Streaming flag",
+      createdAtEpochMs: Date.now(),
+      createdAt: ts,
+    })
+  );
+  // Audit logs are strictly immutable — even admin cannot edit or delete them
+  await assertFails(logRef.update({ summary: "Tampered" }));
+  await assertFails(logRef.delete());
+});
+
+test("Owner-only Promotions enforce zero instant fake stats, PROMOTION tx category, and block cross-user tampering", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, created))
+  );
+
+  // New profile fields update succeeds; client self-granting purchasedCoins MUST FAIL
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coverOffsetY: 0.35,
+      recentSearches: ["photography", "reels"],
+      notInterestedIds: ["dir_99"],
+      totalCoinsSpent: 150,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      purchasedCoins: 5000,
+      updatedAt: updated,
+    })
+  );
+
+  const promoRef = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("promotions")
+    .doc("promo_key_1");
+
+  // Fake instant likes on creation MUST FAIL
+  await assertFails(
+    promoRef.set({
+      userId: ALICE_UID,
+      contentId: "post_1",
+      contentType: "REEL",
+      planId: "SMALL",
+      coinsSpent: 150,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 5000,
+      reach: 3000,
+      likes: 400,
+      followsAttributed: 50,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Honest zero-start organic promotion creation SUCCEEDS
+  await assertSucceeds(
+    promoRef.set({
+      userId: ALICE_UID,
+      contentId: "post_1",
+      contentType: "REEL",
+      planId: "SMALL",
+      coinsSpent: 150,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 0,
+      reach: 0,
+      likes: 0,
+      followsAttributed: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Organic gradual tick update SUCCEEDS
+  await assertSucceeds(
+    promoRef.update({
+      impressions: 120,
+      reach: 94,
+      likes: 9,
+      followsAttributed: 2,
+      lastTickEpochMs: Date.now(),
+      updatedAt: updated,
+    })
+  );
+
+  // PROMOTION transaction ledger entry SUCCEEDS
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_promo_1").set({
+      userId: ALICE_UID,
+      title: "Promote Reel (SMALL)",
+      category: "PROMOTION",
+      amount: -150,
+      balanceAfter: 50,
+      createdAt: created,
+    })
+  );
+
+  // Bob CANNOT read or modify Alice's promotion
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_key_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_key_1").update({
+      status: "CANCELLED",
+      updatedAt: updated,
+    })
+  );
+});
+
+test("Communities, Admin RBAC team, Announcements, and Diagnostics enforce access boundaries", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminUid = "admin_ishwer_uid";
+  const adminDb = testEnv
+    .authenticatedContext(adminUid, { email: "ishwer1920@gmail.com", email_verified: true })
+    .firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Alice creates a community, Bob joins and posts
+  const commRef = aliceDb.collection("communities").doc("comm_street_photo");
+  await assertSucceeds(
+    commRef.set({
+      name: "Street Photography Lab",
+      description: "Golden hour walks",
+      category: "Photography",
+      visibility: "PUBLIC",
+      ownerUid: ALICE_UID,
+      memberCount: 1,
+      postCount: 0,
+      memberUids: [ALICE_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("communities").doc("comm_street_photo").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberCount: 2,
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("communities").doc("comm_street_photo").collection("posts").doc("cpost_1").set({
+      communityId: "comm_street_photo",
+      authorUid: BOB_UID,
+      postType: "POST",
+      text: "Check out this reflection shot!",
+      likesCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Bob cannot delete Alice's community
+  await assertFails(bobDb.collection("communities").doc("comm_street_photo").delete());
+
+  // Non-admin CANNOT write adminTeam, adminAnnouncements, or notificationDiagnostics
+  await assertFails(
+    bobDb.collection("adminTeam").doc("tm_fake").set({
+      email: "bob@gmail.com",
+      rolePreset: "SUB_ADMIN",
+      active: true,
+    })
+  );
+  await assertFails(
+    bobDb.collection("adminAnnouncements").doc("ann_fake").set({
+      createdByUid: BOB_UID,
+      title: "Fake",
+      body: "Unauthorized",
+    })
+  );
+  await assertFails(bobDb.collection("notificationDiagnostics").get());
+
+  // CEO admin CAN invite team member, create immutable announcement, and read diagnostics
+  await assertSucceeds(
+    adminDb.collection("adminTeam").doc("tm_mod").set({
+      email: "mod@famegram.app",
+      displayName: "Ops Mod",
+      rolePreset: "MODERATOR",
+      active: true,
+    })
+  );
+  await assertFails(adminDb.collection("adminTeam").doc("tm_mod").delete());
+
+  const annRef = adminDb.collection("adminAnnouncements").doc("ann_launch_1");
+  await assertSucceeds(
+    annRef.set({
+      createdByUid: adminUid,
+      title: "Creator Week Live",
+      body: "New discovery ranking & communities are live!",
+      category: "ANNOUNCEMENT",
+      priority: "HIGH",
+    })
+  );
+  await assertFails(annRef.update({ title: "Edited" }));
+  await assertSucceeds(adminDb.collection("notificationDiagnostics").get());
+  await assertFails(
+    adminDb.collection("notificationDiagnostics").doc("diag_client").set({ status: "FAKE" })
+  );
+});
+
+

@@ -31,14 +31,19 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -107,27 +112,41 @@ fun ReelsScreen(
     onToggleSaveDirectory: (String) -> Unit,
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
     onReportContent: (String, String) -> Unit = { _, _ -> },
-    onSwitchToFeed: () -> Unit = {}
+    onSwitchToFeed: () -> Unit = {},
+    initialReelIndex: Int = 0,
+    onReelIndexChanged: (Int) -> Unit = {},
+    onOpenOwnProfile: () -> Unit = {},
+    onPromoteOwnReel: (CreatorPost) -> Unit = {},
+    onNotInterested: (String) -> Unit = {},
+    activePromotedPostIds: Set<String> = emptySet()
 ) {
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentOwnReelId by remember { mutableStateOf<String?>(null) }
     var activeCommentCuratedReel by remember { mutableStateOf<CuratedVideoReel?>(null) }
+    var activeAudioInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var commentDraft by remember { mutableStateOf("") }
     val localCuratedComments = remember { mutableStateMapOf<String, List<String>>() }
 
     val ownReels = remember(posts) { posts.filter { it.mediaType == "REEL" } }
-    val feedEntries = remember(ownReels, profile.blockedAccountIds) {
+    val feedEntries = remember(ownReels, profile.blockedAccountIds, profile.notInterestedIds) {
         buildList<ReelEntry> {
             ownReels.forEach { add(ReelEntry.OwnReel(it)) }
             ReelsCatalog.DISCOVERY_REELS
-                .filter { it.personaId !in profile.blockedAccountIds }
+                .filter { it.personaId !in profile.blockedAccountIds && it.id !in profile.notInterestedIds }
                 .forEach { curated ->
                     add(ReelEntry.CuratedReel(curated, CelebrityCatalog.findById(curated.personaId)))
                 }
         }
     }
 
-    val pagerState = rememberPagerState(pageCount = { feedEntries.size.coerceAtLeast(1) })
+    val safeInitialPage = initialReelIndex.coerceIn(0, (feedEntries.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(
+        initialPage = safeInitialPage,
+        pageCount = { feedEntries.size.coerceAtLeast(1) }
+    )
+    LaunchedEffect(pagerState.currentPage) {
+        onReelIndexChanged(pagerState.currentPage)
+    }
 
     Box(
         modifier = Modifier
@@ -168,6 +187,8 @@ fun ReelsScreen(
                             isLiked = reel.likedByPlayer,
                             isSaved = reel.savedByPlayer,
                             isSimulated = false,
+                            isOwnReel = true,
+                            isPromoted = reel.id in activePromotedPostIds,
                             isActive = isPageActive,
                             isUserPaused = isUserPaused,
                             isMuted = isMuted,
@@ -184,7 +205,10 @@ fun ReelsScreen(
                             onShare = { onShareOwnReel(reel) },
                             onSave = { onSaveOwnReel(reel) },
                             onReport = { onReportContent(reel.id, "Reel Flagged") },
-                            onCreatorClick = {}
+                            onCreatorClick = onOpenOwnProfile,
+                            onPromoteClick = { onPromoteOwnReel(reel) },
+                            onNotInterested = {},
+                            onOpenAudioInfo = { activeAudioInfo = (reel.audioTrack.ifBlank { "Original Creator Audio" } to "@${profile.username}") }
                         )
                     }
 
@@ -215,6 +239,8 @@ fun ReelsScreen(
                             isLiked = isLiked,
                             isSaved = isSaved,
                             isSimulated = true,
+                            isOwnReel = false,
+                            isPromoted = false,
                             isActive = isPageActive,
                             isUserPaused = isUserPaused,
                             isMuted = isMuted,
@@ -231,7 +257,10 @@ fun ReelsScreen(
                             onShare = { onReportContent("share_${curated.id}", "Shared") },
                             onSave = { onToggleSaveDirectory(curated.id) },
                             onReport = { onReportContent(curated.id, "Inappropriate Reel") },
-                            onCreatorClick = { persona?.let(onOpenPersonaProfile) }
+                            onCreatorClick = { persona?.let(onOpenPersonaProfile) },
+                            onPromoteClick = null,
+                            onNotInterested = { onNotInterested(curated.id) },
+                            onOpenAudioInfo = { activeAudioInfo = (curated.audioTitle to "@${curated.creatorHandle}") }
                         )
                     }
                 }
@@ -454,6 +483,40 @@ fun ReelsScreen(
             }
         }
     }
+
+    // Audio Info Bottom Sheet (Phase 6)
+    val audioInfo = activeAudioInfo
+    if (audioInfo != null) {
+        ModalBottomSheet(
+            onDismissRequest = { activeAudioInfo = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(28.dp))
+                    Column {
+                        Text(audioInfo.first, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Original / Featured by ${audioInfo.second}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Button(
+                    onClick = {
+                        activeAudioInfo = null
+                        onCreateReel()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Use This Audio in Your Reel")
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -478,6 +541,8 @@ private fun ReelPlayerPage(
     isLiked: Boolean,
     isSaved: Boolean,
     isSimulated: Boolean,
+    isOwnReel: Boolean = false,
+    isPromoted: Boolean = false,
     isActive: Boolean,
     isUserPaused: Boolean,
     isMuted: Boolean,
@@ -491,9 +556,13 @@ private fun ReelPlayerPage(
     onShare: () -> Unit,
     onSave: () -> Unit,
     onReport: () -> Unit,
-    onCreatorClick: () -> Unit
+    onCreatorClick: () -> Unit,
+    onPromoteClick: (() -> Unit)? = null,
+    onNotInterested: () -> Unit = {},
+    onOpenAudioInfo: () -> Unit = {}
 ) {
     var showHeartBurst by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(showHeartBurst) {
         if (showHeartBurst) {
@@ -568,9 +637,11 @@ private fun ReelPlayerPage(
                 initials = initials,
                 colorHex = avatarColorHex,
                 mediaKey = avatarMediaKey,
-                size = 42.dp,
+                size = 44.dp,
                 showStoryRing = true,
-                modifier = Modifier.clickable(onClick = onCreatorClick)
+                modifier = Modifier
+                    .clickable(onClick = onCreatorClick)
+                    .testTag("reel_creator_avatar_$handle")
             )
             ReelActionMetric(
                 icon = if (isLiked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
@@ -600,13 +671,66 @@ private fun ReelPlayerPage(
                 description = "Save reel",
                 onClick = onSave
             )
-            IconButton(onClick = onReport) {
-                Icon(
-                    imageVector = Icons.Default.Flag,
-                    contentDescription = "Report reel",
-                    tint = Color.White.copy(alpha = 0.78f),
-                    modifier = Modifier.size(22.dp)
+            // Owner-only Promote button (NEVER rendered on non-owner Reels!)
+            if (isOwnReel && onPromoteClick != null) {
+                ReelActionMetric(
+                    icon = Icons.Default.Campaign,
+                    tint = BrandAmber,
+                    countText = if (isPromoted) "Active" else "Promote",
+                    description = "Promote your reel",
+                    onClick = onPromoteClick
                 )
+            }
+            Box {
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    modifier = Modifier.testTag("reel_more_menu_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More reel options",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                    if (isOwnReel && onPromoteClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Promote Reel (150–250 Coins)", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Campaign, contentDescription = null, tint = BrandAmber) },
+                            onClick = {
+                                showMoreMenu = false
+                                onPromoteClick()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Audio Info") },
+                        leadingIcon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenAudioInfo()
+                        }
+                    )
+                    if (!isOwnReel) {
+                        DropdownMenuItem(
+                            text = { Text("Not Interested") },
+                            leadingIcon = { Icon(Icons.Default.ThumbDownOffAlt, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onNotInterested()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Report Reel", color = BrandCoral) },
+                        leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null, tint = BrandCoral) },
+                        onClick = {
+                            showMoreMenu = false
+                            onReport()
+                        }
+                    )
+                }
             }
         }
 
@@ -689,7 +813,7 @@ private fun ReelPlayerPage(
             Surface(
                 color = Color(0x77000000),
                 shape = RoundedCornerShape(50),
-                modifier = Modifier.clickable(onClick = onToggleMute)
+                modifier = Modifier.clickable(onClick = onOpenAudioInfo)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),

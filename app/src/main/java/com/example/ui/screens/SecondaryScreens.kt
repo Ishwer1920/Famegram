@@ -39,6 +39,16 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.Slider
+import com.example.engine.MediaLibraryCatalog
+import java.io.File
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -311,6 +321,12 @@ fun PersonaProfileScreen(
     val isFollowing = persona.id in playerProfile.followingIds
     val isBlocked = persona.id in playerProfile.blockedAccountIds
     val collabUnlocked = playerProfile.followerCount >= persona.collabMinFollowers
+    var selectedMediaTab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Reels, 2=Stories
+    val relatedShowcaseAssets = remember(persona.id) {
+        val base = listOf(persona.samplePostMediaKey) +
+            MediaLibraryCatalog.ASSETS.filter { it.key != persona.samplePostMediaKey }.take(5).map { it.key }
+        base.distinct()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -350,60 +366,99 @@ fun PersonaProfileScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "disclosure") {
-                FictionalSimulationBadge(
-                    text = "Fictional AI-Simulated Account • Not affiliated with or operated by the real person"
-                )
-            }
-
-            item(key = "persona_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            item(key = "persona_cover_banner") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
                 ) {
-                    CreatorAvatar(
-                        initials = persona.initials,
-                        colorHex = persona.avatarColorHex,
-                        accentHex = persona.accentColorHex,
-                        size = 82.dp,
-                        showStoryRing = true,
-                        modifier = Modifier.clickable(onClick = onOpenStory)
+                    MediaArtwork(
+                        mediaKey = persona.samplePostMediaKey,
+                        contentDescription = "${persona.name} cover banner",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp)
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color(0x44000000),
+                                    1f to MaterialTheme.colorScheme.background
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        CreatorAvatar(
+                            initials = persona.initials,
+                            colorHex = persona.avatarColorHex,
+                            accentHex = persona.accentColorHex,
+                            size = 86.dp,
+                            showStoryRing = true,
+                            modifier = Modifier
+                                .clickable(onClick = onOpenStory)
+                                .testTag("persona_avatar_story_btn")
+                        )
+                    }
                     Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("142", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Posts", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Posts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(formatCompactCount(persona.simulatedFollowers), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Followers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Followers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(formatCompactCount(persona.simulatedFollowing), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Following", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Following", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
 
+            item(key = "disclosure") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    FictionalSimulationBadge(
+                        text = "Fictional AI-Simulated Creator • Not affiliated with or operated by a real person"
+                    )
+                }
+            }
+
             item(key = "persona_bio") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(persona.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("${persona.role.label} • ${persona.niche}", style = MaterialTheme.typography.labelLarge, color = BrandCoral)
+                    Text(
+                        text = "${persona.role.label} • ${persona.category.ifBlank { persona.niche }} • ${persona.country.ifBlank { "Global" }}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandCoral
+                    )
                     Text(persona.bio, style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
             item(key = "persona_actions") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
@@ -463,7 +518,9 @@ fun PersonaProfileScreen(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -488,21 +545,123 @@ fun PersonaProfileScreen(
                 }
             }
 
-            item(key = "persona_sample_post") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Featured Simulated Post", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    MediaArtwork(
-                        mediaKey = persona.samplePostMediaKey,
-                        contentDescription = persona.samplePostCaption,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1.1f)
-                            .clip(RoundedCornerShape(18.dp))
-                    )
-                    Text(
-                        text = "${formatCompactCount(persona.samplePostLikes)} likes • ${persona.samplePostCaption}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            item(key = "persona_content_tabs") {
+                TabRow(selectedTabIndex = selectedMediaTab) {
+                    Tab(selected = selectedMediaTab == 0, onClick = { selectedMediaTab = 0 }, text = { Text("Posts") })
+                    Tab(selected = selectedMediaTab == 1, onClick = { selectedMediaTab = 1 }, text = { Text("Reels") })
+                    Tab(selected = selectedMediaTab == 2, onClick = { selectedMediaTab = 2 }, text = { Text("Stories") })
+                }
+            }
+
+            when (selectedMediaTab) {
+                0 -> {
+                    item(key = "persona_sample_post") {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Featured Post", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            MediaArtwork(
+                                mediaKey = persona.samplePostMediaKey,
+                                contentDescription = persona.samplePostCaption,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1.1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                            )
+                            Text(
+                                text = "${formatCompactCount(persona.samplePostLikes)} likes • ${persona.samplePostCaption}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                relatedShowcaseAssets.drop(1).take(3).forEach { key ->
+                                    MediaArtwork(
+                                        mediaKey = key,
+                                        contentDescription = "Creator gallery post",
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                1 -> {
+                    item(key = "persona_reels_tab") {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Reels by @${persona.handle}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                relatedShowcaseAssets.take(2).forEachIndexed { idx, key ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(0.65f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                    ) {
+                                        MediaArtwork(mediaKey = key, contentDescription = "Creator Reel", modifier = Modifier.fillMaxSize())
+                                        Surface(
+                                            color = Color(0x99000000),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "▶ ${formatCompactCount(persona.samplePostLikes * (3 - idx))}",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    item(key = "persona_stories_tab") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clickable(onClick = onOpenStory)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CreatorAvatar(
+                                    initials = persona.initials,
+                                    colorHex = persona.avatarColorHex,
+                                    accentHex = persona.accentColorHex,
+                                    size = 54.dp,
+                                    showStoryRing = true
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Active 24h Story", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = persona.sampleStoryText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(onClick = onOpenStory) {
+                                    Text("Watch")
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -572,12 +731,32 @@ fun NotificationsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CreatorAvatar(initials = n.actorHandle.take(2), size = 40.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = n.title.ifBlank { "@${n.actorHandle}" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = n.title.ifBlank { "@${n.actorHandle}" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (n.priority.uppercase() == "IMPORTANT" || n.priority.uppercase() == "URGENT") {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (n.priority.uppercase() == "URGENT") BrandCoral.copy(alpha = 0.22f) else BrandAmber.copy(alpha = 0.22f)
+                                        ) {
+                                            Text(
+                                                text = n.priority.uppercase(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (n.priority.uppercase() == "URGENT") BrandCoral else BrandAmber,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = n.message,
                                     style = MaterialTheme.typography.bodySmall,
@@ -616,7 +795,8 @@ fun EditProfileAndPreviewScreen(
         profileTheme: String,
         profileLayout: String,
         verifiedBadge: Boolean,
-        coverBannerPreset: String
+        coverBannerPreset: String,
+        coverOffsetY: Double
     ) -> Unit
 ) {
     var selectedTab by remember(startInPreview) { mutableIntStateOf(if (startInPreview) 1 else 0) }
@@ -627,9 +807,11 @@ fun EditProfileAndPreviewScreen(
     var category by remember(profile.category) { mutableStateOf(profile.category) }
     var avatarPreset by remember(profile.avatarPreset) { mutableStateOf(profile.avatarPreset) }
     var coverBannerPreset by remember(profile.coverBannerPreset) { mutableStateOf(profile.coverBannerPreset) }
+    var coverOffsetY by remember(profile.coverOffsetY) { mutableFloatStateOf(profile.coverOffsetY.toFloat().coerceIn(0f, 1f)) }
     var profileTheme by remember(profile.profileTheme) { mutableStateOf(profile.profileTheme) }
     var profileLayout by remember(profile.profileLayout) { mutableStateOf(profile.profileLayout) }
     var verifiedBadge by remember(profile.verifiedBadge) { mutableStateOf(profile.verifiedBadge) }
+    var pendingCoverPhotoUri by remember { mutableStateOf<Uri?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -648,8 +830,32 @@ fun EditProfileAndPreviewScreen(
         if (uri != null) {
             scope.launch {
                 coverBannerPreset = copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+                coverOffsetY = 0.5f
             }
         }
+    }
+    val coverCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCoverPhotoUri
+        if (success && uri != null) {
+            scope.launch {
+                coverBannerPreset = copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+                coverOffsetY = 0.5f
+            }
+        }
+    }
+    val launchCoverCamera: () -> Unit = {
+        val dir = File(context.filesDir, "camera").apply { mkdirs() }
+        val file = File(dir, "cover_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingCoverPhotoUri = uri
+        coverCameraLauncher.launch(uri)
+    }
+    val coverCameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCoverCamera()
     }
 
     val categories = listOf("Digital Creator", "Fashion", "Technology", "Lifestyle", "Travel", "Fitness", "Gaming", "Food", "Entertainment")
@@ -775,26 +981,124 @@ fun EditProfileAndPreviewScreen(
                 }
 
                 item(key = "theme_and_layout") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Profile Cover Banner", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Change Cover Photo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        // Live Cover Photo Preview with vertical reposition framing
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(124.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        ) {
+                            if (coverBannerPreset.isNotBlank()) {
+                                MediaArtwork(
+                                    mediaKey = coverBannerPreset,
+                                    contentDescription = "Cover photo preview",
+                                    alignment = androidx.compose.ui.BiasAlignment(0f, ((coverOffsetY * 2f) - 1f).coerceIn(-1f, 1f)),
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(profileThemeGradient(profileTheme))
+                                )
+                            }
+                            Surface(
+                                color = Color(0x88000000),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                            ) {
+                                Text(
+                                    text = if (coverBannerPreset.isBlank()) "Default Gradient" else "Vertical Crop ${(coverOffsetY * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedButton(
                                 onClick = {
                                     coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                }
+                                },
+                                modifier = Modifier.weight(1f).testTag("edit_cover_gallery_btn")
                             ) {
                                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Upload Cover")
+                                Text("Gallery")
                             }
-                            if (coverBannerPreset.isNotBlank()) {
-                                OutlinedButton(onClick = { coverBannerPreset = "" }) {
-                                    Text("Use Gradient")
-                                }
+                            OutlinedButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) launchCoverCamera() else coverCameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                modifier = Modifier.weight(1f).testTag("edit_cover_camera_btn")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Camera")
                             }
                         }
+
+                        if (coverBannerPreset.isNotBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Reposition Cover Vertically (${(coverOffsetY * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                androidx.compose.material3.Slider(
+                                    value = coverOffsetY,
+                                    onValueChange = { coverOffsetY = it },
+                                    valueRange = 0f..1f,
+                                    modifier = Modifier.testTag("edit_cover_offset_slider")
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        coverBannerPreset = ""
+                                        coverOffsetY = 0.5f
+                                    },
+                                    modifier = Modifier.testTag("edit_cover_remove_btn")
+                                ) {
+                                    Text("Remove Cover")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        coverBannerPreset = "sunset_rooftop"
+                                        coverOffsetY = 0.5f
+                                    },
+                                    modifier = Modifier.testTag("edit_cover_restore_default_btn")
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restore Default")
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    coverBannerPreset = "sunset_rooftop"
+                                    coverOffsetY = 0.5f
+                                },
+                                modifier = Modifier.testTag("edit_cover_restore_default_btn")
+                            ) {
+                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore Default Editorial Cover")
+                            }
+                        }
+
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(CURATED_MEDIA_PRESETS, key = { "cover_${it.key}" }) { preset ->
+                            items(MediaLibraryCatalog.ASSETS.take(12), key = { "cover_${it.key}" }) { preset ->
                                 Box(
                                     modifier = Modifier
                                         .size(width = 76.dp, height = 46.dp)
@@ -804,9 +1108,12 @@ fun EditProfileAndPreviewScreen(
                                             color = if (coverBannerPreset == preset.key) BrandAmber else MaterialTheme.colorScheme.outline,
                                             shape = RoundedCornerShape(10.dp)
                                         )
-                                        .clickable { coverBannerPreset = preset.key }
+                                        .clickable {
+                                            coverBannerPreset = preset.key
+                                            coverOffsetY = 0.5f
+                                        }
                                 ) {
-                                    MediaArtwork(preset.key, preset.label, Modifier.fillMaxSize())
+                                    MediaArtwork(preset.key, preset.title, Modifier.fillMaxSize())
                                 }
                             }
                         }
@@ -875,7 +1182,8 @@ fun EditProfileAndPreviewScreen(
                                 profileTheme,
                                 profileLayout,
                                 verifiedBadge,
-                                coverBannerPreset
+                                coverBannerPreset,
+                                coverOffsetY.toDouble()
                             )
                             onBack()
                         },
@@ -907,17 +1215,33 @@ fun EditProfileAndPreviewScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(80.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(profileThemeGradient(profileTheme)),
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(16.dp)),
                                 contentAlignment = Alignment.CenterStart
                             ) {
+                                if (coverBannerPreset.isNotBlank()) {
+                                    MediaArtwork(
+                                        mediaKey = coverBannerPreset,
+                                        contentDescription = "Public preview cover",
+                                        alignment = androidx.compose.ui.BiasAlignment(0f, ((coverOffsetY * 2f) - 1f).coerceIn(-1f, 1f)),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(profileThemeGradient(profileTheme))
+                                    )
+                                }
                                 Text(
                                     text = "PUBLIC PROFILE PREVIEW",
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(14.dp)
+                                    modifier = Modifier
+                                        .padding(12.dp)
+                                        .background(Color(0x66000000), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                             Row(

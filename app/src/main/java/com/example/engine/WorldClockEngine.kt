@@ -442,18 +442,22 @@ object WorldClockEngine {
         return when (type.uppercase()) {
             "FOLLOW" -> prefs.newFollowers
             "LIKE" -> prefs.postLikes
-            "COMMENT" -> prefs.comments
+            "COMMENT", "MENTION" -> prefs.comments
+            "SHARE" -> prefs.postShares
+            "SAVE" -> prefs.postSaves
             "REEL", "VIRAL" -> prefs.reelEngagement
             "STORY" -> prefs.storyActivity
-            "DM" -> prefs.directMessages
+            "DM", "GROUP_DM" -> prefs.directMessages
             "CELEB", "AI_DM" -> prefs.aiMessages
-            "CALL" -> prefs.callsEnabled
-            "LIVE" -> prefs.liveStreamsEnabled
+            "CALL", "MISSED_CALL" -> prefs.callsEnabled
+            "LIVE", "LIVE_INVITE" -> prefs.liveStreamsEnabled
             "COLLAB" -> prefs.collaborations
-            "BRAND" -> prefs.brandOpportunities
+            "BRAND", "PROMOTION" -> prefs.brandOpportunities
             "MILESTONE" -> prefs.creatorMilestones
             "DAILY" -> prefs.dailyRewards
-            "EVENT", "SYSTEM" -> prefs.events
+            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE" -> prefs.adminAnnouncements
+            "ACCOUNT_UPDATE", "BILLING", "SECURITY", "IMPORTANT_UPDATE" -> prefs.importantAccountUpdates
+            "EVENT", "SYSTEM", "COMMUNITY" -> prefs.events
             else -> true
         }
     }

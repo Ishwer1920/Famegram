@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.engine.AccessCodeGrant
+import com.example.engine.AccessCodeValidationResult
 import com.example.engine.FollowerSimulationEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
@@ -84,7 +86,11 @@ class QuotaAndLoyaltyTest {
         assertEquals(1999, QuotaAndLoyaltyEngine.PREMIUM_PRICE_INR)
         assertEquals("month", QuotaAndLoyaltyEngine.PREMIUM_BILLING_PERIOD)
         assertFalse(FollowerSimulationEngine.validateSandboxCode("premium"))
-        assertTrue(FollowerSimulationEngine.validateSandboxCode("wasted"))
+        assertFalse(FollowerSimulationEngine.validateSandboxCode("12345"))
+        assertEquals(
+            AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_YEAR),
+            QuotaAndLoyaltyEngine.validateAccessCode("12345", isDebugBuild = true)
+        )
     }
 
     @Test

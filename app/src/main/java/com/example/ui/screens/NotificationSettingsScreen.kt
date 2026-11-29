@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.NotificationPreferences
 import com.example.notifications.NotificationChannels
 import com.example.ui.theme.BrandAmber
@@ -63,15 +67,13 @@ import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandViolet
 
 /**
- * Full Android Push Notification & Preference Control Center.
+ * Full Android Push Notification & Preference Control Center (Phase 12).
  *
- * Includes:
- * - Android 13+ (`POST_NOTIFICATIONS`) clear rationale card and non-nagging permission launcher
+ * - Syncs real Android OS notification permission & all 8 channel statuses on ON_RESUME
+ * - Android 13+ (`POST_NOTIFICATIONS`) clear Allow / Not Now rationale
  * - Direct shortcut to Android System Notification Settings
- * - Master Push toggle, In-App Banners, Sound, Vibration, Lock-Screen Privacy, Grouping
- * - Quiet Hours window selector (start/end hour)
- * - All 12 granular category toggles persisted in Firestore (`users/{uid}/preferences/notifications`)
- * - Test Notification trigger to verify system tray / in-app banner delivery
+ * - All 18 granular category toggles persisted in Firestore (`users/{uid}/preferences/notifications`)
+ * - Honest delivery disclosure explaining Android DND, channels & Doze behavior
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,20 +84,31 @@ fun NotificationSettingsScreen(
     onSendTestNotification: () -> Unit
 ) {
     val context = LocalContext.current
-    var permissionGranted by remember {
-        mutableStateOf(NotificationChannels.hasNotificationPermission(context))
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var diagnostics by remember {
+        mutableStateOf(NotificationChannels.inspectDeviceDiagnostics(context))
     }
-    var permissionDeniedOnce by remember { mutableStateOf(false) }
+    val permissionGranted = diagnostics.postNotificationsGranted && diagnostics.areNotificationsEnabled
+    var permissionDismissedThisSession by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                NotificationChannels.ensureChannelsCreated(context)
+                diagnostics = NotificationChannels.inspectDeviceDiagnostics(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        permissionGranted = granted
-        if (!granted) {
-            permissionDeniedOnce = true
-        } else {
+        if (granted) {
             NotificationChannels.ensureChannelsCreated(context)
         }
+        diagnostics = NotificationChannels.inspectDeviceDiagnostics(context)
     }
 
     fun openSystemNotificationSettings() {
@@ -126,8 +139,10 @@ fun NotificationSettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Android System Permission Status Card
+            // Android System Permission & Real Channel Health Card
             item(key = "permission_status") {
+                val enabledChannelCount = diagnostics.channels.count { it.enabled }
+                val totalChannels = diagnostics.channels.size
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -153,15 +168,15 @@ fun NotificationSettingsScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (permissionGranted) "Android Push Alerts Enabled" else "Allow Push Notifications",
+                                    text = if (permissionGranted) "Android Push Alerts Active" else "Enable Push Notifications",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = if (permissionGranted) {
-                                        "7 Android notification channels active (Messages, Calls, Live Activity, Social Activity, Creator Opportunities, Milestones, System)."
+                                        "OS Permission: Granted • $enabledChannelCount/$totalChannels Android channels active (Messages, Calls, Social, Reels & Stories, Creator Deals, Live, Announcements, Important Updates)."
                                     } else {
-                                        "Stay notified when AI personalities reply, posts trend over time, someone calls, or a live stream starts while you are away."
+                                        "Allow notifications to receive real-time messages, calls, follower waves, live streams, and important FameGram updates."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -173,7 +188,7 @@ fun NotificationSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (!permissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionDeniedOnce) {
+                            if (!permissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionDismissedThisSession) {
                                 Button(
                                     onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
                                     colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
@@ -182,7 +197,14 @@ fun NotificationSettingsScreen(
                                         .weight(1f)
                                         .testTag("notif_request_permission_btn")
                                 ) {
-                                    Text("Allow Notifications", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("Allow", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { permissionDismissedThisSession = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("notif_not_now_btn")
+                                ) {
+                                    Text("Not Now")
                                 }
                             }
                             OutlinedButton(
@@ -208,7 +230,7 @@ fun NotificationSettingsScreen(
                             ) {
                                 Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Send Test Notification")
+                                Text("Verify Local Device Notification")
                             }
                         }
                     }
@@ -305,7 +327,7 @@ fun NotificationSettingsScreen(
                                         text = if (preferences.quietHoursEnabled) {
                                             "Muted ${formatHourLabel(preferences.quietHoursStartHour)} – ${formatHourLabel(preferences.quietHoursEndHour)}"
                                         } else {
-                                            "Pause alerts overnight while you sleep"
+                                            "Pause non-urgent alerts overnight while you sleep"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -347,7 +369,7 @@ fun NotificationSettingsScreen(
                 }
             }
 
-            // 12 Granular Category Toggles
+            // All 18 Granular Category Toggles
             item(key = "category_toggles") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -359,7 +381,7 @@ fun NotificationSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Notification Categories (14)",
+                            text = "Notification Categories (18)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -380,8 +402,16 @@ fun NotificationSettingsScreen(
                             onUpdatePreferences(preferences.copy(postLikes = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        PrefToggleRow("Comments & Replies", "New simulated fan and creator comments", preferences.comments, "cat_comments") {
+                        PrefToggleRow("Comments & Replies", "New fan and creator comments", preferences.comments, "cat_comments") {
                             onUpdatePreferences(preferences.copy(comments = it))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        PrefToggleRow("Post Shares", "When fans share your posts & reels", preferences.postShares, "cat_shares") {
+                            onUpdatePreferences(preferences.copy(postShares = it))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        PrefToggleRow("Post Saves & Bookmarks", "When creators bookmark your content", preferences.postSaves, "cat_saves") {
+                            onUpdatePreferences(preferences.copy(postSaves = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         PrefToggleRow("Reel Engagement & Viral Boosts", "Trending Reels discovery & viral surges", preferences.reelEngagement, "cat_reels") {
@@ -404,11 +434,11 @@ fun NotificationSettingsScreen(
                             onUpdatePreferences(preferences.copy(collaborations = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        PrefToggleRow("Brand Sponsorship Deals", "New brand offers & campaign payouts", preferences.brandOpportunities, "cat_brands") {
+                        PrefToggleRow("Brand Sponsorships & Promotions", "New brand offers, payouts & promotion updates", preferences.brandOpportunities, "cat_brands") {
                             onUpdatePreferences(preferences.copy(brandOpportunities = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        PrefToggleRow("Creator Milestones", "100 -> 100M follower milestones & badges", preferences.creatorMilestones, "cat_milestones") {
+                        PrefToggleRow("Creator Milestones", "10 -> 100M follower milestones & badges", preferences.creatorMilestones, "cat_milestones") {
                             onUpdatePreferences(preferences.copy(creatorMilestones = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -416,14 +446,22 @@ fun NotificationSettingsScreen(
                             onUpdatePreferences(preferences.copy(dailyRewards = it))
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        PrefToggleRow("VIP Events & System Updates", "Award ceremonies, launches & sync status", preferences.events, "cat_events") {
+                        PrefToggleRow("Communities & Events", "Community discussions, polls & live events", preferences.events, "cat_events") {
                             onUpdatePreferences(preferences.copy(events = it))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        PrefToggleRow("Admin Announcements & Releases", "Official FameGram feature drops & news", preferences.adminAnnouncements, "cat_admin_announcements") {
+                            onUpdatePreferences(preferences.copy(adminAnnouncements = it))
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        PrefToggleRow("Important Account & Billing Updates", "Security alerts, account status & subscription notices", preferences.importantAccountUpdates, "cat_important_updates") {
+                            onUpdatePreferences(preferences.copy(importantAccountUpdates = it))
                         }
                     }
                 }
             }
 
-            // Honest Android Delivery Disclosure
+            // Honest Android Delivery & DND Disclosure
             item(key = "delivery_note") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -437,7 +475,7 @@ fun NotificationSettingsScreen(
                     ) {
                         Icon(Icons.Default.Shield, contentDescription = null, tint = BrandCoral, modifier = Modifier.size(18.dp))
                         Text(
-                            text = "Note: Background delivery follows Android battery optimization, Doze mode, and system notification settings. If notifications are disabled in Android Settings or the app is force-stopped, alerts resume automatically the next time you open FameGram.",
+                            text = "Honest Android Platform Notice: FameGram strictly respects Android OS notification permissions, per-channel settings, Do Not Disturb (DND), and battery optimization/Doze mode. No app can override system-disabled notifications or DND unless you manually grant an override for the \"Important Updates\" channel in Android System Settings.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

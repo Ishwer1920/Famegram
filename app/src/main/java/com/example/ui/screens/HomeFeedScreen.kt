@@ -46,8 +46,11 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -96,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
+import com.example.engine.ContentDiscoveryEngine
 import com.example.model.CreatorPost
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
@@ -146,9 +150,16 @@ fun HomeFeedScreen(
     onBlockAccount: (String, String) -> Unit = { _, _ -> },
     liveSessions: List<LiveStreamSession> = emptyList(),
     onOpenGoLive: () -> Unit = {},
-    onEditOwnPost: (postId: String, caption: String, location: String, altText: String, audience: String, commentsHidden: Boolean) -> Unit = { _, _, _, _, _, _ -> }
+    showPremiumPromoBanner: Boolean = false,
+    onDismissPremiumPromoBanner: () -> Unit = {},
+    onEditOwnPost: (postId: String, caption: String, location: String, altText: String, audience: String, commentsHidden: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    activePromotedPostIds: Set<String> = emptySet(),
+    onPromoteOwnPost: (CreatorPost) -> Unit = {},
+    onNotInterested: (String) -> Unit = {},
+    onOpenCoinWallet: () -> Unit = {},
+    onOpenCommunities: () -> Unit = {}
 ) {
-    var feedSegment by remember { mutableIntStateOf(0) } // 0 = Feed, 1 = Following
+    var feedSegment by remember { mutableIntStateOf(0) } // 0 = For You, 1 = Following, 2 = Communities
     var commentTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var commentDraft by remember { mutableStateOf("") }
     var detailPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -156,6 +167,8 @@ fun HomeFeedScreen(
     var editCaptionDraft by remember { mutableStateOf("") }
     var editLocationDraft by remember { mutableStateOf("") }
     var isRefreshing by remember { mutableStateOf(false) }
+    var refreshSeed by remember { mutableIntStateOf(0) }
+    var seenPersonaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var visibleDirectoryLimit by remember { mutableIntStateOf(8) }
     val scope = rememberCoroutineScope()
 
@@ -173,11 +186,25 @@ fun HomeFeedScreen(
         priority.mapNotNull { id -> unblockedDirectory.firstOrNull { it.id == id } }
     }
 
-    val feedDirectory = remember(unblockedDirectory, feedSegment, profile.followingIds, visibleDirectoryLimit) {
-        val base = if (feedSegment == 1) {
-            unblockedDirectory.filter { it.id in profile.followingIds }
-        } else {
-            unblockedDirectory
+    val feedDirectory = remember(
+        unblockedDirectory,
+        feedSegment,
+        profile.followingIds,
+        profile.interests,
+        profile.notInterestedIds,
+        visibleDirectoryLimit,
+        refreshSeed
+    ) {
+        val ranked = ContentDiscoveryEngine.rankDirectoryFeed(
+            personas = unblockedDirectory,
+            profile = profile,
+            seenIds = seenPersonaIds,
+            refreshSeed = refreshSeed
+        )
+        val base = when (feedSegment) {
+            1 -> ranked.filter { it.id in profile.followingIds }
+            2 -> ranked.filter { it.category.contains("Creator", true) || it.category.contains("Gaming", true) || it.category.contains("Music", true) || it.category.contains("Travel", true) || it.category.contains("Brand", true) }
+            else -> ranked
         }
         base.take(visibleDirectoryLimit)
     }
@@ -187,7 +214,7 @@ fun HomeFeedScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Editorial Top Header matching mockup: Feed • Following • Reels + circular frosted action buttons
+        // Final UI Direction Top Header: For You • Following • Communities + action buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -196,12 +223,12 @@ fun HomeFeedScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FeedTopTab("Feed", selected = feedSegment == 0) { feedSegment = 0 }
+                FeedTopTab("For You", selected = feedSegment == 0) { feedSegment = 0 }
                 FeedTopTab("Following", selected = feedSegment == 1) { feedSegment = 1 }
-                FeedTopTab("Reels", selected = false, onClick = onOpenReels)
+                FeedTopTab("Communities", selected = feedSegment == 2) { feedSegment = 2 }
             }
 
             Row(
@@ -313,7 +340,7 @@ fun HomeFeedScreen(
                 CoinBalancePill(
                     coins = profile.coins,
                     unlimited = profile.sandboxUnlimited,
-                    onClick = onOpenTasks
+                    onClick = onOpenCoinWallet
                 )
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -346,12 +373,22 @@ fun HomeFeedScreen(
             }
         }
 
+        if (showPremiumPromoBanner) {
+            CompactPremiumPromoBanner(
+                onExplorePremium = onOpenPremium,
+                onDismiss = onDismissPremiumPromoBanner,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
                 scope.launch {
                     isRefreshing = true
-                    delay(650)
+                    delay(550)
+                    seenPersonaIds = (seenPersonaIds.toList() + feedDirectory.take(4).map { it.id }).takeLast(24).toSet()
+                    refreshSeed += 1
                     visibleDirectoryLimit = (visibleDirectoryLimit + 4).coerceAtMost(unblockedDirectory.size)
                     isRefreshing = false
                 }
@@ -514,11 +551,53 @@ fun HomeFeedScreen(
                     }
                 }
 
+                if (feedSegment == 2) {
+                    item(key = "communities_hub_shortcut") {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .clickable(onClick = onOpenCommunities)
+                                .testTag("home_open_communities_hub")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Groups, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(28.dp))
+                                    Column {
+                                        Text("Explore All Creator Communities", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Join clubs, vote in polls, RSVP to events, or launch your own community.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onOpenCommunities,
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandAmber, contentColor = Color(0xFF1A1002))
+                                ) { Text("Open", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+
                 // Player's Own Posts (Editorial Rounded Cards)
                 items(posts, key = { "own_${it.id}" }) { post ->
                     EditorialOwnPostCard(
                         profile = profile,
                         post = post,
+                        isPromoted = post.id in activePromotedPostIds,
                         onLike = { onLikeOwnPost(post) },
                         onCommentClick = {
                             commentTargetPost = post
@@ -531,6 +610,7 @@ fun HomeFeedScreen(
                             editCaptionDraft = post.caption
                             editLocationDraft = post.location
                         },
+                        onPromote = { onPromoteOwnPost(post) },
                         onDelete = { onDeleteOwnPost(post) },
                         onOpenDetail = { detailPost = post }
                     )
@@ -661,6 +741,7 @@ fun HomeFeedScreen(
                         onToggleFollow = { onToggleFollowPersona(persona) },
                         onToggleLike = { onToggleLikeDirectoryPost(persona.id) },
                         onToggleSave = { onToggleSaveDirectoryPost(persona.id) },
+                        onNotInterested = { onNotInterested(persona.id) },
                         onReport = { onReportContent("post_${persona.id}", "Reported Post") },
                         onBlock = { onBlockAccount(persona.id, persona.handle) }
                     )
@@ -891,11 +972,13 @@ private fun PostStatPill(label: String, value: String) {
 private fun EditorialOwnPostCard(
     profile: PlayerProfile,
     post: CreatorPost,
+    isPromoted: Boolean = false,
     onLike: () -> Unit,
     onCommentClick: () -> Unit,
     onShare: () -> Unit,
     onSave: () -> Unit,
     onEdit: () -> Unit,
+    onPromote: () -> Unit,
     onDelete: () -> Unit,
     onOpenDetail: () -> Unit
 ) {
@@ -1039,6 +1122,14 @@ private fun EditorialOwnPostCard(
                     }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         DropdownMenuItem(
+                            text = { Text(if (isPromoted) "Promotion Active" else "Promote Post (150–250 Coins)", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Campaign, contentDescription = null, tint = BrandAmber) },
+                            onClick = {
+                                menuExpanded = false
+                                onPromote()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Edit Caption & Location") },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                             onClick = {
@@ -1128,6 +1219,17 @@ private fun EditorialOwnPostCard(
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (isPromoted) {
+                        Surface(color = BrandAmber, shape = RoundedCornerShape(50)) {
+                            Text(
+                                "PROMOTED",
+                                color = Color(0xFF1A1002),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     if (post.status == "SCHEDULED") {
                         Surface(color = Color(0xCC1E1E28), shape = RoundedCornerShape(50)) {
                             Text(
@@ -1247,6 +1349,7 @@ private fun EditorialDirectoryPostCard(
     onToggleFollow: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
+    onNotInterested: () -> Unit,
     onReport: () -> Unit,
     onBlock: () -> Unit
 ) {
@@ -1348,6 +1451,14 @@ private fun EditorialDirectoryPostCard(
                             }
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Not Interested") },
+                                leadingIcon = { Icon(Icons.Default.ThumbDownOffAlt, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onNotInterested()
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Report Post") },
                                 leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },

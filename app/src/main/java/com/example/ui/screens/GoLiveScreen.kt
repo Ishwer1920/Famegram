@@ -80,8 +80,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.material.icons.filled.Speed
 import com.example.core.formatCompactCount
 import com.example.engine.CelebrityCatalog
+import com.example.engine.LiveQuickReaction
 import com.example.model.DirectoryPersona
 import com.example.model.LiveChatMessage
 import com.example.model.PlayerProfile
@@ -93,6 +95,8 @@ import com.example.ui.components.GlassPillSurface
 import com.example.ui.components.LiveBadgePill
 import com.example.ui.components.MediaArtwork
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandCopper
+import com.example.ui.theme.BrandCopperSoft
 import com.example.ui.theme.BrandLiveRed
 import com.example.ui.theme.GlassBorderDark
 import com.example.ui.theme.GlassPanelDark
@@ -133,6 +137,8 @@ fun GoLiveScreen(
     onFlipCamera: () -> Unit,
     onSendComment: (String) -> Unit,
     onSendHeart: () -> Unit,
+    onToggleSlowChat: () -> Unit = {},
+    onSendQuickReaction: (LiveQuickReaction) -> Unit = { onSendHeart() },
     onInviteGuest: (DirectoryPersona) -> Unit,
     onRemoveGuest: (String) -> Unit,
     onMuteViewer: (String) -> Unit,
@@ -192,6 +198,8 @@ fun GoLiveScreen(
             onFlipCamera = onFlipCamera,
             onSendComment = onSendComment,
             onSendHeart = onSendHeart,
+            onToggleSlowChat = onToggleSlowChat,
+            onSendQuickReaction = onSendQuickReaction,
             onInviteGuest = onInviteGuest,
             onRemoveGuest = onRemoveGuest,
             onMuteViewer = onMuteViewer,
@@ -439,6 +447,8 @@ private fun ActiveLiveStudioScreen(
     onFlipCamera: () -> Unit,
     onSendComment: (String) -> Unit,
     onSendHeart: () -> Unit,
+    onToggleSlowChat: () -> Unit,
+    onSendQuickReaction: (LiveQuickReaction) -> Unit,
     onInviteGuest: (DirectoryPersona) -> Unit,
     onRemoveGuest: (String) -> Unit,
     onMuteViewer: (String) -> Unit,
@@ -567,30 +577,56 @@ private fun ActiveLiveStudioScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassPillSurface(shape = RoundedCornerShape(24.dp)) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    LiveBadgePill(text = "LIVE")
-                    Text(
-                        text = RealtimeSessionEngine.formatCallDuration(liveState.elapsedSeconds),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "• ${liveState.realViewerCount} real",
-                        color = Color(0xFF9EE7B8),
-                        fontSize = 11.sp
-                    )
-                    if (liveState.simulatedViewerCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiveBadgePill(text = "LIVE")
                         Text(
-                            text = "+${liveState.simulatedViewerCount} sim",
-                            color = BrandAmber,
+                            text = RealtimeSessionEngine.formatCallDuration(liveState.elapsedSeconds),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "• ${liveState.realViewerCount} real",
+                            color = Color(0xFF9EE7B8),
                             fontSize = 11.sp
                         )
+                        Text(
+                            text = "• ${formatCompactCount(liveState.simulatedViewerCount)} sim",
+                            color = BrandAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("live_simulated_viewer_count")
+                        )
+                        if (liveState.slowChatEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = BrandCopper.copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, BrandCopperSoft)
+                            ) {
+                                Text(
+                                    text = "SLOW",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
+                    Text(
+                        text = "${liveState.audiencePhaseLabel} • ${liveState.discoveryBoostLabel}",
+                        color = Color(0xFFD2D0DC),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -620,14 +656,54 @@ private fun ActiveLiveStudioScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+                    .padding(top = 74.dp, start = 16.dp, end = 16.dp)
             ) {
-                Text(
-                    text = liveState.transportNotice,
-                    color = Color(0xFFDAD7E3),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Audience Telemetry (${liveState.audienceTierLabel})",
+                        color = BrandAmber,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Real viewers: ${liveState.realViewerCount} • Simulated audience: ${formatCompactCount(liveState.simulatedViewerCount)} (Cap: ${formatCompactCount(liveState.configuredViewerCap)})\nPhase: ${liveState.audiencePhaseLabel} • ${liveState.discoveryBoostLabel}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = liveState.transportNotice,
+                        color = Color(0xFFDAD7E3),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
+        // Floating Quick Reactions column on right edge (Phase 15)
+        if (liveState.floatingReactions.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                liveState.floatingReactions.takeLast(6).forEach { floating ->
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0x88141316),
+                        border = BorderStroke(1.dp, BrandCopper.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = floating.reaction.emoji,
+                            fontSize = 22.sp,
+                            modifier = Modifier.padding(6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -760,10 +836,72 @@ private fun ActiveLiveStudioScreen(
                     icon = Icons.Default.Favorite,
                     count = liveState.likeCount,
                     contentDescription = "Send heart reaction",
-                    onClick = onSendHeart,
+                    onClick = { onSendQuickReaction(LiveQuickReaction.HEART) },
                     tint = BrandLiveRed,
                     modifier = Modifier.weight(1f).testTag("live_heart_pill")
                 )
+            }
+
+            // Phase 14 & 15: Five Quick Live Reactions + Slow Chat Mode toggle beside reactions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiveQuickReaction.entries.forEach { reaction ->
+                        Surface(
+                            shape = CircleShape,
+                            color = GlassPanelDark,
+                            border = BorderStroke(1.dp, GlassBorderDark),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .clickable { onSendQuickReaction(reaction) }
+                                .testTag("live_reaction_${reaction.name.lowercase()}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = reaction.emoji, fontSize = 19.sp)
+                            }
+                        }
+                    }
+                }
+
+                // Slow Chat Mode toggle button right next to reactions
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (liveState.slowChatEnabled) BrandCopper else GlassPanelDark,
+                    border = BorderStroke(
+                        1.dp,
+                        if (liveState.slowChatEnabled) BrandCopperSoft else GlassBorderDark
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onToggleSlowChat() }
+                        .testTag("live_slow_chat_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Speed,
+                            contentDescription = "Toggle Slow Chat Mode",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (liveState.slowChatEnabled) "Slow ON" else "Slow",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             // Live comment composer

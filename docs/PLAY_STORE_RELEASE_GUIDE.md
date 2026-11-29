@@ -1,13 +1,13 @@
 # FameGram — Google Play Store Release & Production Setup Guide
 
-This guide documents every technical, backend, notification, real-time media, and Google Play Console step required to ship **FameGram v4.0.0** (`com.aistudio.famegram.vkqmxz`) to **Google Play Internal / Closed Testing** and **Production**.
+This guide documents every technical, backend, notification, real-time media, and Google Play Console step required to ship **FameGram v5.0.0** (`com.aistudio.famegram.vkqmxz`) to **Google Play Internal / Closed Testing** and **Production**.
 
 ---
 
 ## 1. Release Artifacts & Versioning
 
 - **Package Name (`applicationId`)**: `com.aistudio.famegram.vkqmxz`
-- **Version**: `versionCode = 4`, `versionName = "4.0.0"`
+- **Version**: `versionCode = 5`, `versionName = "5.0.0"`
 - **Target / Compile SDK**: Android API 36 (`minSdk = 24`)
 - **Build Commands**:
   - Debug APK (for direct phone testing): `gradle :app:assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
@@ -16,33 +16,26 @@ This guide documents every technical, backend, notification, real-time media, an
 
 ---
 
-## 2. Dual Google Play Billing Setup (Strictly Separate Products)
+## 2. Google Play Billing Setup (4 Strictly Separate 1-Month Subscriptions)
 
-FameGram uses the official **Google Play Billing Library (`billing-ktx:7.1.1`)** in `PlayBillingManager.kt` with two completely independent products:
+FameGram uses the official **Google Play Billing Library (`billing-ktx:7.1.1`)** in `PlayBillingManager.kt` with **four independent 1-month recurring subscriptions (`ProductType.SUBS`, base plan `P1M`)**:
 
-### Product A: FameGram Premium Monthly (`SUBS` — ₹1,999 INR / month)
-1. Upload a signed `.aab` to **Internal testing** first.
-2. In Play Console, go to **Monetize with Play → Products → Subscriptions → Create subscription**:
-   - **Product ID**: `famegram_premium_monthly` *(matches `QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID`)*
-   - **Name**: `FameGram Premium Monthly`
-   - **Base Plan**: Monthly recurring (`P1M`), auto-renewing, **₹1,999 INR / month**.
-   - **Benefits**: `Unlimited AI Direct Messages, Posts, Stories, Likes, Comments, Premium Creator Badge, and Full Analytics.`
-3. Activate the base plan and subscription.
+### Premium Plans (3 Monthly Tiers — NEVER grant Sandbox)
+1. **Basic (`₹599 INR / month`)** — Product ID: `famegram_basic_monthly`
+2. **Pro (`₹999 INR / month`)** — Product ID: `famegram_pro_monthly`
+3. **Max (`₹1,999 INR / month`)** — Product ID: `famegram_max_monthly`
 
-### Product B: FameGram Sandbox Lifetime (`INAPP` — ₹99 INR one-time)
-1. In Play Console, go to **Monetize with Play → Products → One-time products (In-app products) → Create product**:
-   - **Product ID**: `famegram_sandbox_lifetime` *(matches `QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID`)*
-   - **Name**: `FameGram Sandbox Mode (Lifetime)`
-   - **Price**: **₹99 INR** one-time purchase.
-   - **Description**: `Unlock unlimited Sandbox Follower Generator and creator testing tools forever.`
-2. Activate the product. *(Premium NEVER unlocks Sandbox, and Sandbox NEVER unlocks Premium.)*
+### Strictly Separate Sandbox Membership (Settings → Sandbox ONLY — NEVER grants Premium)
+4. **Sandbox Monthly (`₹99 INR / month`)** — Product ID: `famegram_sandbox_monthly`
 
-### Zero-Trust Server-Side Verification & 3 Access Codes
+Create and activate all 4 subscriptions in **Play Console → Monetize with Play → Products → Subscriptions** after uploading your signed `.aab` to Internal Testing.
+
+### Zero-Trust Server-Side Verification & Access Codes
 - The Android client **never** grants Play Billing entitlements locally; it writes `PENDING_VERIFICATION` + `purchaseToken` and waits for backend verification.
 - Reference Cloud Functions are ready in `/functions/src/index.ts`:
-  - `verifyGooglePlayPurchase` — validates `famegram_premium_monthly` (`purchases.subscriptionsv2.get`) and `famegram_sandbox_lifetime` (`purchases.products.get`), then writes verified entitlements using Firebase Admin SDK.
-  - `redeemAccessCode` — validates the 3 access codes (`wasted` → Lifetime Premium + Lifetime Sandbox, `12345` → 1-year Sandbox, `1234` → 1-month Premium) securely on the server for release builds.
-- **CRITICAL BEFORE PRODUCTION LAUNCH**: Remove the `devAccessCodeEntitlementUnlock()` branch in `firestore.rules` (leaving only `entitlementsUnchanged()`) and redeploy rules once `/functions` is deployed.
+  - `verifyGooglePlayPurchase` — validates all 4 monthly SKUs via `purchases.subscriptionsv2.get` and writes verified tier or Sandbox entitlements using Firebase Admin SDK.
+  - `redeemAccessCode` — validates scoped tier and Sandbox access codes (`wasted`, `1234`, `12345`, `famegram_basic`, `famegram_pro`, `famegram_max`, `famegram_sandbox`) securely on the server for release builds.
+- **CRITICAL BEFORE PRODUCTION LAUNCH**: Remove the dev access-code update branch in `firestore.rules` and redeploy rules once `/functions` is deployed.
 
 ---
 

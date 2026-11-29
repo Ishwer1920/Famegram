@@ -14,6 +14,7 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.engine.SubscriptionTier
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,24 +22,30 @@ import kotlinx.coroutines.flow.asStateFlow
 private const val BILLING_TAG = "PlayBillingManager"
 
 sealed interface BillingUiState {
-    val formattedPrice: String
+    val tierPriceLabels: Map<SubscriptionTier, String>
         get() = when (this) {
-            is ProductReady -> priceLabel
-            is PlayStoreProductPendingSetup -> fallbackPriceLabel
-            else -> "₹1,999/month"
+            is ProductsReady -> tierPrices
+            else -> mapOf(
+                SubscriptionTier.BASIC to SubscriptionTier.BASIC.priceDisplay,
+                SubscriptionTier.PRO to SubscriptionTier.PRO.priceDisplay,
+                SubscriptionTier.MAX to SubscriptionTier.MAX.priceDisplay
+            )
         }
+
+    val formattedPrice: String
+        get() = tierPriceLabels[SubscriptionTier.MAX] ?: SubscriptionTier.MAX.priceDisplay
 
     val sandboxFormattedPrice: String
         get() = when (this) {
-            is ProductReady -> sandboxPriceLabel
-            else -> "₹99 lifetime"
+            is ProductsReady -> sandboxPriceLabel
+            else -> QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY
         }
 
     val hasPendingPurchase: Boolean
         get() = this is PurchasePendingPayment || this is PendingBackendVerification
 
     val hasPendingSandboxPurchase: Boolean
-        get() = this is PendingBackendVerification && productId == QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID
+        get() = this is PendingBackendVerification && productId == QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID
 
     val isPurchaseInFlight: Boolean
         get() = this is Connecting
@@ -54,16 +61,13 @@ sealed interface BillingUiState {
 
     data object Idle : BillingUiState
     data object Connecting : BillingUiState
-    data class ProductReady(
-        val priceLabel: String,
-        val billingPeriodLabel: String,
-        val title: String,
-        val description: String,
-        val sandboxPriceLabel: String = "₹99 lifetime"
+    data class ProductsReady(
+        val tierPrices: Map<SubscriptionTier, String>,
+        val sandboxPriceLabel: String = QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY,
+        val billingPeriodLabel: String = "1-Month recurring subscription • Cancel anytime"
     ) : BillingUiState
     data class PlayStoreProductPendingSetup(
-        val fallbackPriceLabel: String = "₹1,999/month",
-        val notice: String = "Google Play products '${QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID}' (₹1,999/mo) & '${QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID}' (₹99 lifetime) require activation in Play Console."
+        val notice: String = "Google Play monthly subscriptions (Basic ₹599/mo, Pro ₹999/mo, Max ₹1,999/mo & separate Sandbox ₹99/mo) require activation in Play Console."
     ) : BillingUiState
     data class PurchasePendingPayment(
         val message: String = "Your Google Play payment is pending confirmation. Entitlement activates automatically once verified."
@@ -73,40 +77,54 @@ sealed interface BillingUiState {
         val orderId: String,
         val purchaseToken: String,
         val autoRenewing: Boolean,
-        val message: String = "Purchase received by Google Play. Waiting for trusted backend verification via Google Play Developer API."
+        val message: String = "Purchase received by Google Play. Waiting for trusted server-side verification."
     ) : BillingUiState
     data class Error(val message: String) : BillingUiState
 }
 
 /**
- * Production Google Play Billing Library manager supporting BOTH strictly separate products:
- * 1. FameGram Premium Monthly Subscription (`famegram_premium_monthly` — ₹1,999 INR/month, ProductType.SUBS)
- * 2. FameGram Sandbox Lifetime (`famegram_sandbox_lifetime` — ₹99 INR one-time, ProductType.INAPP)
+ * Production Google Play Billing Library manager supporting FOUR strictly separate
+ * 1-MONTH ONLY subscriptions (`ProductType.SUBS`):
  *
- * Security model:
- * - Never grants `isPremium = true` or `sandboxUnlimited = true` locally on Play Billing callback.
- * - Submits purchase tokens to Firestore as `PENDING_VERIFICATION` for trusted server-side validation.
+ * Premium Plans:
+ * 1. `famegram_basic_monthly` — ₹599 / month
+ * 2. `famegram_pro_monthly`   — ₹999 / month
+ * 3. `famegram_max_monthly`   — ₹1,999 / month
+ *
+ * Strictly Separate Sandbox Membership (accessed ONLY via Settings -> Sandbox):
+ * 4. `famegram_sandbox_monthly` — ₹99 / month
+ *
+ * Zero-trust security model:
+ * - Never activates entitlements locally from a client callback.
+ * - Submits purchase tokens for trusted server-side Google Play Developer API verification.
  */
 class PlayBillingManager(
     context: Context,
-    private val onSubscriptionTokenReadyForServerVerification: (
+    private val onTierSubscriptionTokenReadyForServerVerification: (
+        tier: SubscriptionTier,
         orderId: String,
         purchaseToken: String,
         autoRenewing: Boolean
     ) -> Unit,
-    private val onSandboxTokenReadyForServerVerification: (
+    private val onSandboxMonthlyTokenReadyForServerVerification: (
         orderId: String,
-        purchaseToken: String
-    ) -> Unit = { _, _ -> }
+        purchaseToken: String,
+        autoRenewing: Boolean
+    ) -> Unit = { _, _, _ -> }
 ) : PurchasesUpdatedListener {
 
     private val _state = MutableStateFlow<BillingUiState>(BillingUiState.Idle)
     val state: StateFlow<BillingUiState> = _state.asStateFlow()
 
-    private var cachedPremiumProduct: ProductDetails? = null
-    private var cachedPremiumOfferToken: String? = null
-    private var cachedSandboxProduct: ProductDetails? = null
-    private var cachedSandboxPriceLabel: String = "₹99 lifetime"
+    private val cachedProducts = mutableMapOf<String, ProductDetails>()
+    private val cachedOfferTokens = mutableMapOf<String, String>()
+
+    private val allSubscriptionIds = listOf(
+        QuotaAndLoyaltyEngine.BASIC_MONTHLY_PRODUCT_ID,
+        QuotaAndLoyaltyEngine.PRO_MONTHLY_PRODUCT_ID,
+        QuotaAndLoyaltyEngine.MAX_MONTHLY_PRODUCT_ID,
+        QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID
+    )
 
     private val billingClient: BillingClient = BillingClient.newBuilder(context.applicationContext)
         .setListener(this)
@@ -120,16 +138,14 @@ class PlayBillingManager(
 
     fun connectAndLoadSubscription() {
         if (billingClient.isReady) {
-            queryPremiumSubscription()
-            querySandboxInAppProduct()
+            queryAllMonthlySubscriptions()
             return
         }
         _state.value = BillingUiState.Connecting
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    queryPremiumSubscription()
-                    querySandboxInAppProduct()
+                    queryAllMonthlySubscriptions()
                     restoreSubscriptions(silent = true)
                 } else {
                     Log.w(BILLING_TAG, "Billing setup unavailable: ${result.responseCode} ${result.debugMessage}")
@@ -145,77 +161,79 @@ class PlayBillingManager(
         })
     }
 
-    private fun queryPremiumSubscription() {
-        val productList = listOf(
+    private fun queryAllMonthlySubscriptions() {
+        val productList = allSubscriptionIds.map { id ->
             QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID)
+                .setProductId(id)
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
-        )
+        }
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(productList)
             .build()
 
         billingClient.queryProductDetailsAsync(params) { billingResult, productDetailsList ->
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val product = productDetailsList.firstOrNull()
-                val offer = product?.subscriptionOfferDetails?.firstOrNull()
-                if (product != null && offer != null) {
-                    cachedPremiumProduct = product
-                    cachedPremiumOfferToken = offer.offerToken
-                    val phase = offer.pricingPhases.pricingPhaseList.firstOrNull()
-                    val price = phase?.formattedPrice ?: "₹1,999"
-                    _state.value = BillingUiState.ProductReady(
-                        priceLabel = "$price / month",
-                        billingPeriodLabel = "Monthly recurring subscription • Cancel anytime",
-                        title = product.name.ifBlank { "FameGram Premium Monthly" },
-                        description = product.description.ifBlank { "Unlimited DMs, posts, stories, likes, comments & VIP creator tools" },
-                        sandboxPriceLabel = cachedSandboxPriceLabel
-                    )
-                } else {
-                    _state.value = BillingUiState.PlayStoreProductPendingSetup()
+            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && productDetailsList.isNotEmpty()) {
+                val tierPrices = mutableMapOf(
+                    SubscriptionTier.BASIC to SubscriptionTier.BASIC.priceDisplay,
+                    SubscriptionTier.PRO to SubscriptionTier.PRO.priceDisplay,
+                    SubscriptionTier.MAX to SubscriptionTier.MAX.priceDisplay
+                )
+                var sandboxLabel = QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY
+
+                productDetailsList.forEach { product ->
+                    val offer = product.subscriptionOfferDetails?.firstOrNull()
+                    if (offer != null) {
+                        cachedProducts[product.productId] = product
+                        cachedOfferTokens[product.productId] = offer.offerToken
+                        val formatted = offer.pricingPhases.pricingPhaseList.firstOrNull()?.formattedPrice
+                        if (!formatted.isNullOrBlank()) {
+                            val monthlyStr = "$formatted / month"
+                            if (product.productId == QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID) {
+                                sandboxLabel = monthlyStr
+                            } else {
+                                SubscriptionTier.fromProductId(product.productId)?.let { tier ->
+                                    tierPrices[tier] = monthlyStr
+                                }
+                            }
+                        }
+                    }
                 }
+                _state.value = BillingUiState.ProductsReady(
+                    tierPrices = tierPrices,
+                    sandboxPriceLabel = sandboxLabel
+                )
             } else {
                 _state.value = BillingUiState.PlayStoreProductPendingSetup(
-                    notice = "Could not load Play Store subscription (${billingResult.debugMessage.ifBlank { "code ${billingResult.responseCode}" }})."
+                    notice = "Google Play monthly subscriptions require activation in Play Console (${billingResult.debugMessage.ifBlank { "products pending setup" }})."
                 )
             }
         }
     }
 
-    private fun querySandboxInAppProduct() {
-        val productList = listOf(
-            QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID)
-                .setProductType(BillingClient.ProductType.INAPP)
-                .build()
+    fun launchTierMonthlySubscription(activity: Activity, tier: SubscriptionTier) {
+        if (tier == SubscriptionTier.FREE || tier.productId.isBlank()) return
+        launchMonthlySubProduct(
+            activity = activity,
+            productId = tier.productId,
+            label = "FameGram ${tier.displayName} (${tier.priceDisplay})"
         )
-        val params = QueryProductDetailsParams.newBuilder()
-            .setProductList(productList)
-            .build()
-
-        billingClient.queryProductDetailsAsync(params) { billingResult, list ->
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                val product = list.firstOrNull()
-                if (product != null) {
-                    cachedSandboxProduct = product
-                    val price = product.oneTimePurchaseOfferDetails?.formattedPrice ?: "₹99"
-                    cachedSandboxPriceLabel = "$price lifetime"
-                    val current = _state.value
-                    if (current is BillingUiState.ProductReady) {
-                        _state.value = current.copy(sandboxPriceLabel = cachedSandboxPriceLabel)
-                    }
-                }
-            }
-        }
     }
 
-    fun launchMonthlySubscription(activity: Activity) {
-        val details = cachedPremiumProduct
-        val offerToken = cachedPremiumOfferToken
+    fun launchSandboxMonthlySubscription(activity: Activity) {
+        launchMonthlySubProduct(
+            activity = activity,
+            productId = QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID,
+            label = "FameGram Sandbox (${QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY})"
+        )
+    }
+
+    private fun launchMonthlySubProduct(activity: Activity, productId: String, label: String) {
+        val details = cachedProducts[productId]
+        val offerToken = cachedOfferTokens[productId]
         if (!billingClient.isReady || details == null || offerToken.isNullOrBlank()) {
             _state.value = BillingUiState.PlayStoreProductPendingSetup(
-                notice = "Google Play checkout requires uploading a signed AAB to Play Console (Internal Testing) and activating subscription '${QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID}' at ₹1,999 INR/month."
+                notice = "Google Play checkout for $label requires uploading a signed AAB to Play Console and activating monthly subscription '$productId'."
             )
             return
         }
@@ -230,30 +248,7 @@ class PlayBillingManager(
         val result = billingClient.launchBillingFlow(activity, flowParams)
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
             _state.value = BillingUiState.Error(
-                "Could not open Google Play subscription checkout: ${result.debugMessage.ifBlank { "code ${result.responseCode}" }}"
-            )
-        }
-    }
-
-    fun launchSandboxLifetimePurchase(activity: Activity) {
-        val details = cachedSandboxProduct
-        if (!billingClient.isReady || details == null) {
-            _state.value = BillingUiState.PlayStoreProductPendingSetup(
-                notice = "Google Play checkout requires activating one-time product '${QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID}' at ₹99 INR lifetime in Play Console."
-            )
-            return
-        }
-        val productParams = BillingFlowParams.ProductDetailsParams.newBuilder()
-            .setProductDetails(details)
-            .build()
-        val flowParams = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(listOf(productParams))
-            .build()
-
-        val result = billingClient.launchBillingFlow(activity, flowParams)
-        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            _state.value = BillingUiState.Error(
-                "Could not open Google Play Sandbox checkout: ${result.debugMessage.ifBlank { "code ${result.responseCode}" }}"
+                "Could not open Google Play checkout: ${result.debugMessage.ifBlank { "code ${result.responseCode}" }}"
             )
         }
     }
@@ -262,7 +257,7 @@ class PlayBillingManager(
         if (!billingClient.isReady) {
             if (!silent) {
                 _state.value = BillingUiState.PlayStoreProductPendingSetup(
-                    notice = "Google Play Billing is not connected. Sign in to Play Store on a test track build to restore purchases."
+                    notice = "Google Play Billing is not connected. Sign in to Play Store on a test track build to restore subscriptions."
                 )
             }
             return
@@ -272,22 +267,11 @@ class PlayBillingManager(
             .build()
         billingClient.queryPurchasesAsync(subParams) { result, purchases ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                val activeSub = purchases.firstOrNull { QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID in it.products }
-                if (activeSub != null) {
-                    handlePurchase(activeSub)
+                val matching = purchases.filter { p -> p.products.any { it in allSubscriptionIds } }
+                if (matching.isNotEmpty()) {
+                    matching.forEach { handlePurchase(it) }
                 } else if (!silent) {
-                    _state.value = BillingUiState.Error("No active FameGram Premium subscription was found on this Google Play account.")
-                }
-            }
-        }
-        val inAppParams = QueryPurchasesParams.newBuilder()
-            .setProductType(BillingClient.ProductType.INAPP)
-            .build()
-        billingClient.queryPurchasesAsync(inAppParams) { result, purchases ->
-            if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                val sandboxPurchase = purchases.firstOrNull { QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID in it.products }
-                if (sandboxPurchase != null) {
-                    handlePurchase(sandboxPurchase)
+                    _state.value = BillingUiState.Error("No active FameGram monthly subscriptions were found on this Google Play account.")
                 }
             }
         }
@@ -297,9 +281,7 @@ class PlayBillingManager(
         when (billingResult.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
                 purchases?.forEach { purchase ->
-                    if (QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID in purchase.products ||
-                        QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID in purchase.products
-                    ) {
+                    if (purchase.products.any { it in allSubscriptionIds }) {
                         handlePurchase(purchase)
                     }
                 }
@@ -326,29 +308,35 @@ class PlayBillingManager(
             Purchase.PurchaseState.PURCHASED -> {
                 val orderId = purchase.orderId.orEmpty()
                 val token = purchase.purchaseToken
-                if (QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID in purchase.products) {
-                    val autoRenewing = purchase.isAutoRenewing
+                val autoRenewing = purchase.isAutoRenewing
+
+                val matchedSandbox = QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID in purchase.products
+                if (matchedSandbox) {
                     _state.value = BillingUiState.PendingBackendVerification(
-                        productId = QuotaAndLoyaltyEngine.PREMIUM_PRODUCT_ID,
+                        productId = QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID,
                         orderId = orderId,
                         purchaseToken = token,
                         autoRenewing = autoRenewing,
-                        message = "Monthly subscription received by Google Play. Waiting for trusted backend verification."
+                        message = "Sandbox monthly subscription received by Google Play. Waiting for server-side verification."
                     )
-                    onSubscriptionTokenReadyForServerVerification(orderId, token, autoRenewing)
-                } else if (QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID in purchase.products) {
+                    onSandboxMonthlyTokenReadyForServerVerification(orderId, token, autoRenewing)
+                }
+
+                val matchedTierProduct = purchase.products.firstOrNull { SubscriptionTier.fromProductId(it) != null }
+                val matchedTier = matchedTierProduct?.let { SubscriptionTier.fromProductId(it) }
+                if (matchedTier != null) {
                     _state.value = BillingUiState.PendingBackendVerification(
-                        productId = QuotaAndLoyaltyEngine.SANDBOX_PRODUCT_ID,
+                        productId = matchedTier.productId,
                         orderId = orderId,
                         purchaseToken = token,
-                        autoRenewing = false,
-                        message = "Sandbox Lifetime purchase received by Google Play. Waiting for trusted backend verification."
+                        autoRenewing = autoRenewing,
+                        message = "FameGram ${matchedTier.displayName} monthly subscription received. Waiting for server-side verification."
                     )
-                    onSandboxTokenReadyForServerVerification(orderId, token)
+                    onTierSubscriptionTokenReadyForServerVerification(matchedTier, orderId, token, autoRenewing)
                 }
             }
             else -> {
-                _state.value = BillingUiState.Error("Purchase state unspecified. Please try restoring purchases.")
+                _state.value = BillingUiState.Error("Purchase state unspecified. Please try Restore Purchases.")
             }
         }
     }

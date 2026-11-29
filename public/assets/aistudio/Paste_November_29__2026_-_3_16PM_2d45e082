@@ -1,0 +1,1017 @@
+# FAMEGRAM — COMPLETE SOCIAL PLATFORM & CREATOR SIMULATOR UPGRADE
+
+## PROJECT OBJECTIVE
+
+Continue developing the existing FameGram Android application. Do not rebuild it from scratch.
+
+Preserve existing working authentication, subscriptions, Sandbox, profiles, messaging, AI interactions, Stories, Reels, Feed, Live Streaming and admin functionality.
+
+The objective is to create a realistic, dynamic social-media platform with creator growth, promotions, communities, notifications, professional UI and secure administration.
+
+Inspect the existing source code and backend before changing anything. Identify existing implementations, broken functions and duplicated systems.
+
+# PHASE 1 — CREATOR GROWTH FROM ZERO
+
+Support creators who start with:
+
+- Zero followers.
+- Zero following.
+- Zero posts.
+- Zero engagement.
+
+After publishing their first image, video or Reel:
+
+1. Publish the content.
+2. Display it on their profile.
+3. Make it eligible for discovery.
+4. Allow relevant AI creators and simulated accounts to discover it.
+5. Generate gradual impressions and views.
+6. Allow likes, comments, saves and shares.
+7. Allow interested accounts to follow the creator.
+8. Update analytics and notifications.
+
+Growth must depend on content quality, interests, engagement, discovery and time. Do not instantly grant thousands of followers.
+
+Add creator milestones:
+
+- First post.
+- First 10 followers.
+- First 100 followers.
+- First 1,000 followers.
+- First 10,000 followers.
+- First viral Reel.
+- First collaboration.
+- First brand opportunity.
+- First successful live stream.
+
+Provide achievements, progress indicators and meaningful rewards.
+
+# PHASE 2 — PROMOTE POSTS AND REELS
+
+Add a Promote button to the creator's own eligible content.
+
+Entry points:
+
+- Reel action menu.
+- Three-dot menu on posts.
+- Creator's own content management screen.
+
+Never show the owner-only Promote option on another user's content.
+
+## Promotion plans
+
+| Plan | Cost |
+|---|---:|
+| Small Audience | 150 coins |
+| Medium Audience | 200 coins |
+| Large Audience | 250 coins |
+
+### Small Audience — 150 coins
+- Small discovery boost.
+- Limited potential reach.
+- Suitable for new creators.
+- Short campaign.
+
+### Medium Audience — 200 coins
+- Moderate discovery boost.
+- More potential viewers.
+- Medium campaign duration.
+
+### Large Audience — 250 coins
+- Highest discovery boost.
+- Maximum potential reach among these plans.
+- Longest campaign duration.
+
+Before confirmation, show:
+
+- Content preview.
+- Audience plan.
+- Coin cost.
+- Estimated reach.
+- Campaign duration.
+- Start time.
+- Confirmation button.
+
+Estimated reach must be clearly described as an estimate, never a guarantee.
+
+## Promotion processing
+
+- Deduct coins exactly once.
+- Create a unique campaign record.
+- Increase content eligibility for relevant discovery.
+- Track campaign performance.
+- Stop campaigns after their duration.
+- Prevent duplicate purchases.
+- Prevent negative balances.
+- Use atomic backend transactions.
+
+Do not directly add fake likes, followers or views after a promotion purchase. Promotion improves discovery; audience interactions must happen through the normal simulation and engagement systems.
+
+## Promotion analytics
+
+Display impressions, reach, plays, likes, comments, shares, saves, profile visits, attributed follows, coins spent and campaign status.
+
+Allow users to view previous campaigns.
+
+# PHASE 3 — COIN WALLET
+
+Create a coin wallet with:
+
+- Current balance.
+- Earned coins.
+- Spent coins.
+- Promotion transactions.
+- Daily rewards.
+- Milestone rewards.
+- Transaction history.
+
+Allow coins to be earned through:
+
+- Daily login rewards.
+- Profile completion.
+- First post.
+- Creator challenges.
+- Follower milestones.
+- Community participation.
+- Weekly events.
+
+Configure rewards on the backend.
+
+Prevent duplicate rewards, spam and client-side coin manipulation.
+
+If real-money coin purchases are added later, use compliant Google Play Billing and distinguish purchased coins from earned promotional coins.
+
+# PHASE 4 — FEED AND REELS
+
+Build a unified content discovery system.
+
+The same published content should be eligible for:
+
+- Home Feed.
+- Reels.
+- Creator profiles.
+- Search results.
+- Hashtag discovery.
+- Community feeds.
+
+When refreshing:
+
+- Fetch eligible new content.
+- Prioritise unseen content.
+- Avoid repeated content in the same order.
+- Mix followed creators and relevant discoveries.
+- Avoid excessive random shuffling.
+- Preserve the current feed state where appropriate.
+
+Rank content using interests, follows, engagement quality, freshness, creator relevance, user feedback and viewing history.
+
+Support AI and simulated creators publishing different images, videos, Reels and Stories on realistic schedules.
+
+Avoid repetitive content and simultaneous mass publishing.
+
+## Reel profile navigation
+
+When the user taps the circular creator avatar or username on the right side of a Reel:
+
+- Open that exact creator's profile.
+- Show the correct account.
+- Preserve the current Reel position.
+- Return to the same Reel when navigating back.
+
+Implement like, double-tap like, comment, share, save, follow, report, Not Interested, audio information and owner-only Promote actions.
+
+# PHASE 5 — MEDIA LIBRARY
+
+Remove the current limited four-image default selection.
+
+Create a professional media picker supporting:
+
+- Gallery images.
+- Gallery videos.
+- Camera photography.
+- Video recording.
+- Image cropping.
+- Rotation.
+- Reel cover selection.
+- Story selection.
+- Captions and hashtags.
+- Preview before publishing.
+
+If starter media is offered, use a curated licensed collection covering nature, architecture, travel, fashion, street photography, food, technology, fitness, lifestyle and art.
+
+Avoid random flashy AI-looking images.
+
+Use authorised or properly licensed media. Never assume Google Images or celebrity photographs are free to use.
+
+# PHASE 6 — CELEBRITY AND CREATOR PROFILES
+
+Improve creator and celebrity profiles with:
+
+- Profile picture.
+- Username.
+- Display name.
+- Biography.
+- Category.
+- Country.
+- Followers and following.
+- Posts, Reels and Stories.
+- Cover photo.
+- Appropriate verification-style treatment.
+
+Use authorised, licensed or legally usable celebrity imagery. Suitable sources include official media kits with permission, licensed providers, correctly licensed Wikimedia Commons assets and original fictional characters.
+
+Clearly identify simulated celebrity accounts, posts and AI conversations as fictional FameGram experiences.
+
+Celebrity and AI creator accounts should publish content, interact, attend events and post Stories according to varied schedules.
+
+# PHASE 7 — COVER PHOTO
+
+Add:
+
+Profile → Edit Profile → Change Cover Photo.
+
+Support gallery selection, camera capture, cropping, repositioning, preview, save, remove and restore default.
+
+Persist the selected cover after app restart.
+
+Keep the cover photo separate from the profile picture.
+
+# PHASE 8 — SEARCH
+
+Complete global search.
+
+Search categories:
+
+- People.
+- Creators.
+- Celebrities.
+- Posts.
+- Reels.
+- Hashtags.
+- Communities.
+- Live streams.
+
+Implement suggestions, recent searches, clear history, trending searches, filters, pagination, loading states, empty states and error handling.
+
+Selecting a result must open the correct profile, content, hashtag or community.
+
+Use indexed backend queries rather than downloading the entire database.
+
+# PHASE 9 — COMMUNITIES
+
+Complete the Communities section.
+
+Include:
+
+- Recommended communities.
+- Trending communities.
+- Interest-based communities.
+- Community categories.
+- Search and discovery.
+
+Allow users to create communities with a name, description, category, cover image, public/private visibility and membership rules.
+
+Implement community posts, images, videos, comments, likes, polls, announcements, events, member lists, joining and leaving.
+
+Roles:
+
+- Owner.
+- Administrator.
+- Moderator.
+- Member.
+
+Add reporting, blocking, moderation and anti-spam tools.
+
+Simulated AI accounts can participate in relevant communities, with appropriate transparency.
+
+# PHASE 10 — UI IMPROVEMENTS
+
+Review all screens and improve:
+
+- Visual hierarchy.
+- Layout consistency.
+- Spacing.
+- Typography.
+- Icons.
+- Navigation.
+- Bottom sheets.
+- Animations.
+- Loading states.
+- Empty states.
+- Error states.
+- Confirmation dialogs.
+
+Make important actions easy to reach with one hand.
+
+Avoid excessive neon, unnecessary gradients, random decorative images, overcrowding and too many floating buttons.
+
+Maintain consistent navigation across Feed, Explore, Create, Reels, Messages and Profile.
+
+# PHASE 11 — CEO AND ADMIN TEAM MANAGEMENT
+
+Expand the existing secure Admin Dashboard.
+
+## CEO access
+
+The authorised CEO access flow uses the existing developer credential:
+
+`wasted`
+
+Never embed this credential as plaintext in the APK or public source code.
+
+Validate it securely on the backend, restrict it to the authorised CEO account, rate-limit attempts and record administrative activity.
+
+The CEO has the highest application administration authority.
+
+## CEO dashboard
+
+Include:
+
+- User analytics.
+- Active users.
+- Guest users.
+- Posts and Reels.
+- Live streams.
+- Subscription statistics.
+- Promotion analytics.
+- Coin economy analytics.
+- System health.
+- Technical logs.
+- Feature management.
+
+Allow authorised configuration of:
+
+- Feature flags.
+- Navigation order.
+- UI section visibility.
+- Promotion prices.
+- Coin rewards.
+- Live simulation limits.
+- Notification settings.
+- Announcements.
+- Maintenance mode.
+- Coming Soon and Under Construction states.
+
+## Team management
+
+Add Team Management.
+
+Suggested roles:
+
+**CEO**
+- Full administrative authority.
+
+**CTO**
+- Backend, APIs, technical settings, system health and release monitoring.
+
+**Content Manager**
+- Featured creators, content categories and announcements.
+
+**Community Manager**
+- Community moderation and reports.
+
+**Marketing Manager**
+- Promotions, campaigns and creator discovery.
+
+**Support Manager**
+- Support tickets and user assistance.
+
+**Analyst**
+- Read-only analytics.
+
+Allow the CEO to invite team members, create custom roles, assign granular permissions and revoke access.
+
+Each team member must have their own authenticated account. Never share the CEO password.
+
+Every protected action must be checked server-side.
+
+Maintain an audit log showing who changed what and when.
+
+Do not allow arbitrary executable code injection through the dashboard.
+
+# PHASE 12 — COMPLETE PUSH NOTIFICATION SYSTEM
+
+## CURRENT CRITICAL BUG
+
+Notifications are not appearing even though the user has enabled notification settings.
+
+This must be treated as a critical functionality bug.
+
+Investigate the entire notification delivery pipeline instead of simply adding more notification UI.
+
+Notifications must work when:
+
+1. FameGram is open and active.
+2. FameGram is in the background.
+3. FameGram is not currently being used.
+4. The application process has been removed from recent apps, subject to Android and device restrictions.
+
+Do not promise delivery when notification permission is denied, the device is offline, FCM delivery is unavailable or the application has been force-stopped.
+
+Testing mode alone does not make notifications impossible.
+
+## 12.1 Diagnose existing notification failures
+
+Inspect:
+
+- Firebase Cloud Messaging configuration.
+- Firebase project ID.
+- `google-services.json`.
+- Firebase Messaging SDK version.
+- Android application package name.
+- FCM registration token.
+- Token refresh callback.
+- Device-token database records.
+- Backend notification sender.
+- Firebase Admin SDK configuration.
+- Cloud Functions.
+- Firestore event triggers.
+- Android notification service.
+- Android manifest.
+- Notification channels.
+- Android 13+ notification permission.
+- Deep-link configuration.
+- Foreground notification handling.
+- Background delivery.
+- FCM delivery errors.
+- Invalid and expired token cleanup.
+
+Find the actual root cause.
+
+Do not claim that notifications work merely because a notification settings screen exists.
+
+## 12.2 Firebase Cloud Messaging implementation
+
+Use Firebase Cloud Messaging for remote push delivery.
+
+Implement or repair:
+
+- FirebaseMessagingService.
+- FCM token registration.
+- Token refresh handling.
+- Secure backend token association.
+- Multi-device registration.
+- Invalid token removal.
+- Device logout token management.
+- Notification sending from trusted backend events.
+- Retry handling.
+- Delivery status tracking where supported.
+
+Associate each token with the correct authenticated account and profile.
+
+Do not rely on the Android client to declare that a notification event occurred.
+
+The backend must validate the underlying event.
+
+## 12.3 Notification permission
+
+For Android 13 and later:
+
+- Declare `POST_NOTIFICATIONS`.
+- Create notification channels.
+- Explain the benefit of notifications before requesting permission.
+- Show Allow and Not Now options.
+- Request permission at an appropriate moment.
+- Respect denial.
+- Allow the user to enable notifications later in Android settings.
+
+If permission is denied, show a clear in-app explanation without repeatedly nagging the user.
+
+Check notification permission and channel settings before troubleshooting backend delivery.
+
+## 12.4 Notification event categories
+
+Generate notifications for the following events.
+
+### Social activity
+
+- New follower.
+- New like.
+- New comment.
+- Comment reply.
+- Post share.
+- Post save, if enabled by the user's preferences.
+- New mention.
+- Tagged post.
+- Collaboration invitation.
+
+### Reels
+
+- New Reel likes.
+- New Reel comments.
+- New shares.
+- Meaningful view milestones.
+- New followers attributed to Reels.
+
+### Stories
+
+- Story reactions.
+- Story replies.
+- Story mentions.
+- Story view milestones.
+- Important Story interactions.
+
+### Messages
+
+- New direct message.
+- New AI conversation message.
+- New message from a simulated creator.
+- New message from a fictional celebrity account.
+- Missed video call.
+- Missed voice call.
+- Incoming call where supported.
+
+### Creator opportunities
+
+- Brand deal opportunity.
+- Sponsorship invitation.
+- Collaboration offer.
+- Creator milestone.
+- Achievement unlocked.
+- Promotion completed.
+- Promotion performance update.
+
+### Admin announcements
+
+- New platform announcement.
+- New feature released.
+- Maintenance announcement.
+- Important account update.
+- Subscription or billing update.
+- Community guideline update.
+- Security announcement.
+
+### Live events
+
+- Live-stream invitation.
+- Followed creator goes live.
+- Live collaboration invitation.
+- Relevant community live event.
+
+Respect each user's notification preferences.
+
+## 12.5 Foreground notifications
+
+When FameGram is open:
+
+- Show in-app notification banners.
+- Update notification badges.
+- Update unread counters.
+- Refresh relevant screens.
+- Avoid showing duplicate system notifications when an in-app banner is already being displayed.
+
+Important messages should be visible without interrupting unrelated activity.
+
+## 12.6 Background and closed-app notifications
+
+When FameGram is in the background or not actively being used:
+
+- Send FCM push notifications.
+- Display the notification in the Android system tray.
+- Use the correct title and message.
+- Show the appropriate icon.
+- Use the correct notification channel.
+- Open the correct content when tapped.
+
+Use suitable FCM message types and Android delivery priorities.
+
+Do not depend on the Android app running continuously.
+
+Do not use WorkManager as the sole mechanism for immediate remote push delivery.
+
+Use WorkManager for deferred synchronization and longer processing tasks where appropriate.
+
+## 12.7 Notification channels
+
+Create separate Android notification channels:
+
+1. Direct Messages.
+2. Calls.
+3. Social Activity.
+4. Reels and Stories.
+5. Creator Opportunities.
+6. Live Events.
+7. Admin Announcements.
+8. Important Account Updates.
+
+Use appropriate importance levels.
+
+Allow the user to manage channels through Android settings.
+
+Do not create duplicate channels for every notification event.
+
+## 12.8 Admin announcement composer
+
+Add:
+
+Admin Dashboard → Notifications → Create Announcement.
+
+The authorised admin should be able to configure:
+
+- Notification title.
+- Notification message.
+- Notification category.
+- Target audience.
+- Selected subscription plans, where appropriate.
+- Specific user or profile, where authorised.
+- Start time.
+- Expiry time.
+- Deep-link destination.
+- Priority classification.
+- Whether it appears in the in-app notification centre.
+- Whether it sends a push notification.
+
+Targeting options should include:
+
+- All users.
+- Active users.
+- Selected audience groups.
+- Basic subscribers.
+- Pro subscribers.
+- Max subscribers.
+- Selected communities.
+- Specific eligible accounts.
+
+Validate audience permissions before sending.
+
+## 12.9 Important admin notifications
+
+Allow the admin to select:
+
+- Normal.
+- Important.
+- Urgent.
+
+Normal: ordinary announcement.
+
+Important: use an appropriately configured high-importance channel and eligible high-priority FCM delivery.
+
+Urgent: reserved for genuinely time-sensitive account, security or service incidents.
+
+Important notifications should be clearly distinguished in the notification centre.
+
+IMPORTANT ANDROID LIMITATION:
+
+An application cannot reliably override a user's Android Do Not Disturb mode, disabled notification permission, silent channel configuration or device-level restrictions.
+
+Do not attempt to bypass these controls.
+
+An admin's Important setting can request suitable delivery priority and use an appropriately configured channel, but it cannot guarantee that sound or vibration will occur when the user has disabled them.
+
+Do not misuse full-screen intents or special permissions to force announcements onto the lock screen.
+
+## 12.10 Notification preferences
+
+Add:
+
+Settings → Notifications.
+
+Include:
+
+- Master push notification toggle.
+- In-app notification toggle.
+- Followers.
+- Likes.
+- Comments.
+- Shares.
+- Reels.
+- Stories.
+- Messages.
+- AI messages.
+- Calls.
+- Collaborations.
+- Brand opportunities.
+- Live events.
+- Creator milestones.
+- Admin announcements.
+- Important account updates.
+- Sound preferences.
+- Vibration preferences.
+- Quiet hours.
+- Lock-screen preview settings.
+
+Keep the app's settings in sync with actual Android notification permissions and channel settings.
+
+A setting being enabled inside FameGram must not be treated as proof that Android permits notifications.
+
+## 12.11 Notification database and reliability
+
+Create or repair a reliable notification event model.
+
+Store:
+
+- Notification ID.
+- Recipient account ID.
+- Recipient profile ID, where relevant.
+- Sender ID, where relevant.
+- Event type.
+- Title.
+- Message.
+- Priority.
+- Creation timestamp.
+- Related post, Reel, Story, conversation or announcement ID.
+- Read status.
+- Expiry timestamp, where appropriate.
+- Delivery attempt status.
+- FCM response/error details where available.
+
+Implement:
+
+- Duplicate prevention.
+- Idempotent event handling.
+- Retry policy.
+- Expired token cleanup.
+- Unread counters.
+- Notification history.
+- Multi-device delivery.
+- Read and unread status synchronisation.
+
+For likes and views, aggregate activity where appropriate instead of sending hundreds of notifications.
+
+Example:
+
+"Your Reel received 250 new likes."
+
+"5 people started following you."
+
+Do not flood the user with repetitive messages.
+
+## 12.12 Notification deep links
+
+When the user taps a notification, navigate to the correct destination:
+
+- Follower notification → Follower profile.
+- Like notification → Related post or Reel.
+- Comment notification → Specific comment.
+- Message notification → Correct conversation.
+- Story notification → Correct Story if still available.
+- Collaboration notification → Collaboration request.
+- Live notification → Live stream.
+- Admin announcement → Announcement details or relevant feature.
+
+Validate access and handle deleted or expired content gracefully.
+
+## 12.13 Notification delivery diagnostics
+
+Create a diagnostic screen in the Admin Dashboard.
+
+Display:
+
+- Registered device tokens.
+- Active devices.
+- Last token refresh.
+- FCM send attempts.
+- Successful FCM responses.
+- Failed FCM responses.
+- Invalid token errors.
+- Notification event creation.
+- Notification read statistics.
+- Device/app version information where appropriate.
+
+Distinguish between:
+
+- Backend event created.
+- FCM request accepted.
+- Device delivery confirmed, if supported.
+- Notification displayed, where measurable.
+- Notification opened.
+
+Never mark a notification as delivered simply because the backend created it.
+
+## 12.14 Notification test suite
+
+Test the same notification event in all states:
+
+1. App open.
+2. App backgrounded.
+3. App removed from recent apps.
+4. Device locked.
+5. Android Doze mode.
+6. Internet disconnected and restored.
+7. Notification permission denied.
+8. Notification permission granted.
+9. One device.
+10. Multiple devices.
+11. Expired FCM token.
+12. User logged out.
+13. Different profile selected.
+14. Admin announcement.
+15. High-importance channel.
+16. Quiet hours enabled.
+17. Android notification channel disabled.
+
+Use Firebase's reporting and delivery diagnostics where available.
+
+Verify that the notification opens the correct screen.
+
+# PHASE 13 — CREATOR ENGAGEMENT AND RETENTION
+
+Add meaningful activities:
+
+- Daily creator missions.
+- Weekly creative challenges.
+- Photography challenges.
+- Gaming challenges.
+- Music challenges.
+- Fitness challenges.
+- Community challenges.
+- Collaboration challenges.
+
+Provide achievements, creator milestones, coin rewards, recognition and progress indicators.
+
+Avoid manipulative mechanics, spam rewards or artificial pressure to remain online.
+
+## Creator Insights
+
+Display:
+
+- Reach.
+- Impressions.
+- Views.
+- Watch time.
+- Engagement rate.
+- Followers gained.
+- Profile visits.
+- Saves.
+- Shares.
+- Promotion results.
+
+Explain the difference between views, reach and impressions.
+
+# PHASE 14 — PERFORMANCE AND SECURITY
+
+Use:
+
+- Pagination.
+- Image loading and caching.
+- Video caching.
+- Indexed queries.
+- Server-side validation.
+- Atomic coin transactions.
+- Idempotent promotion purchases.
+- Secure media storage.
+- Backend feature flags.
+- Role-based access control.
+- Notification deduplication.
+- Efficient analytics aggregation.
+
+Do not create millions of database records for simulated users or viewers.
+
+Do not load the entire platform database into memory.
+
+Ensure performance on ordinary Android devices.
+
+# PHASE 15 — COMPLETE REGRESSION TESTING
+
+## Promotion
+
+- Small costs 150 coins.
+- Medium costs 200 coins.
+- Large costs 250 coins.
+- Correct coin deduction.
+- Duplicate purchase prevention.
+- Campaign expiration.
+- Promotion analytics.
+
+## Feed and Reels
+
+- Refresh.
+- New content discovery.
+- Playback.
+- Correct profile navigation.
+- Return to previous Reel.
+- Like, comment, share and save.
+
+## Media
+
+- Upload image.
+- Upload video.
+- Capture photo.
+- Record video.
+- Change Reel cover.
+- Change profile cover.
+- Crop and preview.
+
+## Search and Communities
+
+- Search users.
+- Search Reels.
+- Search hashtags.
+- Search communities.
+- Create and join communities.
+- Publish community posts.
+- Comment and moderate.
+
+## Admin
+
+- CEO authentication.
+- Team invitation.
+- Custom permissions.
+- Access revocation.
+- Audit logs.
+- Feature configuration.
+- Promotion configuration.
+- Admin announcements.
+- Notification targeting.
+
+## Notifications
+
+- Foreground delivery.
+- Background delivery.
+- Closed-app delivery.
+- Android 13+ permission.
+- Token registration.
+- Token refresh.
+- Multi-device delivery.
+- Social notifications.
+- Message notifications.
+- Admin announcements.
+- Important notification channel.
+- Deep-link navigation.
+- Quiet hours.
+- Permission denial.
+- FCM failure handling.
+
+## Regression
+
+Recheck all previously working functionality:
+
+- Google authentication.
+- Guest access.
+- Multiple profiles.
+- Account deletion.
+- Subscription restoration.
+- Basic, Pro and Max.
+- Sandbox.
+- Stories.
+- Reels.
+- Feed.
+- AI messages.
+- Direct messages.
+- Live streaming.
+- Settings.
+- Theme switching.
+
+# DEVELOPMENT RULES
+
+1. Work on the existing FameGram repository.
+2. Inspect source code before editing.
+3. Diagnose existing failures instead of hiding them.
+4. Preserve working functionality.
+5. Do not create duplicate systems.
+6. Do not use placeholder actions for completed features.
+7. Do not invent successful API responses.
+8. Do not grant fake followers or likes from paid promotions.
+9. Clearly distinguish simulated activity from real users.
+10. Use licensed or authorised media.
+11. Protect the CEO credential.
+12. Protect administrative permissions.
+13. Respect Android notification permissions and DND.
+14. Do not expose private keys in the APK.
+15. Build and test after every major phase.
+16. Document all modified files and backend changes.
+17. Report incomplete integrations honestly.
+
+# FINAL DELIVERY REPORT
+
+Provide:
+
+1. Creator growth implementation.
+2. Promotion implementation and exact coin prices.
+3. Coin wallet implementation.
+4. Feed and Reels improvements.
+5. Profile navigation.
+6. Media library improvements.
+7. Celebrity and creator profiles.
+8. Cover photo functionality.
+9. Search implementation.
+10. Communities implementation.
+11. UI improvements.
+12. CEO dashboard and team management.
+13. Notification system root cause.
+14. Firebase Cloud Messaging configuration.
+15. Notification foreground/background/closed-app test results.
+16. Android notification permission status.
+17. FCM token registration results.
+18. Admin announcement implementation.
+19. Important notification implementation and Android limitations.
+20. Backend and database changes.
+21. Files added and modified.
+22. APK build and test results.
+23. Remaining bugs and external configuration requirements.
+
+# FINAL IMPLEMENTATION PRIORITY
+
+1. Fix the notification system completely.
+2. Implement creator promotion and coin economy.
+3. Improve Feed and Reels discovery.
+4. Fix creator profile navigation.
+5. Improve media and cover photo features.
+6. Complete Search and Communities.
+7. Implement CEO and team administration improvements.
+8. Implement creator engagement and rewards.
+9. Run full regression testing.
+
+Do not mark this phase complete until the major features have been implemented, built and tested.
+
+The final application must feel like a realistic, evolving social-media platform with genuine creator progression, reliable notifications, professional discovery and secure administration.

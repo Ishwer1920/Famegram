@@ -214,34 +214,25 @@ class WorldClockAndNotificationsTest {
     }
 
     @Test
-    fun accessCodes_validateAllThreeCodesAndGateReleaseBuilds() {
-        val wastedRes = QuotaAndLoyaltyEngine.validateAccessCode("wasted", isDebugBuild = true)
-        assertTrue(wastedRes is AccessCodeValidationResult.UnlockedDev)
-        val wastedGrant = (wastedRes as AccessCodeValidationResult.UnlockedDev).grant
-        assertEquals(AccessCodeGrant.LIFETIME_ALL, wastedGrant)
-        assertTrue(wastedGrant.grantsPremium && wastedGrant.premiumLifetime)
-        assertTrue(wastedGrant.grantsSandbox && wastedGrant.sandboxLifetime)
-
+    fun accessCodes_validateScopedCodesAndGateReleaseBuilds() {
         val sandboxRes = QuotaAndLoyaltyEngine.validateAccessCode("12345", isDebugBuild = true)
         assertTrue(sandboxRes is AccessCodeValidationResult.UnlockedDev)
         val sandboxGrant = (sandboxRes as AccessCodeValidationResult.UnlockedDev).grant
         assertEquals(AccessCodeGrant.SANDBOX_ONE_YEAR, sandboxGrant)
-        assertFalse(sandboxGrant.grantsPremium)
-        assertTrue(sandboxGrant.grantsSandbox && !sandboxGrant.sandboxLifetime)
-        assertEquals(QuotaAndLoyaltyEngine.SANDBOX_ONE_YEAR_DURATION_MS, sandboxGrant.sandboxDurationMs)
+        assertEquals(null, sandboxGrant.grantedTier)
+        assertTrue(sandboxGrant.grantsSandbox && sandboxGrant.durationDays == 365L)
 
         val premiumRes = QuotaAndLoyaltyEngine.validateAccessCode("1234", isDebugBuild = true)
         assertTrue(premiumRes is AccessCodeValidationResult.UnlockedDev)
         val premiumGrant = (premiumRes as AccessCodeValidationResult.UnlockedDev).grant
-        assertEquals(AccessCodeGrant.PREMIUM_ONE_MONTH, premiumGrant)
-        assertTrue(premiumGrant.grantsPremium && !premiumGrant.premiumLifetime)
+        assertEquals(AccessCodeGrant.MAX_ONE_MONTH, premiumGrant)
+        assertTrue(premiumGrant.grantedTier != null && premiumGrant.durationDays == 30L)
         assertFalse(premiumGrant.grantsSandbox)
-        assertEquals(QuotaAndLoyaltyEngine.PREMIUM_SUBSCRIPTION_DURATION_MS, premiumGrant.premiumDurationMs)
 
         val invalidRes = QuotaAndLoyaltyEngine.validateAccessCode("not-a-code", isDebugBuild = true)
         assertTrue(invalidRes is AccessCodeValidationResult.Invalid)
 
-        val releaseRes = QuotaAndLoyaltyEngine.validateAccessCode("wasted", isDebugBuild = false)
+        val releaseRes = QuotaAndLoyaltyEngine.validateAccessCode("1234", isDebugBuild = false)
         assertEquals(AccessCodeValidationResult.RequiresBackendValidation, releaseRes)
     }
 

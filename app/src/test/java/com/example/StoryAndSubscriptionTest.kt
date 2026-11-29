@@ -30,11 +30,11 @@ class StoryAndSubscriptionTest {
     fun accessCodeUnlocksOnlyInDebugBuildsAndRequiresBackendInRelease() {
         assertEquals(
             PremiumAccessCodeResult.UnlockedDev,
-            QuotaAndLoyaltyEngine.validatePremiumAccessCode("wasted", isDebugBuild = true)
+            QuotaAndLoyaltyEngine.validatePremiumAccessCode("1234", isDebugBuild = true)
         )
         assertEquals(
             PremiumAccessCodeResult.UnlockedDev,
-            QuotaAndLoyaltyEngine.validatePremiumAccessCode("  WASTED  ", isDebugBuild = true)
+            QuotaAndLoyaltyEngine.validatePremiumAccessCode("  dev_pro  ", isDebugBuild = true)
         )
         assertTrue(
             QuotaAndLoyaltyEngine.validatePremiumAccessCode("wrongcode", isDebugBuild = true)
@@ -46,7 +46,7 @@ class StoryAndSubscriptionTest {
         )
         assertEquals(
             PremiumAccessCodeResult.RequiresBackendValidation,
-            QuotaAndLoyaltyEngine.validatePremiumAccessCode("wasted", isDebugBuild = false)
+            QuotaAndLoyaltyEngine.validatePremiumAccessCode("1234", isDebugBuild = false)
         )
     }
 
@@ -83,8 +83,8 @@ class StoryAndSubscriptionTest {
     }
 
     @Test
-    fun allTenAiPersonalityRolesAreRepresentedInDirectory() {
-        assertEquals(10, ContactRole.entries.size)
+    fun allElevenAiPersonalityRolesAreRepresentedInDirectory() {
+        assertEquals(11, ContactRole.entries.size)
         val populatedRoles = CelebrityCatalog.DIRECTORY.map { it.role }.toSet()
         ContactRole.entries.forEach { role ->
             assertTrue(

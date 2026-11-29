@@ -34,20 +34,42 @@ data class PlayerProfile(
     val followingCount: Long = 0L,
     val coins: Long = 0L,
     val reputation: Long = 10L,
-    // Sandbox Membership (₹99 INR lifetime or access-code time-bounded; strictly separate from Premium)
+    // Sandbox Monthly Membership (₹99 INR / month — strictly separate from Basic/Pro/Max)
     val sandboxUnlimited: Boolean = false,
     val sandboxPurchaseState: String = "NONE", // NONE, PENDING_VERIFICATION, VERIFIED, ERROR
-    val sandboxSource: String = "NONE", // NONE, PLAY_INAPP, ACCESS_CODE
-    val sandboxExpiresAtEpochMs: Long = 0L, // 0 = lifetime when sandboxUnlimited == true
+    val sandboxSubscriptionStatus: String = "NONE", // NONE, PENDING_VERIFICATION, ACTIVE, GRACE_PERIOD, CANCELLED, EXPIRED
+    val sandboxSource: String = "NONE", // NONE, PLAY_SUBSCRIPTION, ACCESS_CODE
+    val sandboxExpiresAtEpochMs: Long = 0L, // 0 = dev lifetime override when sandboxUnlimited == true
+    val sandboxAutoRenewing: Boolean = false,
     val sandboxPurchaseToken: String = "",
-    // FameGram Premium Membership (₹1,999 INR / month or access-code)
+    // FameGram Premium Monthly Membership (Basic ₹599 / Pro ₹999 / Max ₹1,999 — 1 month ONLY)
+    val subscriptionTier: String = "FREE", // FREE, BASIC, PRO, MAX
     @field:PropertyName("isPremium") @get:PropertyName("isPremium") val isPremium: Boolean = false,
     val premiumPurchaseState: String = "NONE", // NONE, PENDING_VERIFICATION, VERIFIED, ERROR
     val premiumSubscriptionStatus: String = "NONE", // NONE, PENDING_VERIFICATION, ACTIVE, GRACE_PERIOD, CANCELLED, EXPIRED
     val premiumSource: String = "NONE", // NONE, PLAY_SUBSCRIPTION, ACCESS_CODE
-    val premiumExpiresAtEpochMs: Long = 0L, // 0 = lifetime when isPremium == true
+    val premiumExpiresAtEpochMs: Long = 0L, // 0 = dev lifetime override when isPremium == true
     val premiumAutoRenewing: Boolean = false,
     val premiumPurchaseToken: String = "",
+    // Multi-Step Onboarding & Voluntary Profile Metadata (Phases 2, 3, 11)
+    val onboardingCompleted: Boolean = false,
+    val onboardingStep: Long = 0L, // 0..5 persisted so interrupted onboarding resumes cleanly
+    val dateOfBirth: String = "", // YYYY-MM-DD (voluntary age eligibility check)
+    val genderOptional: String = "", // Optional voluntary profile field
+    val countryRegion: String = "India",
+    val interests: List<String> = emptyList(),
+    val contentPreferences: List<String> = emptyList(),
+    // Transparent User-Controlled Discovery Preferences (Phase 11)
+    val discoveryCreatorPreference: String = "ALL", // ALL, WOMEN, MEN
+    val discoveryPriorityTags: List<String> = emptyList(),
+    val prioritizeCelebrities: Boolean = false,
+    val prioritizeNewCreators: Boolean = false,
+    // Premium Promo Frequency Cap (Phase 3)
+    val premiumPromoDismissedCount: Long = 0L,
+    val premiumPromoLastShownEpochMs: Long = 0L,
+    // Configurable Live & Story Analytics Caps (Phases 13 & 16)
+    val liveViewerCap: Long = 100_000_000L,
+    val storyTopViewersCount: Int = 35,
     // Real-World Persistent Timeline State
     val lastWorldSyncEpochMs: Long = 0L,
     val worldSpeedMultiplier: Long = 1L,
@@ -75,6 +97,54 @@ data class PlayerProfile(
     val blockedAccountIds: List<String> = emptyList(),
     val restrictedAccountIds: List<String> = emptyList(),
     val reportedContentIds: List<String> = emptyList(),
+    // Multi-Profile, Cover Photo, Wallet & Discovery State (Phases 1-9)
+    val activeProfileId: String = "primary",
+    val accountSuspended: Boolean = false,
+    val suspensionReason: String = "",
+    val coverOffsetY: Float = 0f,
+    val purchasedCoins: Long = 0L,
+    val totalCoinsEarned: Long = 0L,
+    val totalCoinsSpent: Long = 0L,
+    val notInterestedIds: List<String> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val joinedCommunityIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+/**
+ * Independent creator profile slot stored under `/users/{uid}/profiles/{profileId}` (Phase 5).
+ * Multiple profiles share one authenticated Google account UID while preserving separate
+ * identity, handle, avatar, bio, interests, stats, and preferences.
+ */
+@Keep
+@IgnoreExtraProperties
+data class CreatorProfileSlot(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val username: String = "new_creator",
+    val displayName: String = "New Creator",
+    val bio: String = "Starting my creator journey from 0 followers.",
+    val website: String = "",
+    val category: String = "Digital Creator",
+    val avatarPreset: String = "preset_studio",
+    val coverBannerPreset: String = "preset_travel",
+    val profileTheme: String = "SUNSET",
+    val profileLayout: String = "GRID",
+    val privateAccount: Boolean = false,
+    val interests: List<String> = emptyList(),
+    val contentPreferences: List<String> = emptyList(),
+    val followerCount: Long = 0L,
+    val followingCount: Long = 0L,
+    val coins: Long = 0L,
+    val reputation: Long = 10L,
+    val totalLikes: Long = 0L,
+    val totalComments: Long = 0L,
+    val totalShares: Long = 0L,
+    val totalReach: Long = 0L,
+    val verifiedBadge: Boolean = false,
+    val creatorBadgeTier: String = "NONE",
+    val isPrimary: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -189,6 +259,7 @@ data class LiveStreamSession(
     val guestRequestCount: Long = 0L,
     val guestHandles: List<String> = emptyList(),
     val mutedHandles: List<String> = emptyList(),
+    val slowChatEnabled: Boolean = false,
     val transportMode: String = "CAMERA_AND_SIGNALING_READY",
     val signalingOffer: String = "",
     val startedAtEpochMs: Long = 0L,
@@ -279,7 +350,7 @@ data class ChatThread(
     val contactId: String = "",
     val contactName: String = "",
     val contactHandle: String = "",
-    val contactRole: String = "FAN", // STRANGER, REGULAR_FOLLOWER, FAN, FRIEND, BEST_FRIEND, INFLUENCER, RIVAL, BRAND, CELEBRITY, VIP
+    val contactRole: String = "FAN", // STRANGER, REGULAR_FOLLOWER, FAN, FRIEND, BEST_FRIEND, INFLUENCER, RIVAL, BRAND, CELEBRITY, VIP, ADMIN
     val relationshipLevel: Long = 10L,
     val lastMessage: String = "",
     val unreadCount: Long = 0L,
@@ -287,6 +358,29 @@ data class ChatThread(
     val archived: Boolean = false,
     @field:PropertyName("isRequest") @get:PropertyName("isRequest") val isRequest: Boolean = false,
     val memorySummary: String = "",
+    // Per-Conversation Moderation State (Phase 9 — strictly isolated per thread)
+    val warningCount: Long = 0L,
+    val moderationBlocked: Boolean = false,
+    val moderationBlockedReason: String = "",
+    val appealStatus: String = "NONE", // NONE, SUBMITTED, APPROVED, REJECTED
+    val appealMessage: String = "",
+    val lastViolationEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ModerationAppeal(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val contactId: String = "",
+    val contactName: String = "",
+    val warningCountAtBlock: Long = 3L,
+    val blockReason: String = "",
+    val userExplanation: String = "",
+    val status: String = "SUBMITTED", // SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED
+    val reviewNotes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -380,8 +474,12 @@ data class AppNotification(
     val relatedPostId: String = "",
     val relatedConversationId: String = "",
     val relatedProfileId: String = "",
-    val deepLinkDestination: String = "", // notifications, home, reels, chat:<id>, profile:<id>, story:<id>, live:<id>, call:<id>, collaborations, dashboard, premium
-    val deliveryStatus: String = "DELIVERED", // PENDING, DELIVERED, SUPPRESSED
+    val deepLinkDestination: String = "", // notifications, home, reels, chat:<id>, profile:<id>, story:<id>, live:<id>, call:<id>, collaborations, dashboard, premium, wallet, communities
+    val deliveryStatus: String = "BACKEND_CREATED", // BACKEND_CREATED, PENDING, FCM_ACCEPTED, FCM_FAILED, DISPLAYED, OPENED, DELIVERED, SUPPRESSED
+    val priority: String = "NORMAL", // NORMAL, IMPORTANT, URGENT
+    val expiresAtEpochMs: Long = 0L,
+    val fcmErrorSummary: String = "",
+    val recipientProfileId: String = "",
     val groupedCount: Long = 1L,
     val readFlag: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -402,10 +500,12 @@ data class NotificationPreferences(
     val hideLockScreenPreview: Boolean = false,
     val groupNotifications: Boolean = true,
     val permissionOnboardingSeen: Boolean = false,
-    // Granular category toggles (14 categories including Calls & Live Streams)
+    // Granular category toggles (18 categories matching Phase 12.10)
     val newFollowers: Boolean = true,
     val postLikes: Boolean = true,
     val comments: Boolean = true,
+    val postShares: Boolean = true,
+    val postSaves: Boolean = false,
     val reelEngagement: Boolean = true,
     val storyActivity: Boolean = true,
     val directMessages: Boolean = true,
@@ -417,6 +517,8 @@ data class NotificationPreferences(
     val creatorMilestones: Boolean = true,
     val dailyRewards: Boolean = true,
     val events: Boolean = true,
+    val adminAnnouncements: Boolean = true,
+    val importantAccountUpdates: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -432,7 +534,8 @@ enum class ContactRole(val label: String) {
     RIVAL("Rival Creator"),
     BRAND("Brand Manager"),
     CELEBRITY("Celebrity (Fictional AI)"),
-    VIP("VIP Personality")
+    VIP("VIP Personality"),
+    ADMIN("FameGram Admin AI")
 }
 
 data class DirectoryPersona(
@@ -461,6 +564,7 @@ data class DirectoryPersona(
     val communicationStyle: String = "Expressive, engaging, and natural ${role.label.lowercase()} tone",
     val category: String = niche,
     val country: String = if (region == "India") "India" else "Global",
+    val creatorGender: String = "UNSPECIFIED", // Voluntary simulated metadata: WOMEN, MEN, UNSPECIFIED
     val imageSource: String = "FameGram Original Vector Monogram & Studio Preset",
     val imageLicense: String = "Original In-App Asset (FameGram Simulation)",
     val publicProfileLink: String = "",

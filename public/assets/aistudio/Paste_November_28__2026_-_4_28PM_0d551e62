@@ -1,0 +1,1416 @@
+# FAMEGRAM — MASTER PRODUCT DEVELOPMENT & COMPLETE APP UPGRADE PROMPT
+
+## PROJECT MISSION
+
+You are working on my existing Android application, **FameGram**.
+
+Your task is to transform FameGram into a premium, realistic social-media and influencer simulation platform with:
+
+- A completely redesigned user interface.
+- Animated brand introduction.
+- User onboarding and profile creation.
+- Basic, Pro and Max monthly subscriptions.
+- A separate Sandbox membership.
+- Fully functional AI messaging.
+- AI personalities and simulated social accounts.
+- Realistic follower and creator growth.
+- Image posts, video posts, Reels and 24-hour Stories.
+- Real-time live-stream simulation and infrastructure.
+- Live comments, reactions and viewer counts.
+- Voice and video calling.
+- Notifications.
+- Celebrity and creator activity.
+- Creator analytics and progression.
+
+**MOST IMPORTANT:** Do not rebuild the application from scratch. Inspect the existing repository, preserve working functionality and upgrade the existing implementation.
+
+Do not create attractive mockups and claim that the features work. Implement actual functionality, test it and report honestly.
+
+---
+
+# PHASE 0 — EXISTING PROJECT AUDIT
+
+Before changing anything, inspect the complete project.
+
+Identify:
+
+1. Existing Android architecture.
+2. Jetpack Compose screens.
+3. Navigation system.
+4. Existing authentication.
+5. User profile database.
+6. Gemini AI integration.
+7. AI messaging repository.
+8. Celebrity catalog.
+9. Follower simulation engine.
+10. Existing post, Reel and Story systems.
+11. Subscription and purchase implementation.
+12. Sandbox implementation.
+13. Firebase configuration.
+14. Existing notification infrastructure.
+15. Backend APIs and database.
+16. Existing tests and build configuration.
+
+Create a report containing:
+
+- What already works.
+- What is partially implemented.
+- What is broken.
+- What is missing.
+- Which files need modification.
+- Which new files are necessary.
+
+Preserve existing working systems.
+
+Do not delete existing functionality without documenting the reason.
+
+---
+
+# PHASE 1 — ANIMATED FAMEGRAM BRAND INTRODUCTION
+
+The current logo introduction is too basic.
+
+Create an attractive animated splash screen.
+
+## Logo animation concept
+
+Use the FameGram logo as the centrepiece.
+
+Animation sequence:
+
+1. Start with a dark, clean background.
+2. A subtle light particle appears.
+3. A lightning-like energy trail moves across the screen.
+4. The trail gradually draws or reveals the FameGram logo.
+5. Add a short electric glow effect.
+6. The logo settles into its normal brand appearance.
+7. Display the FameGram name.
+8. Smoothly transition to onboarding.
+
+The animation should feel premium, not like a cartoon or excessive gaming intro.
+
+Use:
+
+- Custom vector animation.
+- Jetpack Compose animations.
+- Lottie where appropriate.
+- Smooth easing.
+- Controlled glow and particle effects.
+- Lightweight assets.
+
+Do not use a generic static logo image as the final animation.
+
+The splash animation should be short, smooth and skippable where appropriate.
+
+Respect Android splash-screen requirements.
+
+---
+
+# PHASE 2 — USER ONBOARDING
+
+After the logo animation, show a proper onboarding experience.
+
+Use the Friendzy and Nixtio references supplied by the project owner as visual inspiration.
+
+Create a multi-step onboarding flow.
+
+## Screen 1 — Welcome
+
+- FameGram branding.
+- Attractive welcome message.
+- Create Account.
+- Login.
+- Continue with supported authentication providers.
+
+## Screen 2 — Basic Information
+
+Collect:
+
+- Full name.
+- Username.
+- Date of birth.
+- Email or phone, according to authentication.
+- Profile picture.
+- Gender, only when needed and voluntarily provided.
+- Country or region.
+- Short biography.
+
+Apply appropriate age eligibility and privacy rules.
+
+## Screen 3 — Interests
+
+Allow users to choose multiple interests:
+
+- Music.
+- Gaming.
+- Photography.
+- Fashion.
+- Fitness.
+- Travel.
+- Movies.
+- Entertainment.
+- Technology.
+- Sports.
+- Lifestyle.
+- Education.
+- Business.
+- Art.
+- Food.
+
+Use attractive visual cards and selectable rounded chips.
+
+## Screen 4 — Content Preferences
+
+Ask users what kind of content they want to discover.
+
+Examples:
+
+- Creators.
+- Celebrities.
+- Gaming.
+- Music.
+- Lifestyle.
+- Comedy.
+- Sports.
+- Photography.
+
+Provide a personalised experience based on the selections.
+
+## Screen 5 — Profile Setup
+
+Allow the user to:
+
+- Upload profile image.
+- Create username.
+- Add bio.
+- Choose privacy settings.
+- Preview profile.
+
+## Screen 6 — Finish
+
+Show a beautiful completion animation and enter the subscription introduction.
+
+Save onboarding progress so users do not lose their information if the application closes.
+
+---
+
+# PHASE 3 — PREMIUM INTRODUCTION POP-UP
+
+After onboarding, show a premium introduction screen before the Home feed.
+
+This must be an attractive, compact promotional screen.
+
+### First presentation
+
+Title:
+
+"Make More of Your FameGram Experience"
+
+Description:
+
+"Unlock more ways to connect, create, discover and grow."
+
+Include:
+
+- Premium benefits.
+- A premium visual illustration.
+- An attractive "Explore Premium" button.
+- A "Maybe Later" button.
+
+Do not display prices on this first introduction.
+
+### If the user chooses Explore Premium
+
+Open the subscription selection screen showing:
+
+- Basic.
+- Pro.
+- Max.
+
+### If the user chooses Maybe Later
+
+Immediately open the Home feed.
+
+Do not force users to subscribe before using the free version.
+
+### Repeat promotional presentation
+
+When the user opens FameGram again, a premium promotion may appear as a dismissible bottom sheet or compact card.
+
+Rules:
+
+- Do not interrupt an active conversation, call or live stream.
+- Do not repeatedly interrupt the same session.
+- Remember dismissed promotions and apply a reasonable frequency limit.
+- Allow the user to close the promotion.
+- Provide access to plans from Settings.
+
+The free application must remain usable.
+
+---
+
+# PHASE 4 — SUBSCRIPTION SYSTEM
+
+Implement three separate monthly Premium plans.
+
+All prices are in Indian Rupees (INR).
+
+<IMPORTANT>Every Premium plan is valid for ONE MONTH only. Do not accidentally implement yearly subscriptions.</IMPORTANT>
+
+## BASIC PLAN
+
+<escape>₹599 / month</escape>
+
+Suggested feature allocation:
+
+- Increased posting limits.
+- More Stories.
+- Additional messaging allowance.
+- Standard creator analytics.
+- More profile customisation.
+- Additional AI conversations.
+- Basic creator progression features.
+- Additional content discovery controls.
+
+## PRO PLAN
+
+<escape>₹999 / month</escape>
+
+Includes all Basic features, plus:
+
+- Higher posting and messaging limits.
+- Advanced creator analytics.
+- More AI conversations.
+- Additional profile customisation.
+- Advanced content insights.
+- Premium creator tools.
+- Expanded social interactions.
+- Advanced discovery preferences.
+- More creator opportunities.
+- Enhanced media creation features.
+
+## MAX PLAN
+
+<escape>₹1,999 / month</escape>
+
+Includes all Pro features, plus:
+
+- Highest available posting and messaging allowances.
+- Maximum available AI interactions.
+- Advanced creator analytics.
+- Extended profile customisation.
+- Advanced creator progression.
+- Priority access to eligible creator opportunities.
+- Maximum available discovery controls.
+- Expanded collaboration features.
+- Premium social experience.
+- All eligible Pro functionality.
+
+The precise limits for each feature must be configurable from the backend or a central entitlement configuration.
+
+Do not advertise unlimited features unless the backend actually supports them.
+
+## PLAN COMPARISON SCREEN
+
+Create a premium comparison interface.
+
+Show:
+
+- Plan name.
+- Monthly price.
+- Included features.
+- Feature comparison.
+- Current active plan.
+- Upgrade option.
+- Purchase button.
+- Restore purchases.
+- Terms and renewal information.
+
+Use clear distinctions between Basic, Pro and Max.
+
+Do not make all three plans look identical.
+
+## PURCHASE IMPLEMENTATION
+
+Use Google Play Billing for subscriptions.
+
+Requirements:
+
+- Monthly recurring billing.
+- Server-side purchase verification.
+- Subscription expiration tracking.
+- Renewal handling.
+- Cancellation handling.
+- Grace-period handling where supported.
+- Restore purchases.
+- Duplicate transaction protection.
+- Entitlement updates.
+- Secure purchase history.
+
+Never activate a subscription just because a client reports successful payment.
+
+---
+
+# PHASE 5 — SUBSCRIPTION ACCESS CODE
+
+Provide a code redemption option on every plan selection screen.
+
+The user should be able to:
+
+1. Choose Basic, Pro or Max.
+2. Open "Have an access code?"
+3. Paste or enter a code.
+4. Submit.
+5. Validate the code securely.
+6. Activate the entitlement if valid.
+
+Code redemption must be independent of which plan screen the user opens.
+
+The backend must determine which entitlement the code grants.
+
+Implement:
+
+- Server-side validation.
+- Expiry dates.
+- Redemption history.
+- One-time-use codes where configured.
+- Idempotency.
+- Rate limiting.
+- Abuse protection.
+- Clear success and failure messages.
+
+Never hardcode secret access codes in the public Android application.
+
+Support developer/test codes separately from public production redemption.
+
+---
+
+# PHASE 6 — SANDBOX MEMBERSHIP: COMPLETELY SEPARATE
+
+Sandbox must NOT be included as a Premium plan.
+
+It must NOT appear as Basic, Pro or Max.
+
+It must be accessed separately through:
+
+Settings → Sandbox.
+
+When the user taps Sandbox:
+
+Open a dedicated Sandbox information and purchase screen.
+
+## SANDBOX PRICE
+
+<escape>₹99 / month</escape>
+
+Sandbox is a separate monthly entitlement.
+
+It is not included in Premium automatically.
+
+It must have:
+
+- Separate purchase.
+- Separate entitlement.
+- Separate expiry.
+- Separate renewal status.
+- Separate restoration.
+- Separate access management.
+
+The Sandbox screen should clearly explain what Sandbox unlocks.
+
+Do not show Sandbox as a default premium upgrade.
+
+If Sandbox is not purchased, show its dedicated purchase option.
+
+Use Google Play Billing and server-side verification.
+
+Do not accidentally grant Sandbox when a user buys Basic, Pro or Max.
+
+---
+
+# PHASE 7 — FREE, BASIC, PRO AND MAX ENTITLEMENTS
+
+Create a central entitlement system.
+
+Every feature should check the actual user's active subscription.
+
+Create a configurable entitlement matrix.
+
+| Feature | Free | Basic | Pro | Max |
+|---|---|---|---|---|
+| Image posts | Limited | Increased | Higher | Highest |
+| Reels | Limited | Increased | Higher | Highest |
+| Stories | Limited | Increased | Higher | Highest |
+| Messaging | Limited | Increased | Higher | Highest |
+| AI interactions | Limited | Increased | Higher | Highest |
+| Analytics | Basic | Standard | Advanced | Full |
+| Discovery preferences | Basic | More options | Advanced | Maximum |
+| Profile customisation | Basic | More | Advanced | Maximum |
+| Creator tools | Basic | Standard | Advanced | Full |
+
+All limits must be configurable and enforced by the backend.
+
+Show users a helpful upgrade prompt when a limit is reached.
+
+Do not silently delete content or messages because of a subscription downgrade.
+
+---
+
+# PHASE 8 — FIX AND INITIALISE AI MESSAGING
+
+<CRITICAL PRIORITY>
+
+The AI messaging system currently does not respond properly.
+
+This must be fixed before adding unnecessary new features.
+
+Inspect the existing Gemini integration and AI chat repository.
+
+Determine why messages are not receiving responses.
+
+Possible areas to investigate:
+
+- API configuration.
+- Model availability.
+- Authentication.
+- Network requests.
+- Streaming response parsing.
+- Repository implementation.
+- Coroutines.
+- Timeouts.
+- Context construction.
+- Conversation IDs.
+- Database writes.
+- UI state updates.
+- Error handling.
+
+Do not assume the issue is fixed without reproducing and testing it.
+
+## REQUIRED CHAT FLOW
+
+1. User opens a conversation.
+2. User sends a message.
+3. Message appears immediately.
+4. Message is persisted.
+5. AI request is triggered.
+6. AI receives the conversation context.
+7. AI generates a response.
+8. Typing indicator is displayed.
+9. AI response is saved.
+10. UI displays the response automatically.
+
+The system must work with multiple AI characters.
+
+Each AI character must have:
+
+- Name.
+- Username.
+- Profile image.
+- Personality.
+- Background.
+- Interests.
+- Communication style.
+- Relationship with the user.
+- Conversation history.
+
+AI personalities should not all respond identically.
+
+## CHAT EXPERIENCE
+
+Add:
+
+- Typing indicators.
+- Sent status.
+- Delivered status where supported.
+- Read receipts.
+- Message timestamps.
+- Image messages.
+- Video messages.
+- Voice messages.
+- Shared posts.
+- Shared Reels.
+- Replies.
+- Reactions.
+- Message search.
+- Conversation deletion.
+- Message requests.
+- Unread counters.
+
+The AI must respond based on the previous conversation rather than treating every message as a completely new conversation.
+
+## FAILURE HANDLING
+
+If the AI fails:
+
+- Display a retry option.
+- Keep the user's original message.
+- Avoid duplicate messages.
+- Display a useful error state.
+- Retry safely with backoff.
+- Never display a fabricated successful AI response.
+
+Use secure server-side API configuration.
+
+Do not expose Gemini API credentials in public Android source code.
+
+---
+
+# PHASE 9 — AI CHAT ABUSE AND HARASSMENT MODERATION
+
+Implement a conversation safety system for interactions with AI characters and the designated admin AI chat.
+
+The purpose is to prevent abusive, sexually harassing or threatening behaviour.
+
+Examples include:
+
+- Repeated sexual harassment.
+- Requests for nude images.
+- Unwanted sexual comments.
+- Explicit harassment.
+- Threatening or abusive messages.
+- Repeated attempts to bypass moderation.
+
+Do not punish ordinary respectful conversation, educational discussions or legitimate safety-related questions.
+
+## WARNING SYSTEM
+
+Create a warning counter for each individual AI conversation.
+
+The warning system must work as follows:
+
+### First violation
+
+- Detect the abusive message.
+- Prevent delivery to the AI.
+- Remove or quarantine the offending message from the visible conversation.
+- Show a warning:
+
+"Warning 1 of 3: Please communicate respectfully. Sexual harassment and abusive messages are not allowed."
+
+### Second violation
+
+Show:
+
+"Warning 2 of 3: This behaviour is not allowed. Further violations will block this conversation."
+
+### Third violation
+
+Show:
+
+"Warning 3 of 3: This conversation has been blocked due to repeated abusive behaviour."
+
+Then block that particular AI conversation.
+
+The user must not be banned from the entire FameGram messaging system.
+
+## BLOCKING SCOPE
+
+A violation in one AI conversation must not automatically block all other conversations.
+
+Maintain a separate moderation state per conversation.
+
+Apply the same policy to the admin AI conversation.
+
+## UNBLOCKING
+
+Provide:
+
+- A free appeal/review process.
+- Clear explanation of the restriction.
+- A paid reinstatement option only where permitted by the product's policy and after review.
+
+Do not make safety enforcement dependent on payment.
+
+If a ₹99 reinstatement purchase is retained as an optional product feature, it must not override an active safety review, repeat-offender restriction or platform-wide enforcement.
+
+Do not charge users merely to appeal an incorrect moderation decision.
+
+Store moderation records securely and minimise retained sensitive content.
+
+---
+
+# PHASE 10 — REALISTIC AI SOCIAL ACCOUNTS
+
+The platform should feel alive.
+
+AI accounts should:
+
+- Publish posts.
+- Publish Stories.
+- Upload Reels.
+- Like posts.
+- Comment.
+- Follow users.
+- Send messages.
+- Start conversations.
+- Participate in groups.
+- Join live sessions.
+- React to content.
+- Participate in collaborations.
+
+Use individual account personalities and realistic activity schedules.
+
+Do not make every account active at the same time.
+
+AI accounts should have believable usernames, profile pictures, bios and interests.
+
+Use fictional characters or authorised assets.
+
+Celebrity simulations must be clearly labelled as fictional FameGram simulations.
+
+Never claim that a real celebrity personally messaged or followed the player.
+
+---
+
+# PHASE 11 — GENDER AND CONTENT DISCOVERY PREFERENCES
+
+Add an advanced discovery preference feature to Premium subscriptions.
+
+Allow eligible users to select their preferred content discovery settings.
+
+Examples:
+
+- Show more women creators.
+- Show more men creators.
+- Show all creators.
+- Select preferred content categories.
+- Prioritise celebrities.
+- Prioritise new creators.
+- Prioritise gaming, music, fashion or lifestyle.
+
+This must be a preference for recommendations, not an exclusion or discrimination system.
+
+Make the setting transparent and user-controlled.
+
+Do not infer a person's gender from profile photographs.
+
+Use voluntarily provided profile information where applicable.
+
+Keep basic discovery features available in the free tier.
+
+Do not fabricate female followers, celebrity accounts or DMs to manipulate users into believing real people are interested in them.
+
+Simulated accounts must be identifiable as fictional AI or simulated users.
+
+---
+
+# PHASE 12 — REALISTIC FAN AND CELEBRITY MESSAGING
+
+As the player's popularity grows, the inbox should reflect their social status.
+
+At different milestones, the user may receive messages from:
+
+- Followers.
+- Friends.
+- Other creators.
+- Collaborators.
+- Brand representatives.
+- Simulated celebrities.
+- Simulated fan communities.
+
+Messages should vary naturally.
+
+Examples:
+
+- "Hey! I loved your latest Reel."
+- "Your new post is amazing!"
+- "Would you like to collaborate?"
+- "We have a brand opportunity for you."
+- "Are you joining the live event tonight?"
+
+The inbox should gradually become more active as the player grows.
+
+Do not generate thousands of messages at once.
+
+Use schedules, relevance and reasonable message frequency.
+
+Do not make every AI character romantically interested in the player.
+
+Use diverse personalities, relationships and conversation types.
+
+---
+
+# PHASE 13 — LIVE STREAM VIEWER SIMULATION
+
+The current live system has an unrealistic viewer-count problem.
+
+For example, a player with one billion followers should not consistently receive only one, two, three or four viewers.
+
+Improve the live viewer simulation.
+
+## VIEWER MODEL
+
+The live viewer count should be based on:
+
+- Total followers.
+- Percentage of active followers.
+- Time of day.
+- Creator popularity.
+- Content category.
+- Live notification reach.
+- Audience activity.
+- Current event popularity.
+- Retention and engagement.
+
+Use realistic stochastic sampling, not a fixed number.
+
+For a very popular creator with one billion followers, the potential live audience may reach millions.
+
+The system should support these illustrative audience ranges:
+
+- Small creator: dozens or hundreds.
+- Growing creator: hundreds or thousands.
+- Popular creator: thousands or hundreds of thousands.
+- Major creator: hundreds of thousands or millions.
+- Global superstar: millions or tens of millions.
+
+## MAXIMUM VIEWER LIMIT
+
+The simulated live-stream viewer count must never exceed the configured maximum.
+
+Default global maximum:
+
+<escape>100,000,000 concurrent viewers</escape>
+
+The platform owner may configure a lower cap, for example 80 million.
+
+A creator with one billion followers can receive a simulated live audience of 10 million, 12 million, 50 million or more depending on the simulation.
+
+Never make one billion followers automatically equal one billion concurrent viewers.
+
+## PERFORMANCE
+
+Do not create one database document per simulated viewer.
+
+Use aggregate audience counts, sampled participant identities and batched events.
+
+Only real participants should be represented as actual connected streaming clients.
+
+Simulated audience members must not consume real WebRTC connections.
+
+---
+
+# PHASE 14 — LIVE CHAT SPEED AND REACTIONS
+
+Create a realistic live-chat experience.
+
+### Live chat
+
+Display:
+
+- Profile image.
+- Username.
+- Comment.
+- Join notification.
+- Reaction.
+- Viewer count.
+- Message timestamp where useful.
+
+Chat speed should respond to the live audience.
+
+As viewer numbers increase, the simulated comment frequency may increase.
+
+However, do not create an unreadable wall of messages.
+
+### SLOW CHAT MODE
+
+Add a button beside the live reaction controls.
+
+The streamer can enable or disable Slow Chat.
+
+When enabled:
+
+- Apply a minimum delay between messages per user.
+- Reduce the rate of simulated AI comments.
+- Keep important moderation messages visible.
+- Make chat easier to read.
+
+Show a visible Slow Mode indicator.
+
+### FIVE LIVE REACTIONS
+
+Provide five quick reaction buttons:
+
+1. Heart.
+2. Fire.
+3. Laugh.
+4. Clap.
+5. Wow.
+
+AI characters and simulated viewers should react according to the content and their individual personalities.
+
+For example:
+
+- Funny content → Laugh.
+- Music performance → Heart or Clap.
+- Impressive achievement → Fire or Wow.
+
+Use animated floating reactions.
+
+Avoid generating excessive animations that harm performance.
+
+---
+
+# PHASE 15 — LIVE STREAMING CONTROLS
+
+Preserve the existing planned live-streaming requirements.
+
+The streamer can:
+
+- Start a live session.
+- Turn camera on/off.
+- Switch front/rear camera.
+- Mute/unmute microphone.
+- Display profile image or FameGram logo when camera is off.
+- Read live comments.
+- View viewer count.
+- Enable Slow Chat.
+- Send reactions.
+- Invite guests.
+- Share live stream.
+- End live stream.
+
+Viewers can:
+
+- Join.
+- Leave.
+- Comment.
+- React.
+- Follow the creator.
+- Share the stream.
+- Request to join where enabled.
+
+Use genuine streaming infrastructure.
+
+Firebase can manage metadata, chat events and notifications, but do not transmit live video by repeatedly writing camera frames to Firestore.
+
+Integrate WebRTC or a suitable managed streaming provider.
+
+Test streaming between two physical devices.
+
+Do not claim millions of actual connected viewers. The large audience numbers above are simulation targets.
+
+---
+
+# PHASE 16 — STORY VIEWERS AND TOP VIEWERS
+
+Improve Story analytics and viewer lists.
+
+For users with fewer than one million followers:
+
+- Show their complete available Story viewer list.
+- Display viewer profile images.
+- Display usernames.
+- Allow opening profiles.
+- Display reactions and replies.
+- Sort by the defined viewer ranking.
+
+For users with one million or more followers:
+
+- Show a Top Viewers section.
+- Display a configurable number of top viewers.
+- Default display: 30–35 viewers.
+- Maximum displayed Top Viewers: 100.
+
+Top viewers should be determined using a transparent ranking model based on eligible interaction signals such as:
+
+- Story engagement.
+- Meaningful interactions.
+- Repeated views where measurable.
+- Replies.
+- Reactions.
+- Relationship strength.
+
+Do not falsely label random viewers as top viewers.
+
+Keep total Story view counts separate from the Top Viewers list.
+
+Provide a way to open the complete analytics summary where available.
+
+Stories expire after 24 hours based on server timestamps.
+
+---
+
+# PHASE 17 — CELEBRITY PROFILES AND AUTOMATIC SOCIAL ACTIVITY
+
+Expand the existing celebrity catalog.
+
+Celebrity profiles should have:
+
+- Name.
+- Username.
+- Profile picture.
+- Bio.
+- Category.
+- Country.
+- Public profile information.
+- Follower count.
+- Posts.
+- Stories.
+- Reels.
+- Simulated AI personality.
+- Last verified date for public details.
+
+Use properly licensed images or generated fictional representations.
+
+Do not scrape private Instagram content or misuse copyrighted photographs.
+
+## CELEBRITY ACTIVITY
+
+Celebrity simulations should publish content while the game is running.
+
+Examples:
+
+- A new Story.
+- A photo post.
+- A Reel.
+- A live event.
+- A comment.
+- A collaboration announcement.
+
+Content should be scheduled and varied.
+
+When the player opens a celebrity profile, it should not look abandoned.
+
+Display the celebrity's simulated posts and activities.
+
+Clearly mark simulated activity as fictional.
+
+---
+
+# PHASE 18 — SOCIAL FEED AND CREATOR GROWTH
+
+The Home feed should become more dynamic.
+
+Include:
+
+- Stories at the top.
+- For You.
+- Following.
+- Communities.
+- Image posts.
+- Video posts.
+- Reels.
+- Creator recommendations.
+- Celebrity content.
+- Live streams.
+
+Use recommendation settings.
+
+If the player has enabled Premium discovery preferences, respect them.
+
+Do not make all feed posts come from the same few AI accounts.
+
+The feed should change naturally with the player's interests and activity.
+
+## CREATOR GROWTH
+
+Preserve realistic follower progression.
+
+Include milestones:
+
+- 100 followers.
+- 1K.
+- 5K.
+- 10K.
+- 50K.
+- 100K.
+- 500K.
+- 1M.
+- 5M.
+- 10M.
+- 50M.
+- 100M.
+
+Growth should occur over realistic time periods.
+
+Use offline elapsed-time calculations and backend timestamps.
+
+Do not instantly award millions of followers.
+
+---
+
+# PHASE 19 — COMPLETE POST, REELS AND STORY CREATION
+
+Redesign the creation system.
+
+The Create button should open a polished action menu:
+
+- Photo Post.
+- Video Post.
+- Reel.
+- 24-Hour Story.
+- Go Live.
+
+## PHOTO POST
+
+Support:
+
+- Gallery selection.
+- Camera capture.
+- Multiple images.
+- Cropping.
+- Rotation.
+- Filters.
+- Adjustments.
+- Captions.
+- Hashtags.
+- Mentions.
+- Location.
+- Audience controls.
+- Publishing.
+- Editing and deletion.
+
+## VIDEO POST
+
+Support:
+
+- Camera recording.
+- Gallery upload.
+- Trimming.
+- Cover image.
+- Caption.
+- Video processing.
+- Upload progress.
+- Playback.
+- Engagement analytics.
+
+## REELS
+
+Support:
+
+- Vertical video.
+- Swipe navigation.
+- Autoplay.
+- Mute.
+- Pause.
+- Like.
+- Comment.
+- Share.
+- Save.
+- Creator profile.
+- Licensed audio.
+- Captions.
+- Watch-time analytics.
+
+## STORIES
+
+Support:
+
+- Photo.
+- Video.
+- Text.
+- Stickers.
+- Mentions.
+- Music.
+- Polls.
+- Questions.
+- Countdown.
+- Reactions.
+- Replies.
+- Viewer list.
+- Highlights.
+
+---
+
+# PHASE 20 — CHAT, VOICE AND VIDEO CALLING
+
+Improve direct messaging beyond basic text.
+
+Include:
+
+- Text messages.
+- Images.
+- Videos.
+- Voice notes.
+- Shared posts.
+- Shared Reels.
+- Story replies.
+- Typing indicators.
+- Read receipts.
+- Message reactions.
+- Replies.
+- Group chats.
+- Search.
+- Pin and archive.
+- Voice calls.
+- Video calls.
+- Incoming call screen.
+- Outgoing call screen.
+- Missed call history.
+
+Use real-time messaging infrastructure.
+
+Use WebRTC or a suitable managed calling service for genuine calls.
+
+Do not implement fake call screens.
+
+---
+
+# PHASE 21 — REAL ANDROID PUSH NOTIFICATIONS
+
+Use Firebase Cloud Messaging and trusted backend events.
+
+Notify users about:
+
+- New followers.
+- Likes.
+- Comments.
+- Replies.
+- Shares.
+- Messages.
+- Missed calls.
+- Live streams.
+- Story reactions.
+- Collaborations.
+- Brand opportunities.
+- Milestones.
+
+Request Android notification permission at a suitable point.
+
+If the user allows:
+
+- Register the FCM token.
+- Store it securely.
+- Enable the chosen categories.
+
+If the user denies:
+
+- Do not repeatedly nag.
+- Continue in-app notifications.
+- Allow changes from Settings.
+
+Use notification channels and deep links.
+
+Aggregate likes and repeated activity to prevent notification spam.
+
+Do not promise delivery when the operating system or user settings prevent it.
+
+---
+
+# PHASE 22 — FINAL UI DESIGN DIRECTION
+
+Use the two supplied Dribbble references as visual inspiration:
+
+1. Friendzy — Interest and Profile Set Up.
+2. Nixtio — Social Media App UI Design.
+
+Do not simply copy either design.
+
+Build a distinct FameGram identity.
+
+### Brand direction
+
+- Premium dark interface.
+- Black and charcoal surfaces.
+- Warm copper/terracotta accent.
+- Cream and white typography.
+- Rounded image cards.
+- Circular profile pictures.
+- Subtle glass panels.
+- Floating controls.
+- Editorial content layouts.
+- Smooth transitions.
+- Comfortable spacing.
+
+### Different layouts for different screens
+
+**Onboarding:** Friendly interest-selection cards.
+
+**Home:** Media-first social feed with Stories.
+
+**Explore:** Asymmetric visual grid and category discovery.
+
+**Messages:** Dedicated conversation inbox.
+
+**Chat:** Full conversation layout with rich media.
+
+**Reels:** Full-screen vertical media.
+
+**Live:** Cinematic streaming stage with live controls.
+
+**Profile:** Creator-focused visual grid and statistics.
+
+**Creator Hub:** Modular analytics dashboard.
+
+Do not make every screen look like the same template with different colours.
+
+Use accessible controls and comfortable one-handed interaction.
+
+---
+
+# PHASE 23 — SETTINGS
+
+Create an organised Settings screen.
+
+Include:
+
+- Account.
+- Profile.
+- Privacy.
+- Security.
+- Notifications.
+- Subscription.
+- Restore Purchases.
+- Access Code.
+- Sandbox.
+- AI Chat Preferences.
+- Blocked Conversations.
+- Moderation Appeals.
+- Data and Storage.
+- Help and Support.
+- About FameGram.
+
+Sandbox must only be accessed through its dedicated Settings section.
+
+Do not include Sandbox inside Basic, Pro or Max.
+
+---
+
+# PHASE 24 — TESTING AND QUALITY CONTROL
+
+After each phase:
+
+1. Compile the application.
+2. Run existing tests.
+3. Add relevant new tests.
+4. Test navigation.
+5. Test authentication.
+6. Test persistence.
+7. Test offline handling.
+8. Test Android permissions.
+9. Test database access.
+10. Test subscription entitlements.
+11. Test backend validation.
+
+### Specific mandatory tests
+
+**Onboarding**
+- New user.
+- Existing user.
+- Interrupted onboarding.
+- Profile editing.
+
+**Subscriptions**
+- Basic purchase.
+- Pro purchase.
+- Max purchase.
+- Expiration.
+- Renewal.
+- Cancellation.
+- Restore.
+- Access code.
+- Failed payment.
+- Sandbox separation.
+
+**AI messaging**
+- AI response.
+- Conversation memory.
+- Multiple AI accounts.
+- Failed API response.
+- Timeout.
+- Retry.
+- Duplicate prevention.
+
+**Moderation**
+- First warning.
+- Second warning.
+- Third warning.
+- Conversation blocking.
+- Other conversations remain available.
+- Appeal flow.
+
+**Live**
+- Camera permissions.
+- Microphone permissions.
+- Camera off.
+- Camera on.
+- Viewer simulation.
+- Maximum viewer cap.
+- Slow Chat.
+- Five reactions.
+- Two-device live test.
+
+**Stories**
+- Upload.
+- Publish.
+- View.
+- React.
+- Reply.
+- Expire.
+- Top Viewers.
+- Viewer sorting.
+
+**Notifications**
+- Permission allowed.
+- Permission denied.
+- Foreground.
+- Background.
+- Closed app.
+- Deep links.
+- Duplicate prevention.
+
+---
+
+# PHASE 25 — DEVELOPMENT RULES
+
+These rules are mandatory:
+
+1. Preserve existing functionality.
+2. Do not rebuild from scratch.
+3. Do not delete working features.
+4. Do not create fake backend functionality.
+5. Do not create non-functional buttons.
+6. Do not claim AI works without successful response testing.
+7. Do not claim live streaming works without real streaming tests.
+8. Do not claim calls work without two-device testing.
+9. Do not put API keys in public source code.
+10. Do not grant purchases without verification.
+11. Do not mix Sandbox with Premium.
+12. Do not use fake celebrities without clear simulation labels.
+13. Do not create excessive AI messages.
+14. Do not create one database document per simulated live viewer.
+15. Do not use excessive notification frequency.
+16. Keep the application responsive on ordinary Android devices.
+17. Use reusable components.
+18. Document backend changes.
+19. Document required service credentials.
+20. Test every implementation phase.
+
+---
+
+# FINAL DELIVERY
+
+After implementation, provide:
+
+- Project audit.
+- Redesigned screen list.
+- Animated logo status.
+- Onboarding status.
+- Basic/Pro/Max implementation status.
+- Sandbox implementation status.
+- AI messaging test results.
+- Moderation implementation status.
+- Live streaming status.
+- Viewer simulation details.
+- Story viewer implementation status.
+- Celebrity simulation status.
+- Notification implementation status.
+- Files added.
+- Files modified.
+- Backend changes.
+- Database changes.
+- External services required.
+- Remaining limitations.
+- Build instructions.
+- APK/AAB build status.
+
+Do not say everything is complete merely because the UI has been created.
+
+**FINAL VISION:**
+
+FameGram should feel like a living social-media world. Users should create a profile, choose interests, discover creators, post photos and videos, publish Stories and Reels, chat with AI personalities, receive realistic social activity, grow their audience, join live streams and progress through creator milestones.
+
+The design must be beautiful, the messaging must actually work, subscriptions must be secure, and every major feature must be tested.
+
+Start by auditing the existing repository. Fix the AI messaging system and build the onboarding and subscription foundation before expanding the remaining features.

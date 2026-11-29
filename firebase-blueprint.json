@@ -13,6 +13,7 @@
         "category": { "type": "string", "description": "Creator niche category (0-40 chars)" },
         "avatarPreset": { "type": "string", "description": "Avatar preset or local photo URI (0-300 chars)" },
         "coverBannerPreset": { "type": "string", "description": "Profile cover banner preset or photo URI" },
+        "coverOffsetY": { "type": "number", "description": "Vertical crop alignment bias (0.0-1.0) for profile cover photo" },
         "profileTheme": { "type": "string", "enum": ["SUNSET", "MIDNIGHT", "ROSE", "EMERALD", "GOLD"] },
         "profileLayout": { "type": "string", "enum": ["GRID", "EDITORIAL", "COMPACT"] },
         "darkMode": { "type": "boolean" },
@@ -20,6 +21,9 @@
         "purchasedFollowers": { "type": "integer" },
         "followingCount": { "type": "integer" },
         "coins": { "type": "integer" },
+        "purchasedCoins": { "type": "integer", "description": "Server-verified purchased coins (read-only on client)" },
+        "totalCoinsEarned": { "type": "integer" },
+        "totalCoinsSpent": { "type": "integer" },
         "reputation": { "type": "integer" },
         "sandboxUnlimited": { "type": "boolean" },
         "isPremium": { "type": "boolean", "description": "Active FameGram Premium monthly entitlement" },
@@ -52,6 +56,9 @@
         "savedDirectoryPostIds": { "type": "array", "description": "Saved discovery post/reel IDs" },
         "blockedAccountIds": { "type": "array", "description": "Blocked creator/persona IDs" },
         "reportedContentIds": { "type": "array", "description": "Reported content IDs for moderation" },
+        "notInterestedIds": { "type": "array", "description": "Content IDs marked Not Interested for feed ranking" },
+        "recentSearches": { "type": "array", "description": "Persisted recent global search queries" },
+        "joinedCommunityIds": { "type": "array", "description": "Joined community IDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
       },
@@ -257,12 +264,151 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "type", "actorHandle", "message", "readFlag", "createdAt"]
+    },
+    "CreatorProfileSlot": {
+      "title": "CreatorProfileSlot",
+      "description": "Secondary or primary creator profile slot owned by a single authenticated Google account (plan limits: Free=1, Basic=2, Pro=3, Max=6).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "category": { "type": "string" },
+        "followerCount": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "reputation": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "displayName", "followerCount", "coins", "reputation", "updatedAt"]
+    },
+    "GlobalAdminConfig": {
+      "title": "GlobalAdminConfig",
+      "description": "Remote feature availability flags, section ordering, live audience cap, and maintenance banner controlled by verified admins.",
+      "type": "object",
+      "properties": {
+        "featureStates": { "type": "object" },
+        "featureMessages": { "type": "object" },
+        "featureRollouts": { "type": "object" },
+        "featureOrder": { "type": "array" },
+        "settingsSectionOrder": { "type": "array" },
+        "defaultLiveViewerCap": { "type": "integer" },
+        "liveGrowthScaleFactor": { "type": "number" },
+        "defaultDarkTheme": { "type": "boolean" },
+        "maintenanceAnnouncement": { "type": "string" },
+        "updatedByEmail": { "type": "string" },
+        "updatedAtEpochMs": { "type": "integer" }
+      }
+    },
+    "AdminAuditLogEntry": {
+      "title": "AdminAuditLogEntry",
+      "description": "Immutable administrator action audit record.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "summary"]
+    },
+    "PromotionCampaign": {
+      "title": "PromotionCampaign",
+      "description": "Owner-only content promotion campaign (150/200/250 coins) boosting organic discovery over time.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contentId": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["POST", "PHOTO", "REEL", "VIDEO"] },
+        "planId": { "type": "string", "enum": ["SMALL", "MEDIUM", "LARGE"] },
+        "coinsSpent": { "type": "integer" },
+        "durationHours": { "type": "integer" },
+        "discoveryMultiplier": { "type": "number" },
+        "impressions": { "type": "integer" },
+        "reach": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "followsAttributed": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED", "CANCELLED", "PAUSED"] },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contentId", "contentType", "planId", "coinsSpent", "status", "createdAt", "updatedAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Interest-based creator community supporting posts, polls, announcements, and events.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "ownerUid": { "type": "string" },
+        "memberCount": { "type": "integer" },
+        "postCount": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "visibility", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Post, poll, announcement, or event published inside a community.",
+      "type": "object",
+      "properties": {
+        "communityId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "postType": { "type": "string", "enum": ["POST", "POLL", "ANNOUNCEMENT", "EVENT"] },
+        "text": { "type": "string" },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["communityId", "authorUid", "postType", "createdAt", "updatedAt"]
+    },
+    "AdminTeamMember": {
+      "title": "AdminTeamMember",
+      "description": "Delegated RBAC administrator team member invited by CEO.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "rolePreset": { "type": "string" },
+        "permissions": { "type": "array" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["email", "rolePreset", "active"]
+    },
+    "AdminAnnouncementRecord": {
+      "title": "AdminAnnouncementRecord",
+      "description": "Targeted admin announcement and push campaign record.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string" },
+        "audienceTarget": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["title", "body", "createdByUid"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
       "description": "Root save state for each authenticated player."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CreatorProfileSlot" },
+      "description": "Multiple creator profiles owned by a single authenticated account."
     },
     "/users/{userId}/posts/{postId}": {
       "schema": { "$ref": "#/entities/CreatorPost" },
@@ -292,9 +438,41 @@
       "schema": { "$ref": "#/entities/CoinTransaction" },
       "description": "Creator Coin transaction ledger."
     },
+    "/users/{userId}/promotions/{promoId}": {
+      "schema": { "$ref": "#/entities/PromotionCampaign" },
+      "description": "Owner-only content promotion campaigns."
+    },
     "/users/{userId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
-      "description": "In-app social activity notifications."
+      "description": "In-app social activity notifications and FCM delivery status."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Interest-based social communities."
+    },
+    "/communities/{communityId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Community posts, polls, announcements, and events."
+    },
+    "/adminConfig/{docId}": {
+      "schema": { "$ref": "#/entities/GlobalAdminConfig" },
+      "description": "Global feature flags & ordering ('global', readable by signed-in users) and admin verifier metadata ('security', admin-only)."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLogEntry" },
+      "description": "Append-only immutable administrator audit trail."
+    },
+    "/adminTeam/{memberId}": {
+      "schema": { "$ref": "#/entities/AdminTeamMember" },
+      "description": "CEO-managed delegated admin team RBAC directory."
+    },
+    "/adminAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AdminAnnouncementRecord" },
+      "description": "Targeted admin announcements dispatched via Cloud Functions."
+    },
+    "/notificationDiagnostics/{diagId}": {
+      "schema": { "type": "object" },
+      "description": "Server-written FCM push delivery diagnostics readable by admins only."
     }
   }
 }

@@ -10,6 +10,14 @@ object MilestoneAndTaskCatalog {
 
     val MILESTONES: List<MilestoneDefinition> = listOf(
         MilestoneDefinition(
+            id = "ms_10",
+            requiredFollowers = 10L,
+            title = "First 10 Followers",
+            badgeTier = "NONE",
+            rewardCoins = 35L,
+            unlocks = listOf("Early Supporter Feed", "Community Discovery Boost")
+        ),
+        MilestoneDefinition(
             id = "ms_100",
             requiredFollowers = 100L,
             title = "New Creator",
@@ -232,6 +240,117 @@ object MilestoneAndTaskCatalog {
             rewardCoins = 1_500L,
             type = "EVENT",
             targetValue = 5L
+        ),
+        ChallengeDefinition(
+            id = "task_profile_complete",
+            title = "Complete your creator profile",
+            subtitle = "Add bio, category, cover photo & interests",
+            rewardCoins = 40L,
+            type = "DAILY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_photo_challenge",
+            title = "Photography Challenge",
+            subtitle = "Publish a high-quality photo with #photography or location",
+            rewardCoins = 75L,
+            type = "WEEKLY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_gaming_challenge",
+            title = "Gaming Creator Challenge",
+            subtitle = "Share a gaming Reel, post, or live highlight",
+            rewardCoins = 85L,
+            type = "WEEKLY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_music_challenge",
+            title = "Music & Audio Challenge",
+            subtitle = "Publish a Reel featuring a trending soundtrack",
+            rewardCoins = 85L,
+            type = "WEEKLY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_fitness_challenge",
+            title = "Fitness & Wellness Challenge",
+            subtitle = "Post fitness, training, or lifestyle motivation content",
+            rewardCoins = 80L,
+            type = "WEEKLY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_community_challenge",
+            title = "Community Builder Challenge",
+            subtitle = "Join or create a FameGram Community & participate",
+            rewardCoins = 70L,
+            type = "WEEKLY",
+            targetValue = 1L
+        ),
+        ChallengeDefinition(
+            id = "task_first_live",
+            title = "First Successful Live Stream",
+            subtitle = "Go live and welcome your first real or simulated audience",
+            rewardCoins = 120L,
+            type = "SPECIAL",
+            targetValue = 1L
+        )
+    )
+
+    data class CreatorAchievementStatus(
+        val id: String,
+        val title: String,
+        val description: String,
+        val rewardCoins: Long,
+        val achieved: Boolean,
+        val progressRatio: Float
+    )
+
+    fun evaluateZeroToStarAchievements(
+        profile: PlayerProfile,
+        postsCount: Int,
+        hasViralReel: Boolean,
+        hasCollab: Boolean,
+        hasBrandOffer: Boolean,
+        hasCompletedLive: Boolean
+    ): List<CreatorAchievementStatus> = listOf(
+        CreatorAchievementStatus(
+            "ach_first_post", "First Post", "Publish your very first photo, video, or Reel", 50L,
+            postsCount >= 1, (postsCount.coerceAtMost(1)).toFloat()
+        ),
+        CreatorAchievementStatus(
+            "ach_10_followers", "First 10 Followers", "Earn your first 10 organic followers", 35L,
+            profile.followerCount >= 10L, (profile.followerCount / 10f).coerceIn(0f, 1f)
+        ),
+        CreatorAchievementStatus(
+            "ach_100_followers", "First 100 Followers", "Grow your audience to 100 followers", 50L,
+            profile.followerCount >= 100L, (profile.followerCount / 100f).coerceIn(0f, 1f)
+        ),
+        CreatorAchievementStatus(
+            "ach_1k_followers", "First 1,000 Followers", "Reach Rising Creator status at 1K followers", 250L,
+            profile.followerCount >= 1_000L, (profile.followerCount / 1_000f).coerceIn(0f, 1f)
+        ),
+        CreatorAchievementStatus(
+            "ach_10k_followers", "First 10,000 Followers", "Unlock Verified-Style Creator status", 1_000L,
+            profile.followerCount >= 10_000L, (profile.followerCount / 10_000f).coerceIn(0f, 1f)
+        ),
+        CreatorAchievementStatus(
+            "ach_viral_reel", "First Viral Reel", "Trigger an organic viral discovery surge on a Reel", 400L,
+            hasViralReel, if (hasViralReel) 1f else 0f
+        ),
+        CreatorAchievementStatus(
+            "ach_first_collab", "First Collaboration", "Partner with a fellow creator or influencer", 350L,
+            hasCollab, if (hasCollab) 1f else 0f
+        ),
+        CreatorAchievementStatus(
+            "ach_first_brand", "First Brand Opportunity", "Receive or complete your first brand sponsorship", 200L,
+            hasBrandOffer, if (hasBrandOffer) 1f else 0f
+        ),
+        CreatorAchievementStatus(
+            "ach_first_live", "First Successful Live Stream", "Host a live broadcast and engage viewers", 120L,
+            hasCompletedLive, if (hasCompletedLive) 1f else 0f
         )
     )
 
@@ -394,6 +513,13 @@ object MilestoneAndTaskCatalog {
             "task_celeb_reply" -> if (hasCelebChat) 1L else 0L
             "task_collab_influencer" -> if (hasInfluencerCollab) 1L else 0L
             "task_5_sponsored" -> completedSponsoredPosts.toLong()
+            "task_profile_complete" -> if (profile.bio.isNotBlank() && profile.interests.isNotEmpty() && profile.coverBannerPreset.isNotBlank()) 1L else 0L
+            "task_photo_challenge" -> if (postsCount >= 1) 1L else 0L
+            "task_gaming_challenge" -> if (postsCount >= 1 && (profile.category.contains("Gaming", true) || profile.interests.any { it.contains("Gaming", true) })) 1L else 0L
+            "task_music_challenge" -> if (profile.totalReelViews >= 100L || profile.interests.any { it.contains("Music", true) }) 1L else 0L
+            "task_fitness_challenge" -> if (postsCount >= 1 && (profile.category.contains("Fitness", true) || profile.interests.any { it.contains("Fitness", true) })) 1L else 0L
+            "task_community_challenge" -> if (profile.joinedCommunityIds.isNotEmpty()) 1L else 0L
+            "task_first_live" -> if (profile.totalReach >= 500L) 1L else 0L
             else -> 0L
         }
     }

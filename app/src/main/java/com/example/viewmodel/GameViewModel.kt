@@ -9,16 +9,21 @@ import com.example.core.currentDayKey
 import com.example.core.formatCompactCount
 import com.example.data.AiChatRepository
 import com.example.data.AiStreamEvent
+import com.example.data.CommunityRepository
 import com.example.data.GameRepository
 import com.example.engine.AccessCodeGrant
 import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
 import com.example.engine.MilestoneAndTaskCatalog
+import com.example.engine.ModerationEngine
+import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.QuotaStatus
 import com.example.engine.ReelsCatalog
+import com.example.engine.SubscriptionTier
+import com.example.engine.WalletSummary
 import com.example.engine.WorldClockEngine
 import com.example.model.AppNotification
 import com.example.model.BrandSponsorship
@@ -26,16 +31,23 @@ import com.example.model.ChatMessage
 import com.example.model.ChatThread
 import com.example.model.CoinTransaction
 import com.example.model.CollaborationInvite
+import com.example.model.Community
+import com.example.model.CommunityPost
 import com.example.model.ContactRole
 import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
 import com.example.model.MilestoneDefinition
+import com.example.model.ModerationAppeal
 import com.example.model.NotificationPreferences
 import com.example.model.PlayerProfile
+import com.example.model.PromotionCampaign
+import com.example.model.PromotionPlan
 import com.example.model.SimulatedFollower
 import com.example.model.UiState
 import com.example.notifications.DeepLinkPayload
+import com.example.notifications.FcmTokenManager
 import com.example.notifications.InAppNotificationBus
 import com.example.notifications.NotificationChannels
 import com.google.firebase.Firebase
@@ -44,6 +56,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,16 +71,21 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.io.File
 
 private const val TAG = "GameViewModel"
 private const val STOP_TIMEOUT_MS = 5_000L
 
 data class AiChatUiState(
+    val contactId: String? = null,
     val isStreaming: Boolean = false,
     val streamingText: String = "",
     val errorMessage: String? = null,
-    val lastFailedMessage: String? = null
+    val lastFailedMessage: String? = null,
+    val moderationWarningBanner: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,7 +94,9 @@ class GameViewModel(
     private val aiChatRepository: AiChatRepository,
     val currentUserId: String,
     defaultDisplayName: String,
-    defaultUsername: String
+    defaultUsername: String,
+    private val userEmail: String = "",
+    private val communityRepository: CommunityRepository? = null
 ) : ViewModel() {
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -94,8 +114,14 @@ class GameViewModel(
     private val _activeContactId = MutableStateFlow<String?>(null)
     val activeContactId: StateFlow<String?> = _activeContactId.asStateFlow()
 
-    private val _aiChatState = MutableStateFlow(AiChatUiState())
-    val aiChatState: StateFlow<AiChatUiState> = _aiChatState.asStateFlow()
+    // Per-contact isolated AI chat states so simultaneous conversations never interfere or bleed
+    private val _aiChatStatesByContact = MutableStateFlow<Map<String, AiChatUiState>>(emptyMap())
+    val aiChatState: StateFlow<AiChatUiState> = combine(
+        _activeContactId,
+        _aiChatStatesByContact
+    ) { activeId, states ->
+        if (activeId == null) AiChatUiState() else states[activeId] ?: AiChatUiState(contactId = activeId)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AiChatUiState())
 
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
@@ -106,8 +132,9 @@ class GameViewModel(
     private val _isDeletingAccount = MutableStateFlow(false)
     val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
 
-    private var lastDmSendSignature: String = ""
-    private var lastDmSendEpochMs: Long = 0L
+    // Per-contact duplicate guard and active streaming coroutine handles
+    private val lastDmSendByContact = mutableMapOf<String, Pair<String, Long>>()
+    private val activeAiJobs = mutableMapOf<String, Job>()
 
     // Liked/saved states for simulated celebrity/community feed posts
     private val _likedDirectoryPosts = MutableStateFlow<Set<String>>(emptySet())
@@ -116,6 +143,22 @@ class GameViewModel(
     private val _savedDirectoryPosts = MutableStateFlow<Set<String>>(emptySet())
     val savedDirectoryPosts: StateFlow<Set<String>> = _savedDirectoryPosts.asStateFlow()
 
+    private data class LocalOnboardingOverride(
+        val completed: Boolean = false,
+        val step: Long = 0L,
+        val displayName: String? = null,
+        val username: String? = null,
+        val dateOfBirth: String? = null,
+        val genderOptional: String? = null,
+        val countryRegion: String? = null,
+        val bio: String? = null,
+        val avatarPreset: String? = null,
+        val privateAccount: Boolean? = null,
+        val interests: List<String>? = null,
+        val contentPreferences: List<String>? = null
+    )
+
+    private val _localOnboardingOverride = MutableStateFlow<LocalOnboardingOverride?>(null)
     private val _initError = MutableStateFlow<String?>(null)
     private val initialDisplayName = defaultDisplayName
     private val initialUsername = defaultUsername
@@ -124,10 +167,31 @@ class GameViewModel(
 
     val profileState: StateFlow<UiState<PlayerProfile>> = combine(
         repository.observeProfile(currentUserId),
-        _initError
-    ) { profile, initErr ->
+        _initError,
+        _localOnboardingOverride
+    ) { profile, initErr, onboardingOverride ->
         when {
-            profile != null -> UiState.Success(profile)
+            profile != null -> {
+                val merged = if (onboardingOverride != null && (onboardingOverride.completed || !profile.onboardingCompleted)) {
+                    profile.copy(
+                        onboardingCompleted = profile.onboardingCompleted || onboardingOverride.completed,
+                        onboardingStep = maxOf(profile.onboardingStep, onboardingOverride.step),
+                        displayName = onboardingOverride.displayName ?: profile.displayName,
+                        username = onboardingOverride.username ?: profile.username,
+                        dateOfBirth = onboardingOverride.dateOfBirth ?: profile.dateOfBirth,
+                        genderOptional = onboardingOverride.genderOptional ?: profile.genderOptional,
+                        countryRegion = onboardingOverride.countryRegion ?: profile.countryRegion,
+                        bio = onboardingOverride.bio ?: profile.bio,
+                        avatarPreset = onboardingOverride.avatarPreset ?: profile.avatarPreset,
+                        privateAccount = onboardingOverride.privateAccount ?: profile.privateAccount,
+                        interests = onboardingOverride.interests ?: profile.interests,
+                        contentPreferences = onboardingOverride.contentPreferences ?: profile.contentPreferences
+                    )
+                } else {
+                    profile
+                }
+                UiState.Success(merged)
+            }
             initErr != null -> UiState.Error(initErr)
             else -> UiState.Loading
         }
@@ -182,6 +246,43 @@ class GameViewModel(
         .catch { error -> handleStreamError("notification_preferences", error) { emit(NotificationPreferences(userId = currentUserId)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), NotificationPreferences(userId = currentUserId))
 
+    val moderationAppeals: StateFlow<List<ModerationAppeal>> = repository.observeModerationAppeals(currentUserId)
+        .catch { error -> handleStreamError("moderation_appeals", error) { emit(emptyList()) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val creatorProfiles: StateFlow<List<CreatorProfileSlot>> = repository.observeCreatorProfiles(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val promotions: StateFlow<List<PromotionCampaign>> = repository.observePromotions(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val walletSummary: StateFlow<WalletSummary> = combine(profileState, transactions) { state, txList ->
+        val p = (state as? UiState.Success)?.data
+        if (p != null) PromotionAndWalletEngine.computeWalletSummary(p, txList) else WalletSummary()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), WalletSummary())
+
+    private val _activeCommunityId = MutableStateFlow<String?>(null)
+    val activeCommunityId: StateFlow<String?> = _activeCommunityId.asStateFlow()
+
+    val communities: StateFlow<List<Community>> = (communityRepository?.observeCommunities()
+        ?: flowOf(CommunityRepository.STARTER_COMMUNITIES))
+        .catch { emit(CommunityRepository.STARTER_COMMUNITIES) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), CommunityRepository.STARTER_COMMUNITIES)
+
+    val activeCommunityPosts: StateFlow<List<CommunityPost>> = _activeCommunityId
+        .flatMapLatest { cid ->
+            if (cid.isNullOrBlank()) flowOf(emptyList())
+            else (communityRepository?.observeCommunityPosts(cid)
+                ?: flowOf(CommunityRepository.starterPostsFor(cid)))
+                .catch { emit(CommunityRepository.starterPostsFor(cid)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _isLaunchingPromotion = MutableStateFlow(false)
+    val isLaunchingPromotion: StateFlow<Boolean> = _isLaunchingPromotion.asStateFlow()
+
     init {
         retryProfileInit()
         startRealWorldTimelineTicker()
@@ -193,12 +294,26 @@ class GameViewModel(
             val initResult = repository.ensureProfileInitialized(
                 userId = currentUserId,
                 defaultDisplayName = initialDisplayName,
-                defaultUsername = initialUsername
+                defaultUsername = initialUsername,
+                userEmail = userEmail
             )
-            initResult.onSuccess { wasCreated ->
+            initResult.onSuccess { outcome ->
                 _initError.value = null
-                if (wasCreated) {
+                if (outcome.wasCreated) {
                     seedStarterWorld()
+                    outcome.transferredSubscriptionLabel?.let { label ->
+                        _snackbarEvents.tryEmit(
+                            "Welcome back! Your active $label transferred automatically to this account."
+                        )
+                        repository.addNotification(
+                            userId = currentUserId,
+                            type = "MILESTONE",
+                            title = "Subscription Transferred!",
+                            actorHandle = "famegram_vip",
+                            message = "Your active $label was preserved from your previous account on the same Gmail and activated here.",
+                            deepLinkDestination = "premium"
+                        )
+                    }
                 }
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Failed to initialize your cloud creator profile."
@@ -284,16 +399,7 @@ class GameViewModel(
         _quotaLimitPrompt.value = null
     }
 
-    // --- ROLLING 24-HOUR FREE QUOTA ENFORCEMENT (STRICTLY SEPARATE FROM SANDBOX) ---
-
-    fun getQuotaStatus(profile: PlayerProfile, action: QuotaAction): QuotaStatus {
-        val timestamps = timestampsForAction(profile, action)
-        return QuotaAndLoyaltyEngine.evaluate(
-            action = action,
-            recordedTimestamps = timestamps,
-            isPremium = QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
-        )
-    }
+    // --- ROLLING 24-HOUR TIER QUOTA ENFORCEMENT (STRICTLY SEPARATE FROM SANDBOX) ---
 
     private fun timestampsForAction(profile: PlayerProfile, action: QuotaAction): List<Long> =
         when (action) {
@@ -313,18 +419,23 @@ class GameViewModel(
             QuotaAction.COMMENT -> "quotaCommentTimestamps"
         }
 
+    fun getQuotaStatus(profile: PlayerProfile, action: QuotaAction): QuotaStatus {
+        return QuotaAndLoyaltyEngine.evaluateForProfile(
+            action = action,
+            recordedTimestamps = timestampsForAction(profile, action),
+            profile = profile
+        )
+    }
+
     private suspend fun checkAndConsumeQuota(profile: PlayerProfile, action: QuotaAction): Boolean {
-        val isActivePremium = QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
         val status = getQuotaStatus(profile, action)
         if (!status.allowed) {
             _quotaLimitPrompt.value = status
             return false
         }
-        if (!isActivePremium) {
-            val updated = QuotaAndLoyaltyEngine.recordUsage(timestampsForAction(profile, action))
-                .takeLast(action.freeDailyLimit + 5)
-            repository.updateQuotaTimestamps(currentUserId, quotaFieldKey(action), updated)
-        }
+        val updated = QuotaAndLoyaltyEngine.recordUsage(timestampsForAction(profile, action))
+            .takeLast((status.limit + 5).coerceAtMost(600))
+        repository.updateQuotaTimestamps(currentUserId, quotaFieldKey(action), updated)
         return true
     }
 
@@ -984,6 +1095,13 @@ class GameViewModel(
 
             repository.updateGameplayStats(currentUserId, profileUpdates)
 
+            // Advance active Promotion Campaigns organically (time-based discovery boost, NEVER instant fake likes)
+            tickActivePromotions(
+                profile = profile,
+                nowMs = realNowMs,
+                forcedAdvanceMs = forcedSimulatedAdvanceMs
+            )
+
             // Offline AI check-in & Collab invite when returning from >= 45m away (or fast-forward)
             if (summary.triggerOfflineAiPersonaId != null) {
                 val p = CelebrityCatalog.findById(summary.triggerOfflineAiPersonaId)
@@ -1057,30 +1175,69 @@ class GameViewModel(
         }
     }
 
-    fun registerFcmToken(token: String) {
+    fun registerFcmToken(token: String, context: Context? = null) {
         if (token.isBlank()) return
+        val activeProf = currentProfile()?.activeProfileId?.ifBlank { "primary" } ?: "primary"
         viewModelScope.launch {
-            repository.upsertFcmToken(currentUserId, token)
+            if (context != null) {
+                runCatching {
+                    val dbId = context.getString(com.example.R.string.firestore_database_id)
+                    val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                    FcmTokenManager.persistDeviceToken(context, db, currentUserId, token, activeProf)
+                }.onFailure {
+                    repository.upsertFcmToken(currentUserId, token, profileId = activeProf)
+                }
+            } else {
+                repository.upsertFcmToken(currentUserId, token, profileId = activeProf)
+            }
+        }
+    }
+
+    fun deactivateFcmTokenOnLogout(context: Context) {
+        viewModelScope.launch {
+            runCatching {
+                val dbId = context.getString(com.example.R.string.firestore_database_id)
+                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                FcmTokenManager.deactivateCurrentDeviceToken(db, currentUserId)
+            }
+        }
+    }
+
+    fun markNotificationOpened(notificationDocId: String) {
+        if (notificationDocId.isBlank()) return
+        viewModelScope.launch {
+            repository.markNotificationOpened(currentUserId, notificationDocId)
         }
     }
 
     fun sendTestNotification(context: Context) {
         val prefs = notificationPreferences.value
+        val diag = NotificationChannels.inspectDeviceDiagnostics(context)
+        if (!diag.postNotificationsGranted || !diag.areNotificationsEnabled) {
+            _snackbarEvents.tryEmit(
+                "Android notification permission is OFF for FameGram. Tap Enable or Open System Settings first."
+            )
+            return
+        }
         val payload = DeepLinkPayload(
             destination = "notifications",
-            title = "FameGram Push Active!",
-            body = "Notifications are configured across all 7 channels (including Calls & Live). Tap to open Activity.",
-            type = "SYSTEM",
+            title = "FameGram Notifications Ready",
+            body = "Local device channel check succeeded across ${diag.channels.size} Android channels. Tap to view Activity.",
+            type = "ADMIN_ANNOUNCEMENT",
+            priority = "IMPORTANT",
             actorHandle = "famegram",
             eventId = "test_${System.currentTimeMillis()}"
         )
-        NotificationChannels.dispatchNotification(
+        val displayed = NotificationChannels.dispatchNotification(
             context = context,
             payload = payload,
             preferences = prefs,
             forceSystemTray = true
         )
-        _snackbarEvents.tryEmit("Test notification sent to your Android notification shade!")
+        _snackbarEvents.tryEmit(
+            if (displayed) "Device notification displayed in Android shade!"
+            else "Android blocked the notification (check channel or Do Not Disturb settings)."
+        )
     }
 
     private suspend fun emitInAppAndPersistNotification(
@@ -1403,9 +1560,31 @@ class GameViewModel(
 
     // --- AI DIRECT MESSAGES ---
 
+    private fun updateAiChatState(
+        contactId: String,
+        transform: (AiChatUiState) -> AiChatUiState
+    ) {
+        _aiChatStatesByContact.update { current ->
+            val prev = current[contactId] ?: AiChatUiState(contactId = contactId)
+            current + (contactId to transform(prev).copy(contactId = contactId))
+        }
+    }
+
+    fun syncActiveContact(persona: DirectoryPersona) {
+        if (_activeContactId.value != persona.id) {
+            _activeContactId.value = persona.id
+            viewModelScope.launch {
+                repository.markThreadRead(currentUserId, persona.id)
+            }
+        }
+    }
+
     fun openChat(persona: DirectoryPersona) {
         _activeContactId.value = persona.id
-        _aiChatState.value = AiChatUiState()
+        // Preserve any active streaming or retry state for this contact instead of wiping it
+        _aiChatStatesByContact.update { current ->
+            if (persona.id in current) current else current + (persona.id to AiChatUiState(contactId = persona.id))
+        }
         viewModelScope.launch {
             val exists = chatThreads.value.any { it.contactId == persona.id }
             if (!exists) {
@@ -1432,8 +1611,8 @@ class GameViewModel(
     }
 
     fun closeChat() {
+        // Detach active room view while allowing any in-flight AI reply to finish persisting safely
         _activeContactId.value = null
-        _aiChatState.value = AiChatUiState()
     }
 
     fun sendAiMessage(
@@ -1447,108 +1626,423 @@ class GameViewModel(
     ) {
         val profile = currentProfile() ?: return
         val trimmed = rawMessage.trim()
-        if (trimmed.isEmpty() || _aiChatState.value.isStreaming) return
+        if (trimmed.isEmpty()) return
+
+        val existingState = _aiChatStatesByContact.value[persona.id]
+        if (existingState?.isStreaming == true && !isRetry) return
 
         val nowMs = System.currentTimeMillis()
-        val sig = "${persona.id}|$messageType|$trimmed"
-        if (!isRetry && sig == lastDmSendSignature && (nowMs - lastDmSendEpochMs) < 1_500L) {
+        val sig = "$messageType|$trimmed"
+        val prevSend = lastDmSendByContact[persona.id]
+        if (!isRetry && prevSend != null && prevSend.first == sig && (nowMs - prevSend.second) < 1_200L) {
             return
         }
-        lastDmSendSignature = sig
-        lastDmSendEpochMs = nowMs
+        lastDmSendByContact[persona.id] = sig to nowMs
 
-        viewModelScope.launch {
-            if (!isRetry && !checkAndConsumeQuota(profile, QuotaAction.DIRECT_MESSAGE)) return@launch
+        // Cancel any stale job for this specific contact on retry (never touches other characters' jobs)
+        if (isRetry) {
+            activeAiJobs.remove(persona.id)?.cancel()
+        }
 
+        val job = viewModelScope.launch {
             val currentThread = chatThreads.value.firstOrNull { it.contactId == persona.id }
             val currentRel = currentThread?.relationshipLevel ?: 15L
             val existingMemory = currentThread?.memorySummary ?: ""
-            val historySnapshot = activeMessages.value
+            val currentWarnings = currentThread?.warningCount ?: 0L
+            val alreadyBlocked = ModerationEngine.isConversationBlocked(currentThread)
 
-            if (!isRetry) {
-                repository.addChatMessage(
+            // PHASE 9: Per-Conversation Abuse & Harassment Moderation BEFORE persisting or calling AI
+            val modResult = ModerationEngine.evaluateOutgoingMessage(
+                messageText = trimmed,
+                currentWarningCount = currentWarnings,
+                alreadyBlocked = alreadyBlocked
+            )
+            if (modResult.isViolation) {
+                if (currentThread == null) {
+                    repository.upsertChatThread(
+                        userId = currentUserId,
+                        contactId = persona.id,
+                        contactName = persona.name,
+                        contactHandle = persona.handle,
+                        contactRole = persona.role.name,
+                        relationshipLevel = currentRel,
+                        lastMessage = "Safety warning issued (${modResult.nextWarningCount}/3)",
+                        unreadCount = 0L
+                    )
+                }
+                repository.updateChatThreadFlags(
                     userId = currentUserId,
                     contactId = persona.id,
-                    sender = "PLAYER",
-                    text = trimmed,
-                    messageType = messageType,
-                    mediaUri = mediaUri,
-                    replyToText = replyToText,
-                    voiceDurationSec = voiceDurationSec
+                    updates = mapOf(
+                        "warningCount" to modResult.nextWarningCount,
+                        "moderationBlocked" to modResult.shouldBlockConversation,
+                        "moderationBlockedReason" to modResult.sanitizedReasonSummary,
+                        "lastViolationEpochMs" to nowMs
+                    )
                 )
-                repository.upsertChatThread(
-                    userId = currentUserId,
+                updateAiChatState(persona.id) {
+                    AiChatUiState(
+                        contactId = persona.id,
+                        isStreaming = false,
+                        streamingText = "",
+                        moderationWarningBanner = modResult.warningMessage
+                    )
+                }
+                _snackbarEvents.tryEmit(modResult.warningMessage)
+                return@launch
+            }
+
+            if (!isRetry && !checkAndConsumeQuota(profile, QuotaAction.DIRECT_MESSAGE)) return@launch
+
+            updateAiChatState(persona.id) {
+                AiChatUiState(
                     contactId = persona.id,
-                    contactName = persona.name,
-                    contactHandle = persona.handle,
-                    contactRole = persona.role.name,
-                    relationshipLevel = currentRel,
-                    lastMessage = trimmed,
-                    unreadCount = 0L
+                    isStreaming = true,
+                    streamingText = "",
+                    errorMessage = null,
+                    lastFailedMessage = null,
+                    moderationWarningBanner = null
                 )
             }
 
-            _aiChatState.value = AiChatUiState(isStreaming = true, streamingText = "")
+            var receivedTerminalEvent = false
+            try {
+                // 1. Load conversation-isolated history strictly for THIS persona BEFORE adding new message
+                val fetchedHistory = repository.getRecentChatMessages(
+                    userId = currentUserId,
+                    contactId = persona.id,
+                    limit = 40L
+                )
+                val historySnapshot = if (fetchedHistory.isNotEmpty()) {
+                    fetchedHistory
+                } else if (_activeContactId.value == persona.id) {
+                    activeMessages.value
+                } else {
+                    emptyList()
+                }
 
-            aiChatRepository.streamPersonaReply(
-                persona = persona,
-                playerProfile = profile,
-                relationshipLevel = currentRel,
-                recentHistory = historySnapshot,
-                userMessage = trimmed,
-                memorySummary = existingMemory
-            ).collect { event ->
-                when (event) {
-                    is AiStreamEvent.Delta -> {
-                        _aiChatState.value = AiChatUiState(
-                            isStreaming = true,
-                            streamingText = event.accumulatedText
-                        )
+                // 2. Persist user's message immediately so UI reflects it right away (skipped on Retry to prevent duplicates)
+                if (!isRetry) {
+                    repository.upsertChatThread(
+                        userId = currentUserId,
+                        contactId = persona.id,
+                        contactName = persona.name,
+                        contactHandle = persona.handle,
+                        contactRole = persona.role.name,
+                        relationshipLevel = currentRel,
+                        lastMessage = trimmed,
+                        unreadCount = 0L
+                    )
+                    val saveUserRes = repository.addChatMessage(
+                        userId = currentUserId,
+                        contactId = persona.id,
+                        sender = "PLAYER",
+                        text = trimmed,
+                        messageType = messageType,
+                        mediaUri = mediaUri,
+                        replyToText = replyToText,
+                        voiceDurationSec = voiceDurationSec
+                    )
+                    if (saveUserRes.isFailure) {
+                        Log.w(TAG, "Failed to persist player DM before AI stream for ${persona.id}")
                     }
-                    is AiStreamEvent.Completed -> {
-                        _aiChatState.value = AiChatUiState()
-                        val relDelta = QuotaAndLoyaltyEngine.evaluateMessageRelationshipDelta(trimmed)
-                        val nextRel = (currentRel + relDelta).coerceIn(0L, 100L)
-                        val oldTier = QuotaAndLoyaltyEngine.tierForScore(currentRel)
-                        val newTier = QuotaAndLoyaltyEngine.tierForScore(nextRel)
-                        val updatedMemory = "Discussed: ${trimmed.take(70)} | Reply vibe: ${event.finalText.take(80)}".take(360)
+                }
 
-                        repository.addChatMessage(currentUserId, persona.id, "AI", event.finalText)
-                        repository.upsertChatThread(
-                            userId = currentUserId,
-                            contactId = persona.id,
-                            contactName = persona.name,
-                            contactHandle = persona.handle,
-                            contactRole = persona.role.name,
-                            relationshipLevel = nextRel,
-                            lastMessage = event.finalText,
-                            unreadCount = 0L,
-                            memorySummary = updatedMemory
-                        )
-                        if (newTier.minScore > oldTier.minScore) {
-                            _snackbarEvents.tryEmit(
-                                "Loyalty Level Up! ${persona.name} is now your ${newTier.title} ($nextRel/100)!"
-                            )
+                val contextNote = if (replyToText.isNotBlank()) "Player is replying to: $replyToText" else ""
+
+                // 3. Stream authentic Gemini AI reply using this character's distinct personality & isolated history
+                aiChatRepository.streamPersonaReply(
+                    persona = persona,
+                    playerProfile = profile,
+                    relationshipLevel = currentRel,
+                    recentHistory = historySnapshot,
+                    userMessage = trimmed,
+                    memorySummary = existingMemory,
+                    extraContext = contextNote
+                ).collect { event ->
+                    when (event) {
+                        is AiStreamEvent.Delta -> {
+                            updateAiChatState(persona.id) {
+                                it.copy(
+                                    isStreaming = true,
+                                    streamingText = event.accumulatedText,
+                                    errorMessage = null
+                                )
+                            }
                         }
-                        if (persona.role == ContactRole.CELEBRITY) {
-                            repository.addNotification(
+                        is AiStreamEvent.Completed -> {
+                            receivedTerminalEvent = true
+                            val relDelta = QuotaAndLoyaltyEngine.evaluateMessageRelationshipDelta(trimmed)
+                            val nextRel = (currentRel + relDelta).coerceIn(0L, 100L)
+                            val oldTier = QuotaAndLoyaltyEngine.tierForScore(currentRel)
+                            val newTier = QuotaAndLoyaltyEngine.tierForScore(nextRel)
+                            val updatedMemory = AiChatRepository.updateConversationMemory(
+                                existingMemory = existingMemory,
+                                latestUserMessage = trimmed,
+                                latestAiReply = event.finalText
+                            )
+                            val nextUnread = if (_activeContactId.value == persona.id) {
+                                0L
+                            } else {
+                                (currentThread?.unreadCount ?: 0L) + 1L
+                            }
+
+                            val saveAiRes = repository.addChatMessage(currentUserId, persona.id, "AI", event.finalText)
+                            if (saveAiRes.isFailure) {
+                                updateAiChatState(persona.id) {
+                                    AiChatUiState(
+                                        contactId = persona.id,
+                                        isStreaming = false,
+                                        streamingText = "",
+                                        errorMessage = "Reply generated but could not be saved. Tap Retry.",
+                                        lastFailedMessage = trimmed
+                                    )
+                                }
+                                return@collect
+                            }
+
+                            repository.upsertChatThread(
                                 userId = currentUserId,
-                                type = "CELEB",
-                                actorHandle = persona.handle,
-                                message = "Replied to your AI DM! Loyalty: ${newTier.title} ($nextRel/100)"
+                                contactId = persona.id,
+                                contactName = persona.name,
+                                contactHandle = persona.handle,
+                                contactRole = persona.role.name,
+                                relationshipLevel = nextRel,
+                                lastMessage = event.finalText,
+                                unreadCount = nextUnread,
+                                memorySummary = updatedMemory
                             )
+                            updateAiChatState(persona.id) { AiChatUiState(contactId = persona.id) }
+
+                            if (newTier.minScore > oldTier.minScore) {
+                                _snackbarEvents.tryEmit(
+                                    "Loyalty Level Up! ${persona.name} is now your ${newTier.title} ($nextRel/100)!"
+                                )
+                            }
+                            if (persona.role == ContactRole.CELEBRITY) {
+                                repository.addNotification(
+                                    userId = currentUserId,
+                                    type = "CELEB",
+                                    actorHandle = persona.handle,
+                                    message = "Replied to your AI DM! Loyalty: ${newTier.title} ($nextRel/100)"
+                                )
+                            }
+                        }
+                        is AiStreamEvent.Error -> {
+                            receivedTerminalEvent = true
+                            updateAiChatState(persona.id) {
+                                AiChatUiState(
+                                    contactId = persona.id,
+                                    isStreaming = false,
+                                    streamingText = "",
+                                    errorMessage = event.message,
+                                    lastFailedMessage = trimmed
+                                )
+                            }
                         }
                     }
-                    is AiStreamEvent.Error -> {
-                        _aiChatState.value = AiChatUiState(
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                receivedTerminalEvent = true
+                Log.e(TAG, "sendAiMessage failed unexpectedly for ${persona.id}", e)
+                updateAiChatState(persona.id) {
+                    AiChatUiState(
+                        contactId = persona.id,
+                        isStreaming = false,
+                        streamingText = "",
+                        errorMessage = AiChatRepository.humanReadableAiError(e),
+                        lastFailedMessage = trimmed
+                    )
+                }
+            } finally {
+                activeAiJobs.remove(persona.id)
+                // Guarantee streaming lock is NEVER left stuck true for this contact
+                val latest = _aiChatStatesByContact.value[persona.id]
+                if (!receivedTerminalEvent && latest?.isStreaming == true) {
+                    updateAiChatState(persona.id) {
+                        AiChatUiState(
+                            contactId = persona.id,
                             isStreaming = false,
                             streamingText = "",
-                            errorMessage = event.message,
+                            errorMessage = "AI reply ended unexpectedly. Tap Retry to resend.",
                             lastFailedMessage = trimmed
                         )
                     }
                 }
             }
+        }
+        activeAiJobs[persona.id] = job
+    }
+
+    fun submitModerationAppeal(thread: ChatThread, explanation: String) {
+        val clean = explanation.trim()
+        if (clean.length < 10) {
+            _snackbarEvents.tryEmit("Please share at least 10 characters explaining your appeal.")
+            return
+        }
+        viewModelScope.launch {
+            val appeal = ModerationAppeal(
+                userId = currentUserId,
+                contactId = thread.contactId,
+                contactName = thread.contactName,
+                warningCountAtBlock = thread.warningCount.coerceAtLeast(3L),
+                blockReason = thread.moderationBlockedReason.ifBlank { "Repeated abusive behaviour (3/3)" },
+                userExplanation = clean
+            )
+            val res = repository.submitModerationAppeal(currentUserId, appeal)
+            if (res.isSuccess) {
+                repository.updateChatThreadFlags(
+                    userId = currentUserId,
+                    contactId = thread.contactId,
+                    updates = mapOf(
+                        "appealStatus" to "SUBMITTED",
+                        "appealMessage" to clean.take(300)
+                    )
+                )
+                _snackbarEvents.tryEmit("Free moderation appeal submitted for ${thread.contactName}. Other conversations remain open.")
+            } else {
+                _snackbarEvents.tryEmit("Could not submit appeal right now. Please try again.")
+            }
+        }
+    }
+
+    fun dismissModerationWarningBanner() {
+        val activeId = _activeContactId.value ?: return
+        updateAiChatState(activeId) { it.copy(moderationWarningBanner = null) }
+    }
+
+    override fun onCleared() {
+        activeAiJobs.values.forEach { it.cancel() }
+        activeAiJobs.clear()
+        super.onCleared()
+    }
+
+    // --- ONBOARDING, DISCOVERY PREFERENCES & PROMO CAP (PHASES 2, 3, 11, 13, 16) ---
+
+    fun saveOnboardingProgress(
+        step: Long,
+        displayName: String? = null,
+        username: String? = null,
+        dateOfBirth: String? = null,
+        genderOptional: String? = null,
+        countryRegion: String? = null,
+        bio: String? = null,
+        avatarPreset: String? = null,
+        privateAccount: Boolean? = null,
+        interests: List<String>? = null,
+        contentPreferences: List<String>? = null,
+        completed: Boolean = false
+    ) {
+        val safeStep = step.coerceIn(0L, 6L)
+        val safeDisplayName = displayName?.trim()?.takeIf { it.isNotBlank() }?.take(50)
+        val safeUsername = username?.trim()?.lowercase()?.replace(Regex("[^a-z0-9._]"), "")
+            ?.takeIf { it.length >= 3 }?.take(30)
+        val safeDob = dateOfBirth?.trim()?.take(20)
+        val safeGender = genderOptional?.trim()?.take(30)
+        val safeCountry = countryRegion?.trim()?.take(40)
+        val safeBio = bio?.trim()?.take(200)
+        val safeAvatar = avatarPreset?.trim()?.takeIf { it.isNotBlank() }?.take(300)
+        val safeInterests = interests?.take(15)
+        val safeContentPrefs = contentPreferences?.take(12)
+
+        // Immediately reflect progress/completion locally so the user transitions straight to Home Feed without ever stalling
+        val prev = _localOnboardingOverride.value
+        _localOnboardingOverride.value = LocalOnboardingOverride(
+            completed = (prev?.completed == true) || completed,
+            step = maxOf(prev?.step ?: 0L, safeStep),
+            displayName = safeDisplayName ?: prev?.displayName,
+            username = safeUsername ?: prev?.username,
+            dateOfBirth = safeDob ?: prev?.dateOfBirth,
+            genderOptional = safeGender ?: prev?.genderOptional,
+            countryRegion = safeCountry ?: prev?.countryRegion,
+            bio = safeBio ?: prev?.bio,
+            avatarPreset = safeAvatar ?: prev?.avatarPreset,
+            privateAccount = privateAccount ?: prev?.privateAccount,
+            interests = safeInterests ?: prev?.interests,
+            contentPreferences = safeContentPrefs ?: prev?.contentPreferences
+        )
+
+        viewModelScope.launch {
+            val updates = mutableMapOf<String, Any>(
+                "onboardingStep" to safeStep,
+                "onboardingCompleted" to completed
+            )
+            safeDisplayName?.let { updates["displayName"] = it }
+            safeUsername?.let { updates["username"] = it }
+            safeDob?.let { updates["dateOfBirth"] = it }
+            safeGender?.let { updates["genderOptional"] = it }
+            safeCountry?.let { updates["countryRegion"] = it }
+            safeBio?.let { updates["bio"] = it }
+            safeAvatar?.let { updates["avatarPreset"] = it }
+            privateAccount?.let { updates["privateAccount"] = it }
+            safeInterests?.let { updates["interests"] = it }
+            safeContentPrefs?.let { updates["contentPreferences"] = it }
+
+            val primaryResult = repository.updateProfileCustomization(currentUserId, updates)
+            if (primaryResult.isFailure && completed) {
+                // Retry with minimal completion flag so onboardingCompleted = true persists even on legacy docs
+                val fallbackResult = repository.markOnboardingCompletedMinimal(currentUserId, safeStep)
+                if (fallbackResult.isFailure) {
+                    _snackbarEvents.tryEmit("Profile setup finished! Cloud sync will retry automatically.")
+                }
+            }
+        }
+    }
+
+    fun updateDiscoveryPreferences(
+        creatorPreference: String,
+        priorityTags: List<String>,
+        prioritizeCelebrities: Boolean,
+        prioritizeNewCreators: Boolean
+    ) {
+        val profile = currentProfile() ?: return
+        val ent = QuotaAndLoyaltyEngine.entitlementsFor(profile)
+        val safeCreatorPref = if (ent.supportsAdvancedDiscovery) {
+            creatorPreference.uppercase().takeIf { it in setOf("ALL", "WOMEN", "MEN") } ?: "ALL"
+        } else {
+            "ALL"
+        }
+        viewModelScope.launch {
+            val res = repository.updateProfileCustomization(
+                currentUserId,
+                mapOf(
+                    "discoveryCreatorPreference" to safeCreatorPref,
+                    "discoveryPriorityTags" to priorityTags.take(10),
+                    "prioritizeCelebrities" to (if (ent.supportsAdvancedDiscovery) prioritizeCelebrities else false),
+                    "prioritizeNewCreators" to (if (ent.supportsAdvancedDiscovery) prioritizeNewCreators else false)
+                )
+            )
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Discovery preferences saved!")
+            }
+        }
+    }
+
+    fun recordPremiumPromoDismissed() {
+        val profile = currentProfile() ?: return
+        viewModelScope.launch {
+            repository.updateProfileCustomization(
+                currentUserId,
+                mapOf(
+                    "premiumPromoDismissedCount" to (profile.premiumPromoDismissedCount + 1L),
+                    "premiumPromoLastShownEpochMs" to System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun updateLiveAndStorySettings(liveViewerCap: Long, storyTopViewersCount: Int) {
+        viewModelScope.launch {
+            repository.updateProfileCustomization(
+                currentUserId,
+                mapOf(
+                    "liveViewerCap" to liveViewerCap.coerceIn(1_000L, 100_000_000L),
+                    "storyTopViewersCount" to storyTopViewersCount.coerceIn(30, 100)
+                )
+            )
+            _snackbarEvents.tryEmit("Live & Story analytics preferences updated!")
         }
     }
 
@@ -1605,47 +2099,55 @@ class GameViewModel(
         }
     }
 
-    // --- DUAL BILLING (PREMIUM MONTHLY + SANDBOX LIFETIME) & UNIFIED 3-CODE REDEMPTION ---
+    // --- 3-TIER MONTHLY SUBSCRIPTIONS (BASIC/PRO/MAX) + SEPARATE SANDBOX MONTHLY & ACCESS CODES ---
 
-    fun submitPendingMonthlySubscription(purchaseToken: String, autoRenewing: Boolean) {
+    fun submitPendingTierSubscription(
+        tier: SubscriptionTier,
+        purchaseToken: String,
+        autoRenewing: Boolean
+    ) {
         viewModelScope.launch {
             val res = repository.submitMonthlySubscriptionForVerification(
+                userId = currentUserId,
+                purchaseToken = purchaseToken,
+                autoRenewing = autoRenewing,
+                requestedTier = tier
+            )
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit(
+                    "FameGram ${tier.displayName} (${tier.priceDisplay}) received! Awaiting Google Play server verification."
+                )
+            } else {
+                _snackbarEvents.tryEmit("Could not sync subscription token. Tap Restore Purchases to retry.")
+            }
+        }
+    }
+
+    fun submitPendingMonthlySubscription(purchaseToken: String, autoRenewing: Boolean) {
+        submitPendingTierSubscription(SubscriptionTier.MAX, purchaseToken, autoRenewing)
+    }
+
+    fun submitPendingSandboxMonthlySubscription(purchaseToken: String, autoRenewing: Boolean = true) {
+        viewModelScope.launch {
+            val res = repository.submitSandboxMonthlyForVerification(
                 userId = currentUserId,
                 purchaseToken = purchaseToken,
                 autoRenewing = autoRenewing
             )
             if (res.isSuccess) {
                 _snackbarEvents.tryEmit(
-                    "Monthly subscription received! Awaiting Google Play Developer API server verification."
+                    "Sandbox Monthly (${QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY}) received! Awaiting server verification."
                 )
             } else {
-                _snackbarEvents.tryEmit("Could not sync subscription token. Tap Restore Subscription to retry.")
+                _snackbarEvents.tryEmit("Could not sync Sandbox subscription token. Tap Restore Purchases to retry.")
             }
         }
     }
 
     fun submitPendingSandboxPurchase(purchaseToken: String) {
-        viewModelScope.launch {
-            val res = repository.submitSandboxLifetimeForVerification(
-                userId = currentUserId,
-                purchaseToken = purchaseToken
-            )
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit(
-                    "Sandbox Lifetime purchase (₹99) received! Awaiting Google Play Developer API server verification."
-                )
-            } else {
-                _snackbarEvents.tryEmit("Could not sync Sandbox purchase token. Tap Restore Purchases to retry.")
-            }
-        }
+        submitPendingSandboxMonthlySubscription(purchaseToken, autoRenewing = true)
     }
 
-    /**
-     * Unified 3-code redemption supporting:
-     * - `wasted` -> Lifetime Premium + Lifetime Sandbox
-     * - `12345`  -> Sandbox for 1 year
-     * - `1234`   -> Premium for 1 month
-     */
     fun redeemAccessCode(code: String, onError: (String) -> Unit) {
         if (currentProfile() == null) return
         when (val result = QuotaAndLoyaltyEngine.validateAccessCode(code, BuildConfig.DEBUG)) {
@@ -1653,48 +2155,35 @@ class GameViewModel(
                 viewModelScope.launch {
                     val res = repository.redeemDevAccessCode(currentUserId, result.grant)
                     if (res.isSuccess) {
-                        when (result.grant) {
-                            AccessCodeGrant.LIFETIME_ALL -> {
-                                _premiumUnlockedEvent.value = true
-                                emitInAppAndPersistNotification(
-                                    type = "MILESTONE",
-                                    title = "Lifetime VIP & Sandbox Unlocked!",
-                                    actorHandle = "famegram_vip",
-                                    message = "Access code applied: Lifetime FameGram Premium + Lifetime Sandbox unlocked!",
-                                    deepLinkDestination = "premium"
-                                )
-                                _snackbarEvents.tryEmit("Unlocked Lifetime Premium + Lifetime Sandbox!")
-                            }
-                            AccessCodeGrant.SANDBOX_ONE_YEAR -> {
-                                _sandboxUnlockedEvent.value = true
-                                emitInAppAndPersistNotification(
-                                    type = "MILESTONE",
-                                    title = "Sandbox Unlocked (1 Year)",
-                                    actorHandle = "famegram_sandbox",
-                                    message = "Access code applied: Unlimited Sandbox unlocked for 1 year!",
-                                    deepLinkDestination = "settings"
-                                )
-                                _snackbarEvents.tryEmit("Unlocked Sandbox for 1 year!")
-                            }
-                            AccessCodeGrant.PREMIUM_ONE_MONTH -> {
-                                _premiumUnlockedEvent.value = true
-                                emitInAppAndPersistNotification(
-                                    type = "MILESTONE",
-                                    title = "FameGram Premium Unlocked (1 Month)",
-                                    actorHandle = "famegram_vip",
-                                    message = "Access code applied: FameGram Premium unlocked for 1 month!",
-                                    deepLinkDestination = "premium"
-                                )
-                                _snackbarEvents.tryEmit("Unlocked FameGram Premium for 1 month!")
-                            }
+                        val grant = result.grant
+                        if (grant.grantedTier != null) {
+                            _premiumUnlockedEvent.value = true
+                            emitInAppAndPersistNotification(
+                                type = "MILESTONE",
+                                title = "${grant.label} Activated!",
+                                actorHandle = "famegram_vip",
+                                message = "Access code applied: ${grant.label} is now active on your account.",
+                                deepLinkDestination = "premium"
+                            )
                         }
+                        if (grant.grantsSandbox) {
+                            _sandboxUnlockedEvent.value = true
+                            emitInAppAndPersistNotification(
+                                type = "MILESTONE",
+                                title = "Sandbox Membership Activated!",
+                                actorHandle = "famegram_sandbox",
+                                message = "Access code applied: ${grant.label} unlocked in Settings → Sandbox.",
+                                deepLinkDestination = "sandbox"
+                            )
+                        }
+                        _snackbarEvents.tryEmit("Activated: ${grant.label}")
                     } else {
                         onError("Could not redeem access code right now. Please try again.")
                     }
                 }
             }
             AccessCodeValidationResult.RequiresBackendValidation -> {
-                onError("Access codes in production builds require server-side verification via Cloud Functions.")
+                onError("Production access codes are verified securely via the redeemAccessCode Cloud Function.")
             }
             is AccessCodeValidationResult.Invalid -> {
                 onError(result.message)
@@ -1706,22 +2195,212 @@ class GameViewModel(
         redeemAccessCode(code, onError)
     }
 
-    fun deleteAccountAndData(onDeleted: () -> Unit) {
+    fun applyGuestMigrationFields(fields: Map<String, Any>) {
+        if (fields.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.updateProfileCustomization(currentUserId, fields)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Guest profile linked and synced to your Google account!")
+            }
+        }
+    }
+
+    // --- MULTI-PROFILE MANAGEMENT UNDER ONE AUTHENTICATED ACCOUNT (PHASE 5) ---
+
+    private fun PlayerProfile.toProfileSlot(slotId: String, isPrimary: Boolean): CreatorProfileSlot =
+        CreatorProfileSlot(
+            id = slotId,
+            userId = currentUserId,
+            username = username,
+            displayName = displayName,
+            bio = bio,
+            website = website,
+            category = category,
+            avatarPreset = avatarPreset,
+            coverBannerPreset = coverBannerPreset,
+            profileTheme = profileTheme,
+            profileLayout = profileLayout,
+            privateAccount = privateAccount,
+            interests = interests,
+            contentPreferences = contentPreferences,
+            followerCount = followerCount,
+            followingCount = followingCount,
+            coins = coins,
+            reputation = reputation,
+            totalLikes = totalLikes,
+            totalComments = totalComments,
+            totalShares = totalShares,
+            totalReach = totalReach,
+            verifiedBadge = verifiedBadge,
+            creatorBadgeTier = creatorBadgeTier,
+            isPrimary = isPrimary
+        )
+
+    fun createCreatorProfile(
+        displayName: String,
+        username: String,
+        bio: String,
+        category: String
+    ) {
+        val current = currentProfile() ?: return
+        val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(current)
+        val existingSlots = creatorProfiles.value
+        val effectiveCount = existingSlots.size.coerceAtLeast(1)
+        if (!QuotaAndLoyaltyEngine.canCreateAdditionalProfile(effectiveCount, activeTier)) {
+            val limit = QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier)
+            _snackbarEvents.tryEmit(
+                "${activeTier.displayName} plan allows up to $limit profile(s). Upgrade to Basic (2), Pro (3), or Max (6) to add more."
+            )
+            return
+        }
+        val cleanHandle = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "").take(30)
+        if (cleanHandle.length < 3) {
+            _snackbarEvents.tryEmit("Username must be at least 3 valid characters.")
+            return
+        }
+        viewModelScope.launch {
+            // Ensure current active profile is safely snapshotted into its slot first
+            val currentSlotId = current.activeProfileId.ifBlank { "primary" }
+            if (existingSlots.none { it.id == currentSlotId }) {
+                repository.upsertCreatorProfileSlot(currentUserId, current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == "primary"))
+            }
+            val newId = "prof_${System.currentTimeMillis()}"
+            val newSlot = CreatorProfileSlot(
+                id = newId,
+                userId = currentUserId,
+                username = cleanHandle,
+                displayName = displayName.trim().take(50).ifBlank { "New Creator" },
+                bio = bio.trim().take(200).ifBlank { "Starting my creator story on FameGram." },
+                category = category.trim().take(40).ifBlank { "Digital Creator" },
+                isPrimary = false
+            )
+            repository.upsertCreatorProfileSlot(currentUserId, newSlot).onSuccess {
+                _snackbarEvents.tryEmit("Created profile @$cleanHandle! Tap Switch to enter it.")
+            }.onFailure {
+                _snackbarEvents.tryEmit("Could not create profile. Please try again.")
+            }
+        }
+    }
+
+    fun switchCreatorProfile(targetProfileId: String) {
+        val current = currentProfile() ?: return
+        val currentSlotId = current.activeProfileId.ifBlank { "primary" }
+        if (targetProfileId == currentSlotId) return
+        val target = creatorProfiles.value.firstOrNull { it.id == targetProfileId } ?: return
+
+        viewModelScope.launch {
+            // Save active profile state back into its own slot before loading target slot
+            repository.upsertCreatorProfileSlot(
+                currentUserId,
+                current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == "primary")
+            )
+            val switchRes = repository.updateProfileCustomization(
+                userId = currentUserId,
+                fields = mapOf(
+                    "activeProfileId" to target.id,
+                    "username" to target.username,
+                    "displayName" to target.displayName,
+                    "bio" to target.bio,
+                    "website" to target.website,
+                    "category" to target.category,
+                    "avatarPreset" to target.avatarPreset,
+                    "coverBannerPreset" to target.coverBannerPreset,
+                    "profileTheme" to target.profileTheme,
+                    "profileLayout" to target.profileLayout,
+                    "privateAccount" to target.privateAccount,
+                    "interests" to target.interests,
+                    "contentPreferences" to target.contentPreferences,
+                    "verifiedBadge" to target.verifiedBadge
+                )
+            )
+            if (switchRes.isSuccess) {
+                repository.updateGameplayStats(
+                    userId = currentUserId,
+                    fields = mapOf(
+                        "followerCount" to target.followerCount,
+                        "followingCount" to target.followingCount,
+                        "coins" to target.coins,
+                        "reputation" to target.reputation,
+                        "totalLikes" to target.totalLikes,
+                        "totalComments" to target.totalComments,
+                        "totalShares" to target.totalShares,
+                        "totalReach" to target.totalReach,
+                        "creatorBadgeTier" to target.creatorBadgeTier
+                    )
+                )
+                _snackbarEvents.tryEmit("Switched to @${target.username}")
+            } else {
+                _snackbarEvents.tryEmit("Could not switch profiles right now.")
+            }
+        }
+    }
+
+    fun deleteSingleCreatorProfile(profileId: String) {
+        val current = currentProfile() ?: return
+        val slots = creatorProfiles.value
+        if (slots.size <= 1) {
+            _snackbarEvents.tryEmit("You have only 1 profile. Use Delete Entire Account to erase your FameGram account.")
+            return
+        }
+        viewModelScope.launch {
+            val currentSlotId = current.activeProfileId.ifBlank { "primary" }
+            if (profileId == currentSlotId) {
+                val fallback = slots.firstOrNull { it.id != profileId } ?: return@launch
+                switchCreatorProfile(fallback.id)
+            }
+            repository.deleteCreatorProfileSlot(currentUserId, profileId).onSuccess {
+                _snackbarEvents.tryEmit("Profile deleted. Your FameGram account and subscription remain active.")
+            }.onFailure {
+                _snackbarEvents.tryEmit("Could not delete profile.")
+            }
+        }
+    }
+
+    fun deleteAccountAndData(
+        localFilesDir: File? = null,
+        onDeleted: () -> Unit
+    ) {
         if (_isDeletingAccount.value) return
         viewModelScope.launch {
             _isDeletingAccount.value = true
             try {
+                activeAiJobs.values.forEach { it.cancel() }
+                activeAiJobs.clear()
+                _aiChatStatesByContact.value = emptyMap()
+                _localOnboardingOverride.value = null
+
+                // Check active subscription strictly for transparent Play Billing notice (never email-only grant!)
+                val activePlanLabel = repository.getActiveSubscriptionNoticeBeforeDelete(currentUserId)
+
+                // Permanently wipe the entire Firestore account, profiles, FCM tokens & all subcollections
                 val dataRes = repository.deleteAllUserData(currentUserId)
                 if (dataRes.isFailure) {
-                    _snackbarEvents.tryEmit("Could not delete cloud data. Please check your connection and try again.")
+                    _snackbarEvents.tryEmit("Could not delete account right now. Please check your connection and try again.")
                     return@launch
                 }
-                try {
-                    Firebase.auth.currentUser?.delete()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Auth delete requires recent login; cloud data already erased.", e)
+
+                // Wipe app-private creator media, voice notes & captured clips from device
+                if (localFilesDir != null) {
+                    listOf("creator_media", "voice_notes", "captured_media").forEach { dirName ->
+                        runCatching { File(localFilesDir, dirName).deleteRecursively() }
+                    }
                 }
-                _snackbarEvents.tryEmit("Account data deleted.")
+
+                // Permanently delete Firebase Auth user (reauthentication performed prior to this call)
+                try {
+                    Firebase.auth.currentUser?.delete()?.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Auth delete requires recent login; cloud account already erased.", e)
+                }
+
+                val toastMsg = if (activePlanLabel != null) {
+                    "Account deleted. Manage billing in Google Play, or tap Restore Purchases on a new account to verify Play ownership."
+                } else {
+                    "Account deleted permanently. Restarting FameGram from zero..."
+                }
+                _snackbarEvents.tryEmit(toastMsg)
                 onDeleted()
             } finally {
                 _isDeletingAccount.value = false
@@ -1973,6 +2652,330 @@ class GameViewModel(
         }
     }
 
+    // --- PROMOTE POSTS & REELS (PHASE 2: OWNER-ONLY, ORGANIC DISCOVERY BOOST) ---
+
+    fun launchPromotion(
+        post: CreatorPost,
+        plan: PromotionPlan,
+        customCostOverride: Long? = null,
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val profile = currentProfile() ?: return
+        if (_isLaunchingPromotion.value) return
+        val cost = customCostOverride?.coerceAtLeast(1L) ?: plan.defaultCoins
+        if (post.userId.isNotBlank() && post.userId != currentUserId) {
+            val msg = "You can only promote your own posts or reels."
+            _snackbarEvents.tryEmit(msg)
+            onComplete(false, msg)
+            return
+        }
+        val validationError = PromotionAndWalletEngine.validatePromotionLaunch(
+            ownerUserId = currentUserId,
+            contentOwnerUserId = post.userId.ifBlank { currentUserId },
+            contentId = post.id,
+            plan = plan,
+            costCoins = cost,
+            currentCoins = profile.coins,
+            existingCampaigns = promotions.value
+        )
+        if (validationError != null) {
+            _snackbarEvents.tryEmit(validationError)
+            onComplete(false, validationError)
+            return
+        }
+        viewModelScope.launch {
+            _isLaunchingPromotion.value = true
+            try {
+                val nowMs = System.currentTimeMillis()
+                val preview = PromotionAndWalletEngine.buildPreview(
+                    post = post,
+                    plan = plan,
+                    followerCount = profile.followerCount,
+                    customCost = cost
+                )
+                val idempotencyKey = PromotionAndWalletEngine.generateIdempotencyKey(
+                    userId = currentUserId,
+                    contentId = post.id,
+                    plan = plan,
+                    nowMs = nowMs
+                )
+                val campaign = PromotionCampaign(
+                    userId = currentUserId,
+                    contentId = post.id,
+                    contentType = post.mediaType.ifBlank { "PHOTO" },
+                    contentCaption = post.caption.take(120),
+                    contentMediaKey = post.mediaKey.ifBlank { "preset_lifestyle" },
+                    planId = plan.id,
+                    coinsSpent = cost,
+                    durationHours = plan.durationHours,
+                    discoveryMultiplier = plan.discoveryMultiplier,
+                    estimatedReachMin = preview.estimatedReachMin,
+                    estimatedReachMax = preview.estimatedReachMax,
+                    status = "ACTIVE",
+                    idempotencyKey = idempotencyKey,
+                    startedAtEpochMs = nowMs,
+                    endsAtEpochMs = nowMs + plan.durationHours * 3_600_000L,
+                    lastTickEpochMs = nowMs
+                )
+                val res = repository.launchPromotionAtomic(currentUserId, campaign)
+                res.onSuccess {
+                    emitInAppAndPersistNotification(
+                        type = "PROMOTION",
+                        title = "${plan.label} Active (${plan.durationHours}h)",
+                        actorHandle = "famegram",
+                        message = "Your ${post.mediaType.lowercase()} is now receiving boosted discovery exposure for ${plan.durationHours}h.",
+                        relatedPostId = post.id,
+                        deepLinkDestination = "wallet"
+                    )
+                    val msg = "${plan.label} started (-$cost coins). Organic reach will build over ${plan.durationHours}h."
+                    _snackbarEvents.tryEmit(msg)
+                    onComplete(true, msg)
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Could not launch promotion right now."
+                    _snackbarEvents.tryEmit(msg)
+                    onComplete(false, msg)
+                }
+            } finally {
+                _isLaunchingPromotion.value = false
+            }
+        }
+    }
+
+    private suspend fun tickActivePromotions(
+        profile: PlayerProfile,
+        nowMs: Long,
+        forcedAdvanceMs: Long
+    ) {
+        val activeCampaigns = promotions.value.filter { it.status == "ACTIVE" }
+        if (activeCampaigns.isEmpty()) return
+        val postsById = posts.value.associateBy { it.id }
+
+        activeCampaigns.forEach { campaign ->
+            val targetPost = postsById[campaign.contentId] ?: return@forEach
+            val effectiveNow = if (forcedAdvanceMs > 0L) nowMs + forcedAdvanceMs else nowMs
+            val delta = PromotionAndWalletEngine.computeCampaignTick(
+                campaign = campaign,
+                post = targetPost,
+                followerCount = profile.followerCount,
+                nowMs = effectiveNow
+            )
+            val promoUpdates = mutableMapOf<String, Any>(
+                "lastTickEpochMs" to delta.newLastTickEpochMs
+            )
+            if (delta.impressionsDelta > 0L) promoUpdates["impressions"] = FieldValue.increment(delta.impressionsDelta)
+            if (delta.reachDelta > 0L) promoUpdates["reach"] = FieldValue.increment(delta.reachDelta)
+            if (delta.playsDelta > 0L) promoUpdates["plays"] = FieldValue.increment(delta.playsDelta)
+            if (delta.likesDelta > 0L) promoUpdates["likes"] = FieldValue.increment(delta.likesDelta)
+            if (delta.commentsDelta > 0L) promoUpdates["comments"] = FieldValue.increment(delta.commentsDelta)
+            if (delta.sharesDelta > 0L) promoUpdates["shares"] = FieldValue.increment(delta.sharesDelta)
+            if (delta.savesDelta > 0L) promoUpdates["saves"] = FieldValue.increment(delta.savesDelta)
+            if (delta.profileVisitsDelta > 0L) promoUpdates["profileVisits"] = FieldValue.increment(delta.profileVisitsDelta)
+            if (delta.followsDelta > 0L) promoUpdates["followsAttributed"] = FieldValue.increment(delta.followsDelta)
+            if (delta.completedNow) promoUpdates["status"] = "COMPLETED"
+
+            if (promoUpdates.size > 1 || delta.completedNow) {
+                repository.updatePromotionMetrics(currentUserId, campaign.id, promoUpdates)
+            }
+
+            // Apply organic promoted engagement to the underlying post & profile
+            val postUpdates = mutableMapOf<String, Any>()
+            if (delta.reachDelta > 0L) postUpdates["viewsCount"] = FieldValue.increment(delta.reachDelta)
+            if (delta.likesDelta > 0L) postUpdates["likesCount"] = FieldValue.increment(delta.likesDelta)
+            if (delta.commentsDelta > 0L) postUpdates["commentsCount"] = FieldValue.increment(delta.commentsDelta)
+            if (delta.sharesDelta > 0L) postUpdates["sharesCount"] = FieldValue.increment(delta.sharesDelta)
+            if (delta.savesDelta > 0L) postUpdates["savesCount"] = FieldValue.increment(delta.savesDelta)
+            if (postUpdates.isNotEmpty()) {
+                repository.updatePostInteraction(currentUserId, targetPost.id, postUpdates)
+            }
+
+            val pUpdates = mutableMapOf<String, Any>()
+            if (delta.reachDelta > 0L) pUpdates["totalReach"] = FieldValue.increment(delta.reachDelta)
+            if (delta.likesDelta > 0L) pUpdates["totalLikes"] = FieldValue.increment(delta.likesDelta)
+            if (delta.commentsDelta > 0L) pUpdates["totalComments"] = FieldValue.increment(delta.commentsDelta)
+            if (delta.sharesDelta > 0L) pUpdates["totalShares"] = FieldValue.increment(delta.sharesDelta)
+            if (delta.followsDelta > 0L) pUpdates["followerCount"] = FieldValue.increment(delta.followsDelta)
+            if (pUpdates.isNotEmpty()) {
+                repository.updateGameplayStats(currentUserId, pUpdates)
+            }
+
+            if (delta.completedNow) {
+                emitInAppAndPersistNotification(
+                    type = "PROMOTION",
+                    title = "Promotion Completed",
+                    actorHandle = "famegram",
+                    message = "Your ${campaign.planId.lowercase()} boost finished with ${formatCompactCount(campaign.reach + delta.reachDelta)} reach and ${formatCompactCount(campaign.followsAttributed + delta.followsDelta)} new followers.",
+                    relatedPostId = campaign.contentId,
+                    deepLinkDestination = "wallet",
+                    eventId = "promo_done_${campaign.id}"
+                )
+            }
+        }
+    }
+
+    // --- DISCOVERY FEEDBACK & GLOBAL SEARCH HISTORY ---
+
+    fun markContentNotInterested(contentId: String) {
+        val profile = currentProfile() ?: return
+        if (contentId.isBlank()) return
+        viewModelScope.launch {
+            val updated = (profile.notInterestedIds + contentId).distinct().takeLast(120)
+            repository.updateSafetyAndSavedState(
+                userId = currentUserId,
+                fields = mapOf("notInterestedIds" to updated)
+            )
+            _snackbarEvents.tryEmit("Got it — we'll show less like that in your feed.")
+        }
+    }
+
+    fun saveRecentSearch(query: String) {
+        val profile = currentProfile() ?: return
+        val clean = query.trim().take(60)
+        if (clean.length < 2) return
+        viewModelScope.launch {
+            val updated = (listOf(clean) + profile.recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(15)
+            repository.updateSafetyAndSavedState(
+                userId = currentUserId,
+                fields = mapOf("recentSearches" to updated)
+            )
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch {
+            repository.updateSafetyAndSavedState(
+                userId = currentUserId,
+                fields = mapOf("recentSearches" to emptyList<String>())
+            )
+            _snackbarEvents.tryEmit("Search history cleared.")
+        }
+    }
+
+    // --- COMMUNITIES (PHASE 9) ---
+
+    fun openCommunity(communityId: String) {
+        _activeCommunityId.value = communityId
+    }
+
+    fun createCommunity(
+        name: String,
+        description: String,
+        category: String,
+        coverPreset: String,
+        isPrivate: Boolean,
+        rules: List<String>,
+        onCreated: (String) -> Unit = {}
+    ) {
+        val profile = currentProfile() ?: return
+        val repo = communityRepository
+        if (repo == null) {
+            _snackbarEvents.tryEmit("Communities service unavailable right now.")
+            return
+        }
+        viewModelScope.launch {
+            repo.createCommunity(
+                name = name,
+                description = description,
+                category = category,
+                coverMediaKey = coverPreset,
+                visibility = if (isPrivate) "PRIVATE" else "PUBLIC",
+                rules = rules.joinToString("\n"),
+                ownerHandle = profile.username.ifBlank { profile.displayName },
+                interestTags = (listOf(category) + profile.interests).distinct().take(6)
+            ).onSuccess { cid ->
+                val nextJoined = (profile.joinedCommunityIds + cid).distinct().take(60)
+                repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
+                _snackbarEvents.tryEmit("Community \"$name\" created!")
+                onCreated(cid)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not create community.")
+            }
+        }
+    }
+
+    fun toggleJoinCommunity(community: Community) {
+        val profile = currentProfile() ?: return
+        val isJoined = community.id in profile.joinedCommunityIds || currentUserId in community.memberIds
+        val joining = !isJoined
+        viewModelScope.launch {
+            communityRepository?.joinOrLeaveCommunity(community, currentlyJoined = isJoined)
+            val nextJoined = if (joining) {
+                (profile.joinedCommunityIds + community.id).distinct().take(60)
+            } else {
+                profile.joinedCommunityIds - community.id
+            }
+            repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
+            _snackbarEvents.tryEmit(if (joining) "Joined ${community.name}!" else "Left ${community.name}")
+        }
+    }
+
+    fun publishCommunityPost(
+        communityId: String,
+        postType: String,
+        text: String,
+        mediaKey: String = "",
+        pollQuestion: String = "",
+        pollOptions: List<String> = emptyList(),
+        eventTitle: String = "",
+        eventDateLabel: String = ""
+    ) {
+        val profile = currentProfile() ?: return
+        val repo = communityRepository ?: return
+        val community = communities.value.firstOrNull { it.id == communityId } ?: return
+        val effectiveText = if (postType == "EVENT" && eventTitle.isNotBlank()) {
+            if (text.isBlank()) eventTitle else "$eventTitle\n$text"
+        } else text
+        val role = community.roleFor(currentUserId)?.id ?: "MEMBER"
+        viewModelScope.launch {
+            repo.publishCommunityPost(
+                community = community,
+                authorHandle = profile.username,
+                authorDisplayName = profile.displayName.ifBlank { profile.username },
+                authorRole = role,
+                postType = postType,
+                text = effectiveText,
+                mediaKey = mediaKey,
+                mediaType = if (mediaKey.isNotBlank()) "PHOTO" else "NONE",
+                pollQuestion = pollQuestion,
+                pollOptions = pollOptions,
+                eventTimeLabel = eventDateLabel
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Published to community!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not post to community.")
+            }
+        }
+    }
+
+    fun toggleLikeCommunityPost(communityId: String, postId: String, @Suppress("UNUSED_PARAMETER") currentlyLiked: Boolean) {
+        val post = activeCommunityPosts.value.firstOrNull { it.id == postId } ?: return
+        viewModelScope.launch {
+            communityRepository?.toggleLikeCommunityPost(communityId, post)
+        }
+    }
+
+    fun commentOnCommunityPost(communityId: String, postId: String, commentText: String) {
+        val profile = currentProfile() ?: return
+        if (commentText.isBlank()) return
+        val post = activeCommunityPosts.value.firstOrNull { it.id == postId } ?: return
+        viewModelScope.launch {
+            communityRepository?.addCommentToCommunityPost(communityId, post, profile.username, commentText)
+        }
+    }
+
+    fun voteCommunityPoll(communityId: String, post: CommunityPost, optionIndex: Int) {
+        viewModelScope.launch {
+            communityRepository?.voteCommunityPoll(communityId, post, optionIndex)
+        }
+    }
+
+    fun reportOrHideCommunityPost(communityId: String, postId: String, hideForModeration: Boolean) {
+        val post = activeCommunityPosts.value.firstOrNull { it.id == postId } ?: return
+        viewModelScope.launch {
+            communityRepository?.reportOrHideCommunityPost(communityId, post, hideForModeration)
+            _snackbarEvents.tryEmit(if (hideForModeration) "Post hidden by moderator." else "Community post reported for review.")
+        }
+    }
+
     // --- PROFILE CUSTOMIZATION & SETTINGS ---
 
     fun saveProfileCustomization(
@@ -1985,7 +2988,8 @@ class GameViewModel(
         profileTheme: String,
         profileLayout: String,
         verifiedBadge: Boolean,
-        coverBannerPreset: String? = null
+        coverBannerPreset: String? = null,
+        coverOffsetY: Double? = null
     ) {
         val cleanHandle = username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "")
         if (cleanHandle.length < 3 || cleanHandle.length > 30) {
@@ -2011,6 +3015,9 @@ class GameViewModel(
             )
             if (coverBannerPreset != null) {
                 fields["coverBannerPreset"] = coverBannerPreset.take(300)
+            }
+            if (coverOffsetY != null) {
+                fields["coverOffsetY"] = coverOffsetY.coerceIn(0.0, 1.0)
             }
             val res = repository.updateProfileCustomization(
                 userId = currentUserId,

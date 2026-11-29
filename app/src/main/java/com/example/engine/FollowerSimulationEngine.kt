@@ -32,7 +32,6 @@ data class StoryEngagementSimulation(
 object FollowerSimulationEngine {
 
     const val COINS_PER_FOLLOWER: Long = 2L
-    private const val UNLIMITED_SANDBOX_SECRET = "wasted"
 
     private val FIRST_NAMES = listOf(
         "Arjun", "Riya", "Karan", "Isha", "Rohan", "Ananya", "Kabir", "Meera",
@@ -114,9 +113,11 @@ object FollowerSimulationEngine {
         "You never miss with these stories!"
     )
 
-    fun validateSandboxCode(input: String): Boolean {
-        return input.trim().equals(UNLIMITED_SANDBOX_SECRET, ignoreCase = true)
-    }
+    /**
+     * Deprecated legacy client-side sandbox secret check.
+     * Production sandbox entitlements are granted ONLY via Google Play Billing or server-verified flows.
+     */
+    fun validateSandboxCode(@Suppress("UNUSED_PARAMETER") input: String): Boolean = false
 
     fun calculateFollowerPurchase(
         currentFollowers: Long,

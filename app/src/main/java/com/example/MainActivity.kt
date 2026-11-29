@@ -65,10 +65,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,14 +90,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.billing.BillingUiState
 import com.example.billing.PlayBillingManager
 import com.example.core.configureAppCheck
 import com.example.core.formatRelativeTime
+import com.example.data.AdminRepository
 import com.example.data.AiChatRepository
+import com.example.data.CommunityRepository
 import com.example.data.GameRepository
+import com.example.data.GuestMigrationDecision
+import com.example.data.GuestMigrationPlanner
+import com.example.data.GuestSessionData
+import com.example.data.GuestSessionManager
 import com.example.data.RealtimeSocialRepository
+import com.example.engine.AdminSecurityEngine
 import com.example.engine.CelebrityCatalog
+import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.model.AppFeatureKey
+import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
+import com.example.model.PlayerProfile
 import com.example.model.UiState
 import com.example.notifications.AppVisibilityTracker
 import com.example.notifications.DeepLinkPayload
@@ -103,6 +117,7 @@ import com.example.notifications.InAppNotificationBus
 import com.example.notifications.NotificationChannels
 import com.example.notifications.WorldSyncWorker
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.reauthenticateCurrentGoogleUser
 import com.example.ui.auth.signOutWithCleanup
 import com.example.ui.components.CreateMenuOption
 import com.example.ui.components.FeedSkeletonLoadingView
@@ -111,33 +126,47 @@ import com.example.ui.components.MilestoneCelebrationDialog
 import com.example.ui.components.ModernCreateMenuSheet
 import com.example.ui.components.PremiumUnlockedCelebrationDialog
 import com.example.ui.components.SandboxUnlockedDialog
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AnimatedBrandIntroScreen
 import com.example.ui.screens.CallHistoryScreen
+import com.example.ui.screens.CoinWalletAndPromotionsScreen
 import com.example.ui.screens.CollaborationsAndEventsScreen
+import com.example.ui.screens.CommunitiesHubScreen
+import com.example.ui.screens.CommunityDetailScreen
 import com.example.ui.screens.CreateContentScreen
 import com.example.ui.screens.CreatorDashboardScreen
 import com.example.ui.screens.DirectMessageRoomScreen
 import com.example.ui.screens.DirectMessagesInboxScreen
 import com.example.ui.screens.EditProfileAndPreviewScreen
 import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.FeatureUnavailableGateScreen
 import com.example.ui.screens.FollowersAndFollowingScreen
 import com.example.ui.screens.GoLiveScreen
 import com.example.ui.screens.GroupChatRoomScreen
+import com.example.ui.screens.GuestModeFameGramApp
 import com.example.ui.screens.HomeFeedScreen
 import com.example.ui.screens.InteractiveStoryViewerScreen
 import com.example.ui.screens.LiveCallScreen
+import com.example.ui.screens.ManageProfilesScreen
 import com.example.ui.screens.NotificationSettingsScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PersonaProfileScreen
+import com.example.ui.screens.PremiumIntroPopup
 import com.example.ui.screens.PremiumMembershipScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.PromoteContentBottomSheet
 import com.example.ui.screens.QuotaLimitDialog
 import com.example.ui.screens.ReelsScreen
+import com.example.ui.screens.SandboxMembershipScreen
 import com.example.ui.screens.SettingsAndSandboxScreen
 import com.example.ui.screens.StoryAccountDeck
 import com.example.ui.screens.StorySegmentItem
 import com.example.ui.screens.TasksAndRewardsScreen
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.FameGramTheme
+import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.GameViewModel
 import com.example.viewmodel.RealtimeSocialViewModel
 import com.google.firebase.Firebase
@@ -149,6 +178,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val _pendingDeepLink = MutableStateFlow<String?>(null)
@@ -219,7 +249,13 @@ private sealed interface AppDestination {
     data object Dashboard : AppDestination
     data object Tasks : AppDestination
     data object Settings : AppDestination
+    data object Sandbox : AppDestination
     data object Premium : AppDestination
+    data object ManageProfiles : AppDestination
+    data object AdminDashboard : AppDestination
+    data object CoinWallet : AppDestination
+    data object Communities : AppDestination
+    data class CommunityDetail(val communityId: String) : AppDestination
     data class Followers(val initialTab: Int) : AppDestination
     data class PersonaProfile(val personaId: String) : AppDestination
     data class EditProfile(val startPreview: Boolean) : AppDestination
@@ -232,6 +268,13 @@ private fun AppRoot(
     pendingDeepLinkFlow: StateFlow<String?>,
     onDeepLinkConsumed: () -> Unit
 ) {
+    val context = LocalContext.current
+    val guestManager = remember(context) { GuestSessionManager(context) }
+    val guestSession by guestManager.session.collectAsStateWithLifecycle()
+
+    var showBrandIntro by remember { mutableStateOf(true) }
+    var restartNonce by remember { mutableStateOf(0) }
+    var skipAutoSignIn by remember { mutableStateOf(false) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -242,22 +285,67 @@ private fun AppRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser == null) {
-        FameGramTheme(darkTheme = true) {
-            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-        }
-    } else {
-        val user = currentUser!!
-        val uid = user.uid
-        // Key composition and ViewModel by uid so sign-out / account switch cleanly resets listeners
-        key(uid) {
-            AuthenticatedFameGramApp(
-                currentUserId = uid,
-                userDisplayName = user.displayName ?: "New Creator",
-                userEmail = user.email ?: "creator@famegram.app",
-                pendingDeepLinkFlow = pendingDeepLinkFlow,
-                onDeepLinkConsumed = onDeepLinkConsumed
+    key(restartNonce) {
+        if (showBrandIntro) {
+            FameGramTheme(darkTheme = true) {
+                AnimatedBrandIntroScreen(
+                    onFinished = { showBrandIntro = false }
+                )
+            }
+        } else if (currentUser == null && guestSession.active) {
+            GuestModeFameGramApp(
+                guestSession = guestSession,
+                guestManager = guestManager,
+                onRequestLinkGoogleAccount = {
+                    // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
+                    guestManager.deactivateKeepingData()
+                    skipAutoSignIn = true
+                },
+                onExitGuestToSignIn = {
+                    guestManager.deactivateKeepingData()
+                    skipAutoSignIn = true
+                }
             )
+        } else if (currentUser == null) {
+            FameGramTheme(darkTheme = true) {
+                AuthScreen(
+                    skipAutoSignIn = skipAutoSignIn,
+                    onAuthSuccess = {
+                        skipAutoSignIn = false
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onContinueAsGuest = {
+                        guestManager.startOrResumeGuestSession()
+                    }
+                )
+            }
+        } else {
+            val user = currentUser!!
+            val uid = user.uid
+            val pendingGuestMigration = if (guestSession.guestId.isNotBlank()) guestSession else null
+            // Key composition and ViewModel by uid + restartNonce so surrender / account switch cleanly resets everything
+            key(uid, restartNonce) {
+                AuthenticatedFameGramApp(
+                    currentUserId = uid,
+                    userDisplayName = user.displayName ?: "New Creator",
+                    userEmail = user.email ?: "creator@famegram.app",
+                    pendingDeepLinkFlow = pendingDeepLinkFlow,
+                    onDeepLinkConsumed = onDeepLinkConsumed,
+                    pendingGuestSession = pendingGuestMigration,
+                    onClearGuestSession = { guestManager.clearGuestSession() },
+                    onSignedOutOrSwitchedAccount = {
+                        skipAutoSignIn = true
+                        currentUser = null
+                    },
+                    onRestartGameAfterSurrender = {
+                        guestManager.clearGuestSession()
+                        skipAutoSignIn = true
+                        currentUser = null
+                        showBrandIntro = true
+                        restartNonce += 1
+                    }
+                )
+            }
         }
     }
 }
@@ -268,7 +356,11 @@ private fun AuthenticatedFameGramApp(
     userDisplayName: String,
     userEmail: String,
     pendingDeepLinkFlow: StateFlow<String?>,
-    onDeepLinkConsumed: () -> Unit
+    onDeepLinkConsumed: () -> Unit,
+    pendingGuestSession: GuestSessionData? = null,
+    onClearGuestSession: () -> Unit = {},
+    onSignedOutOrSwitchedAccount: () -> Unit = {},
+    onRestartGameAfterSurrender: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -290,7 +382,9 @@ private fun AuthenticatedFameGramApp(
                     aiChatRepository = AiChatRepository(),
                     currentUserId = currentUserId,
                     defaultDisplayName = userDisplayName,
-                    defaultUsername = defaultHandle
+                    defaultUsername = defaultHandle,
+                    userEmail = userEmail,
+                    communityRepository = CommunityRepository(db)
                 )
             }
         }
@@ -314,14 +408,31 @@ private fun AuthenticatedFameGramApp(
         }
     )
 
+    val adminVm: AdminViewModel = viewModel(
+        key = "admin_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                AdminViewModel(
+                    repository = AdminRepository(db),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
     val billingManager = remember(context, viewModel) {
         PlayBillingManager(
             context = context,
-            onSubscriptionTokenReadyForServerVerification = { _, token, autoRenewing ->
-                viewModel.submitPendingMonthlySubscription(token, autoRenewing)
+            onTierSubscriptionTokenReadyForServerVerification = { tier, _, token, autoRenewing ->
+                viewModel.submitPendingTierSubscription(tier, token, autoRenewing)
             },
-            onSandboxTokenReadyForServerVerification = { _, token ->
-                viewModel.submitPendingSandboxPurchase(token)
+            onSandboxMonthlyTokenReadyForServerVerification = { _, token, autoRenewing ->
+                viewModel.submitPendingSandboxMonthlySubscription(token, autoRenewing)
             }
         )
     }
@@ -334,7 +445,7 @@ private fun AuthenticatedFameGramApp(
     LaunchedEffect(currentUserId) {
         FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
             if (!token.isNullOrBlank()) {
-                viewModel.registerFcmToken(token)
+                viewModel.registerFcmToken(token, context)
             }
         }
     }
@@ -376,6 +487,7 @@ private fun AuthenticatedFameGramApp(
     val quotaLimitPrompt by viewModel.quotaLimitPrompt.collectAsStateWithLifecycle()
     val likedDirPosts by viewModel.likedDirectoryPosts.collectAsStateWithLifecycle()
     val savedDirPosts by viewModel.savedDirectoryPosts.collectAsStateWithLifecycle()
+    val moderationAppeals by viewModel.moderationAppeals.collectAsStateWithLifecycle()
     val pendingDeepLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
 
     // v4.0.0 Realtime Social state (Go Live, Voice/Video Calling, Call History, Group Chats)
@@ -386,10 +498,35 @@ private fun AuthenticatedFameGramApp(
     val callHistory by realtimeVm.callHistory.collectAsStateWithLifecycle()
     val groupChats by realtimeVm.groupChats.collectAsStateWithLifecycle()
     val activeGroupMessages by realtimeVm.activeGroupMessages.collectAsStateWithLifecycle()
+    val activeGroupAiState by realtimeVm.activeGroupAiState.collectAsStateWithLifecycle()
+
+    // Phase 3 & 5: Admin remote config, verified admin session, multi-profile slots, wallet, promos & communities
+    val creatorProfiles by viewModel.creatorProfiles.collectAsStateWithLifecycle()
+    val promotions by viewModel.promotions.collectAsStateWithLifecycle()
+    val walletSummary by viewModel.walletSummary.collectAsStateWithLifecycle()
+    val communities by viewModel.communities.collectAsStateWithLifecycle()
+    val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
+    val isLaunchingPromotion by viewModel.isLaunchingPromotion.collectAsStateWithLifecycle()
+    val globalAdminConfig by adminVm.globalConfig.collectAsStateWithLifecycle()
+    val adminSession by adminVm.adminSession.collectAsStateWithLifecycle()
+    val isAdminSessionActive by adminVm.isAdminSessionActive.collectAsStateWithLifecycle()
+    val adminUsers by adminVm.users.collectAsStateWithLifecycle()
+    val adminAuditLogs by adminVm.auditLogs.collectAsStateWithLifecycle()
+    val adminTeamMembers by adminVm.teamMembers.collectAsStateWithLifecycle()
+    val adminAnnouncements by adminVm.announcements.collectAsStateWithLifecycle()
+    val adminNotifDiagnostics by adminVm.notificationDiagnostics.collectAsStateWithLifecycle()
+    val adminActiveUserTokens by adminVm.activeUserTokens.collectAsStateWithLifecycle()
+    val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
 
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
     var showCreateMenu by remember { mutableStateOf(false) }
+    var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
+    var promoteTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var dismissedNotifOnboardingThisSession by remember { mutableStateOf(false) }
+    var introPopupHandledThisSession by remember { mutableStateOf(false) }
+    var promoBannerDismissedThisSession by remember { mutableStateOf(false) }
+    var guestConflictCloudProfile by remember { mutableStateOf<PlayerProfile?>(null) }
+    var guestMigrationChecked by remember { mutableStateOf(false) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -398,7 +535,7 @@ private fun AuthenticatedFameGramApp(
         dismissedNotifOnboardingThisSession = true
     }
 
-    val isDarkTheme = (profileState as? UiState.Success)?.data?.darkMode ?: true
+    val isDarkTheme = (profileState as? UiState.Success)?.data?.darkMode ?: globalAdminConfig.defaultDarkTheme
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -410,6 +547,33 @@ private fun AuthenticatedFameGramApp(
     LaunchedEffect(Unit) {
         realtimeVm.events.collect { msg ->
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        adminVm.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Phase 2: Safe non-destructive Guest -> Google account migration check
+    LaunchedEffect(pendingGuestSession, profileState) {
+        if (pendingGuestSession != null && !guestMigrationChecked && profileState is UiState.Success) {
+            guestMigrationChecked = true
+            val cloudProfile = (profileState as UiState.Success<PlayerProfile>).data
+            if (!cloudProfile.onboardingCompleted && cloudProfile.followerCount == 0L) {
+                // Brand new Google account -> migrate Guest profile seamlessly
+                val fields = GuestMigrationPlanner.buildMigrationFields(
+                    guest = pendingGuestSession,
+                    existingCloudProfile = null,
+                    decision = GuestMigrationDecision.CREATE_NEW_CLOUD_FROM_GUEST
+                )
+                viewModel.applyGuestMigrationFields(fields)
+                onClearGuestSession()
+            } else {
+                // Existing cloud account -> ask user safely before modifying anything
+                guestConflictCloudProfile = cloudProfile
+            }
         }
     }
 
@@ -462,6 +626,14 @@ private fun AuthenticatedFameGramApp(
             clean == "home" -> navigateTo(AppDestination.Main(MainTab.HOME))
             clean == "followers" -> navigateTo(AppDestination.Followers(0))
             clean == "premium" -> navigateTo(AppDestination.Premium)
+            clean == "sandbox" -> navigateTo(AppDestination.Sandbox)
+            clean == "wallet" || clean == "promotions" -> navigateTo(AppDestination.CoinWallet)
+            clean == "communities" -> navigateTo(AppDestination.Communities)
+            clean.startsWith("community:") -> {
+                val cid = clean.removePrefix("community:")
+                viewModel.openCommunity(cid)
+                navigateTo(AppDestination.CommunityDetail(cid))
+            }
             clean == "settings" -> navigateTo(AppDestination.Settings)
             clean == "notification_settings" -> navigateTo(AppDestination.NotificationSettings)
             else -> navigateTo(AppDestination.Notifications)
@@ -520,7 +692,9 @@ private fun AuthenticatedFameGramApp(
                                 }
                                 Button(
                                     onClick = {
-                                        signOutWithCleanup(credentialManager, scope)
+                                        signOutWithCleanup(credentialManager, scope) {
+                                            onSignedOutOrSwitchedAccount()
+                                        }
                                     }
                                 ) {
                                     Text("Sign Out")
@@ -531,10 +705,62 @@ private fun AuthenticatedFameGramApp(
                 }
                 is UiState.Success -> {
                     val profile = pState.data
+                    if (profile.accountSuspended) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Text("Account Suspended", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = BrandCoral)
+                                Text(
+                                    text = profile.suspensionReason.ifBlank { "This FameGram account has been suspended by an administrator." },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        signOutWithCleanup(credentialManager, scope) {
+                                            onSignedOutOrSwitchedAccount()
+                                        }
+                                    }
+                                ) {
+                                    Text("Sign Out / Switch Account")
+                                }
+                            }
+                        }
+                    } else if (!profile.onboardingCompleted) {
+                        OnboardingScreen(
+                            profile = profile,
+                            onSaveStep = { step, displayName, username, dobIso, gender, country, bio, interests, contentPrefs, avatarKey, privateAccount, completed ->
+                                viewModel.saveOnboardingProgress(
+                                    step = step.toLong(),
+                                    displayName = displayName,
+                                    username = username,
+                                    dateOfBirth = dobIso,
+                                    genderOptional = gender,
+                                    countryRegion = country,
+                                    bio = bio,
+                                    avatarPreset = avatarKey,
+                                    privateAccount = privateAccount,
+                                    interests = interests,
+                                    contentPreferences = contentPrefs,
+                                    completed = completed
+                                )
+                            }
+                        )
+                    } else {
                     val showMainChrome = currentDest is AppDestination.Main
                     val activeTab = (currentDest as? AppDestination.Main)?.tab ?: MainTab.HOME
                     val unreadNotifCount = notifications.count { !it.readFlag }
                     val unreadDmCount = chatThreads.sumOf { it.unreadCount.toInt() }
+                    val hasActivePremium = QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
+                    val shouldShowCompactPromoBanner = !hasActivePremium &&
+                        !promoBannerDismissedThisSession &&
+                        profile.premiumPromoDismissedCount in 1L..4L &&
+                        (System.currentTimeMillis() - profile.premiumPromoLastShownEpochMs) >= 86_400_000L &&
+                        activeCall == null &&
+                        !activeLive.isLive
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val useRail = maxWidth >= 700.dp
@@ -644,22 +870,50 @@ private fun AuthenticatedFameGramApp(
                                                     onBlockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
                                                     liveSessions = liveSessions,
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
+                                                    showPremiumPromoBanner = shouldShowCompactPromoBanner,
+                                                    onDismissPremiumPromoBanner = {
+                                                        promoBannerDismissedThisSession = true
+                                                        viewModel.recordPremiumPromoDismissed()
+                                                    },
                                                     onEditOwnPost = { postId, cap, loc, alt, aud, hideComments ->
                                                         realtimeVm.editOwnPost(postId, cap, loc, alt, aud, hideComments)
-                                                    }
+                                                    },
+                                                    activePromotedPostIds = promotions.filter { it.status == "ACTIVE" }.map { it.contentId }.toSet(),
+                                                    onPromoteOwnPost = { promoteTargetPost = it },
+                                                    onNotInterested = { viewModel.markContentNotInterested(it) },
+                                                    onOpenCoinWallet = { navigateTo(AppDestination.CoinWallet) },
+                                                    onOpenCommunities = { navigateTo(AppDestination.Communities) }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
                                                     profile = profile,
                                                     posts = posts,
                                                     liveSessions = liveSessions,
+                                                    communities = communities,
                                                     onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
                                                     onToggleFollowPersona = { viewModel.toggleFollowPersona(it) },
                                                     onMessagePersona = { persona ->
                                                         viewModel.openChat(persona)
                                                         navigateTo(AppDestination.ChatRoom(persona.id))
                                                     },
-                                                    onOpenGoLive = { navigateTo(AppDestination.GoLive) }
+                                                    onOpenGoLive = { navigateTo(AppDestination.GoLive) },
+                                                    onOpenCommunity = { cid ->
+                                                        viewModel.openCommunity(cid)
+                                                        navigateTo(AppDestination.CommunityDetail(cid))
+                                                    },
+                                                    onOpenCommunitiesHub = { navigateTo(AppDestination.Communities) },
+                                                    onOpenReels = { navigateTo(AppDestination.Main(MainTab.REELS)) },
+                                                    onSaveRecentSearch = { viewModel.saveRecentSearch(it) },
+                                                    onClearRecentSearches = { viewModel.clearRecentSearches() },
+                                                    onUpdateDiscoveryPreferences = { creatorPref, tags, boostCelebs, boostNew ->
+                                                        viewModel.updateDiscoveryPreferences(
+                                                            creatorPreference = creatorPref,
+                                                            priorityTags = tags,
+                                                            prioritizeCelebrities = boostCelebs,
+                                                            prioritizeNewCreators = boostNew
+                                                        )
+                                                    },
+                                                    onOpenPremium = { navigateTo(AppDestination.Premium) }
                                                 )
 
                                                 MainTab.CREATE -> CreateContentScreen(
@@ -716,23 +970,43 @@ private fun AuthenticatedFameGramApp(
                                                     }
                                                 )
 
-                                                MainTab.REELS -> ReelsScreen(
-                                                    profile = profile,
-                                                    posts = posts,
-                                                    likedDirectoryPosts = likedDirPosts,
-                                                    savedDirectoryPosts = savedDirPosts,
-                                                    onCreateReel = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2)) },
-                                                    onLikeOwnReel = { viewModel.toggleLikeOwnPost(it) },
-                                                    onSaveOwnReel = { viewModel.toggleSaveOwnPost(it) },
-                                                    onShareOwnReel = { viewModel.shareOwnPost(it) },
-                                                    onCommentOwnReel = { post, txt -> viewModel.addCommentToOwnPost(post, txt) },
-                                                    onRecordReelWatchStats = { post, secs, pct -> viewModel.recordReelWatchStats(post, secs, pct) },
-                                                    onToggleLikeDirectory = { viewModel.toggleLikeDirectoryPost(it) },
-                                                    onToggleSaveDirectory = { viewModel.toggleSaveDirectoryPost(it) },
-                                                    onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
-                                                    onReportContent = { id, reason -> viewModel.reportContent(id, reason) },
-                                                    onSwitchToFeed = { navigateTo(AppDestination.Main(MainTab.HOME)) }
-                                                )
+                                                MainTab.REELS -> {
+                                                    val reelsAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                        globalAdminConfig, AppFeatureKey.REELS, currentUserId
+                                                    )
+                                                    if (!reelsAccess.isAllowed) {
+                                                        FeatureUnavailableGateScreen(
+                                                            featureTitle = AppFeatureKey.REELS.displayName,
+                                                            stateLabel = reelsAccess.effectiveState.label,
+                                                            message = reelsAccess.bannerMessage,
+                                                            onBack = { navigateTo(AppDestination.Main(MainTab.HOME)) }
+                                                        )
+                                                    } else {
+                                                        ReelsScreen(
+                                                            profile = profile,
+                                                            posts = posts,
+                                                            likedDirectoryPosts = likedDirPosts,
+                                                            savedDirectoryPosts = savedDirPosts,
+                                                            onCreateReel = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2)) },
+                                                            onLikeOwnReel = { viewModel.toggleLikeOwnPost(it) },
+                                                            onSaveOwnReel = { viewModel.toggleSaveOwnPost(it) },
+                                                            onShareOwnReel = { viewModel.shareOwnPost(it) },
+                                                            onCommentOwnReel = { post, txt -> viewModel.addCommentToOwnPost(post, txt) },
+                                                            onRecordReelWatchStats = { post, secs, pct -> viewModel.recordReelWatchStats(post, secs, pct) },
+                                                            onToggleLikeDirectory = { viewModel.toggleLikeDirectoryPost(it) },
+                                                            onToggleSaveDirectory = { viewModel.toggleSaveDirectoryPost(it) },
+                                                            onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
+                                                            onReportContent = { id, reason -> viewModel.reportContent(id, reason) },
+                                                            onSwitchToFeed = { navigateTo(AppDestination.Main(MainTab.HOME)) },
+                                                            initialReelIndex = savedReelIndex,
+                                                            onReelIndexChanged = { savedReelIndex = it },
+                                                            onOpenOwnProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
+                                                            onPromoteOwnReel = { promoteTargetPost = it },
+                                                            onNotInterested = { viewModel.markContentNotInterested(it) },
+                                                            activePromotedPostIds = promotions.filter { it.status == "ACTIVE" }.map { it.contentId }.toSet()
+                                                        )
+                                                    }
+                                                }
 
                                                 MainTab.PROFILE -> ProfileScreen(
                                                     profile = profile,
@@ -748,7 +1022,9 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenStory = { navigateTo(AppDestination.OwnStoryView(it.id)) },
                                                     onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
                                                     onDeletePost = { viewModel.deleteOwnPost(it) },
-                                                    onOpenGoLive = { navigateTo(AppDestination.GoLive) }
+                                                    onOpenGoLive = { navigateTo(AppDestination.GoLive) },
+                                                    onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
+                                                    onPromotePost = { promoteTargetPost = it }
                                                 )
                                             }
                                         }
@@ -778,115 +1054,189 @@ private fun AuthenticatedFameGramApp(
                                         )
 
                                         is AppDestination.ChatRoom -> {
-                                            val persona = CelebrityCatalog.findById(dest.personaId)
-                                                ?: CelebrityCatalog.DIRECTORY.first()
-                                            val thread = chatThreads.firstOrNull { it.contactId == persona.id }
-                                            DirectMessageRoomScreen(
-                                                persona = persona,
-                                                thread = thread,
-                                                messages = activeMessages,
-                                                aiState = aiChatState,
-                                                onBack = { navigateBack() },
-                                                onSendMessage = { msg, type, mediaUri, replyTo, voiceDurationSec ->
-                                                    viewModel.sendAiMessage(
-                                                        persona = persona,
-                                                        rawMessage = msg,
-                                                        messageType = type,
-                                                        mediaUri = mediaUri,
-                                                        replyToText = replyTo,
-                                                        voiceDurationSec = voiceDurationSec
-                                                    )
-                                                },
-                                                onRetryFailed = { msg -> viewModel.sendAiMessage(persona, msg, isRetry = true) },
-                                                onReactMessage = { msgId, emoji -> viewModel.reactToMessage(persona.id, msgId, emoji) },
-                                                onEditMessage = { msgId, newText -> viewModel.editChatMessage(persona.id, msgId, newText) },
-                                                onDeleteMessage = { msgId -> viewModel.deleteChatMessage(persona.id, msgId) },
-                                                onStartVoiceCall = { realtimeVm.startOutgoingCall(persona, "VOICE") },
-                                                onStartVideoCall = { realtimeVm.startOutgoingCall(persona, "VIDEO") },
-                                                onForwardMessageTo = { targetPersona, fwdText ->
-                                                    viewModel.openChat(targetPersona)
-                                                    viewModel.sendAiMessage(
-                                                        persona = targetPersona,
-                                                        rawMessage = "Forwarded: $fwdText"
-                                                    )
-                                                    navigateTo(AppDestination.ChatRoom(targetPersona.id))
-                                                }
+                                            val aiChatAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                globalAdminConfig, AppFeatureKey.AI_CHAT, currentUserId
                                             )
-                                        }
-
-                                        is AppDestination.GroupChatRoom -> {
-                                            val group = groupChats.firstOrNull { it.id == dest.groupId }
-                                            if (group == null) {
-                                                LaunchedEffect(dest.groupId) { navigateBack() }
+                                            if (!aiChatAccess.isAllowed) {
+                                                FeatureUnavailableGateScreen(
+                                                    featureTitle = AppFeatureKey.AI_CHAT.displayName,
+                                                    stateLabel = aiChatAccess.effectiveState.label,
+                                                    message = aiChatAccess.bannerMessage,
+                                                    onBack = { navigateBack() }
+                                                )
                                             } else {
-                                                GroupChatRoomScreen(
-                                                    group = group,
-                                                    messages = activeGroupMessages,
+                                                val persona = CelebrityCatalog.findById(dest.personaId)
+                                                    ?: CelebrityCatalog.DIRECTORY.first()
+                                                LaunchedEffect(persona.id) {
+                                                    viewModel.syncActiveContact(persona)
+                                                }
+                                                val thread = chatThreads.firstOrNull { it.contactId == persona.id }
+                                                DirectMessageRoomScreen(
+                                                    persona = persona,
+                                                    thread = thread,
+                                                    messages = activeMessages,
+                                                    aiState = aiChatState,
                                                     onBack = { navigateBack() },
-                                                    onSendGroupMessage = { txt, type, mediaUri, voiceDur ->
-                                                        realtimeVm.sendGroupMessage(
-                                                            group = group,
-                                                            profile = profile,
-                                                            text = txt,
+                                                    onSendMessage = { msg, type, mediaUri, replyTo, voiceDurationSec ->
+                                                        viewModel.sendAiMessage(
+                                                            persona = persona,
+                                                            rawMessage = msg,
                                                             messageType = type,
                                                             mediaUri = mediaUri,
-                                                            voiceDurationSec = voiceDur
+                                                            replyToText = replyTo,
+                                                            voiceDurationSec = voiceDurationSec
                                                         )
                                                     },
-                                                    onAddMember = { member -> realtimeVm.addMemberToGroup(group, member) },
-                                                    onRemoveMember = { memberId -> realtimeVm.removeMemberFromGroup(group, memberId) }
+                                                    onRetryFailed = { msg -> viewModel.sendAiMessage(persona, msg, isRetry = true) },
+                                                    onReactMessage = { msgId, emoji -> viewModel.reactToMessage(persona.id, msgId, emoji) },
+                                                    onEditMessage = { msgId, newText -> viewModel.editChatMessage(persona.id, msgId, newText) },
+                                                    onDeleteMessage = { msgId -> viewModel.deleteChatMessage(persona.id, msgId) },
+                                                    onStartVoiceCall = { realtimeVm.startOutgoingCall(persona, "VOICE") },
+                                                    onStartVideoCall = { realtimeVm.startOutgoingCall(persona, "VIDEO") },
+                                                    onForwardMessageTo = { targetPersona, fwdText ->
+                                                        viewModel.openChat(targetPersona)
+                                                        viewModel.sendAiMessage(
+                                                            persona = targetPersona,
+                                                            rawMessage = "Forwarded: $fwdText"
+                                                        )
+                                                        navigateTo(AppDestination.ChatRoom(targetPersona.id))
+                                                    },
+                                                    onSubmitModerationAppeal = { blockedThread, explanation ->
+                                                        viewModel.submitModerationAppeal(blockedThread, explanation)
+                                                    }
                                                 )
                                             }
                                         }
 
-                                        AppDestination.GoLive -> GoLiveScreen(
-                                            profile = profile,
-                                            liveState = activeLive,
-                                            chatMessages = activeLiveChat,
-                                            onStartLive = { title, cat, aud, cover, camOn, micOn, frontCam ->
-                                                realtimeVm.startLiveStream(
-                                                    profile = profile,
-                                                    title = title,
-                                                    category = cat,
-                                                    audience = aud,
-                                                    coverMediaKey = cover,
-                                                    cameraEnabled = camOn,
-                                                    micEnabled = micOn,
-                                                    useFrontCamera = frontCam
+                                        is AppDestination.GroupChatRoom -> {
+                                            val groupsAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                globalAdminConfig, AppFeatureKey.GROUPS, currentUserId
+                                            )
+                                            if (!groupsAccess.isAllowed) {
+                                                FeatureUnavailableGateScreen(
+                                                    featureTitle = AppFeatureKey.GROUPS.displayName,
+                                                    stateLabel = groupsAccess.effectiveState.label,
+                                                    message = groupsAccess.bannerMessage,
+                                                    onBack = { navigateBack() }
                                                 )
-                                            },
-                                            onToggleCamera = { realtimeVm.toggleLiveCamera() },
-                                            onToggleMic = { realtimeVm.toggleLiveMic() },
-                                            onFlipCamera = { realtimeVm.flipLiveCamera() },
-                                            onSendComment = { text -> realtimeVm.sendLiveComment(profile, text) },
-                                            onSendHeart = { realtimeVm.sendLiveHeartReaction() },
-                                            onInviteGuest = { guest -> realtimeVm.inviteGuestToLive(guest) },
-                                            onRemoveGuest = { guestId -> realtimeVm.removeGuestFromLive(guestId) },
-                                            onMuteViewer = { handle -> realtimeVm.muteLiveViewer(handle) },
-                                            onEndLive = { realtimeVm.endLiveStream() },
-                                            onShareLive = {
-                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(
-                                                        Intent.EXTRA_TEXT,
-                                                        "Watch @${profile.username} live on FameGram: ${activeLive.title.ifBlank { "Creator Live Studio" }}"
+                                            } else {
+                                                val group = groupChats.firstOrNull { it.id == dest.groupId }
+                                                if (group == null) {
+                                                    LaunchedEffect(dest.groupId) { navigateBack() }
+                                                } else {
+                                                    GroupChatRoomScreen(
+                                                        group = group,
+                                                        messages = activeGroupMessages,
+                                                        aiState = activeGroupAiState,
+                                                        onBack = { navigateBack() },
+                                                        onSendGroupMessage = { txt, type, mediaUri, voiceDur ->
+                                                            realtimeVm.sendGroupMessage(
+                                                                group = group,
+                                                                profile = profile,
+                                                                text = txt,
+                                                                messageType = type,
+                                                                mediaUri = mediaUri,
+                                                                voiceDurationSec = voiceDur
+                                                            )
+                                                        },
+                                                        onRetryAiReply = { failedPrompt ->
+                                                            realtimeVm.sendGroupMessage(
+                                                                group = group,
+                                                                profile = profile,
+                                                                text = failedPrompt,
+                                                                isRetry = true
+                                                            )
+                                                        },
+                                                        onAddMember = { member -> realtimeVm.addMemberToGroup(group, member) },
+                                                        onRemoveMember = { memberId -> realtimeVm.removeMemberFromGroup(group, memberId) }
                                                     )
                                                 }
-                                                context.startActivity(Intent.createChooser(shareIntent, "Share Live Stream"))
-                                            },
-                                            onBack = { navigateBack() }
-                                        )
+                                            }
+                                        }
 
-                                        AppDestination.CallHistory -> CallHistoryScreen(
-                                            calls = callHistory,
-                                            onStartCall = { peer, callType ->
-                                                realtimeVm.startOutgoingCall(peer, callType)
-                                            },
-                                            onSimulateIncomingCall = { peer, callType ->
-                                                realtimeVm.simulateIncomingCall(peer, callType)
-                                            },
-                                            onBack = { navigateBack() }
-                                        )
+                                        AppDestination.GoLive -> {
+                                            val liveAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                globalAdminConfig, AppFeatureKey.LIVE_STREAMING, currentUserId
+                                            )
+                                            if (!liveAccess.isAllowed) {
+                                                FeatureUnavailableGateScreen(
+                                                    featureTitle = AppFeatureKey.LIVE_STREAMING.displayName,
+                                                    stateLabel = liveAccess.effectiveState.label,
+                                                    message = liveAccess.bannerMessage,
+                                                    onBack = { navigateBack() }
+                                                )
+                                            } else {
+                                                GoLiveScreen(
+                                                    profile = profile,
+                                                    liveState = activeLive,
+                                                    chatMessages = activeLiveChat,
+                                                    onStartLive = { title, cat, aud, cover, camOn, micOn, frontCam ->
+                                                        realtimeVm.startLiveStream(
+                                                            profile = profile,
+                                                            title = title,
+                                                            category = cat,
+                                                            audience = aud,
+                                                            coverMediaKey = cover,
+                                                            cameraEnabled = camOn,
+                                                            micEnabled = micOn,
+                                                            useFrontCamera = frontCam,
+                                                            adminViewerCap = globalAdminConfig.defaultLiveViewerCap,
+                                                            adminGrowthScaleFactor = globalAdminConfig.liveGrowthScaleFactor
+                                                        )
+                                                    },
+                                                    onToggleCamera = { realtimeVm.toggleLiveCamera() },
+                                                    onToggleMic = { realtimeVm.toggleLiveMic() },
+                                                    onFlipCamera = { realtimeVm.flipLiveCamera() },
+                                                    onSendComment = { text -> realtimeVm.sendLiveComment(profile, text) },
+                                                    onSendHeart = { realtimeVm.sendLiveHeartReaction() },
+                                                    onToggleSlowChat = { realtimeVm.toggleSlowChatMode() },
+                                                    onSendQuickReaction = { reaction -> realtimeVm.sendLiveQuickReaction(reaction) },
+                                                    onInviteGuest = { guest -> realtimeVm.inviteGuestToLive(guest) },
+                                                    onRemoveGuest = { guestId -> realtimeVm.removeGuestFromLive(guestId) },
+                                                    onMuteViewer = { handle -> realtimeVm.muteLiveViewer(handle) },
+                                                    onEndLive = { realtimeVm.endLiveStream() },
+                                                    onShareLive = {
+                                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(
+                                                                Intent.EXTRA_TEXT,
+                                                                "Watch @${profile.username} live on FameGram: ${activeLive.title.ifBlank { "Creator Live Studio" }}"
+                                                            )
+                                                        }
+                                                        context.startActivity(Intent.createChooser(shareIntent, "Share Live Stream"))
+                                                    },
+                                                    onBack = { navigateBack() }
+                                                )
+                                            }
+                                        }
+
+                                        AppDestination.CallHistory -> {
+                                            val videoAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                globalAdminConfig, AppFeatureKey.VIDEO_CALLING, currentUserId
+                                            )
+                                            val voiceAccess = AdminSecurityEngine.resolveFeatureAccess(
+                                                globalAdminConfig, AppFeatureKey.VOICE_CALLING, currentUserId
+                                            )
+                                            if (!videoAccess.isAllowed && !voiceAccess.isAllowed) {
+                                                FeatureUnavailableGateScreen(
+                                                    featureTitle = "Voice & Video Calling",
+                                                    stateLabel = videoAccess.effectiveState.label,
+                                                    message = videoAccess.bannerMessage,
+                                                    onBack = { navigateBack() }
+                                                )
+                                            } else {
+                                                CallHistoryScreen(
+                                                    calls = callHistory,
+                                                    onStartCall = { peer, callType ->
+                                                        realtimeVm.startOutgoingCall(peer, callType)
+                                                    },
+                                                    onSimulateIncomingCall = { peer, callType ->
+                                                        realtimeVm.simulateIncomingCall(peer, callType)
+                                                    },
+                                                    onBack = { navigateBack() }
+                                                )
+                                            }
+                                        }
 
                                         AppDestination.Notifications -> NotificationsScreen(
                                             notifications = notifications,
@@ -894,6 +1244,9 @@ private fun AuthenticatedFameGramApp(
                                             onMarkRead = { viewModel.markNotificationsRead() },
                                             onOpenNotificationSettings = { navigateTo(AppDestination.NotificationSettings) },
                                             onOpenNotificationTarget = { notif ->
+                                                if (notif.id.isNotBlank()) {
+                                                    viewModel.markNotificationOpened(notif.id)
+                                                }
                                                 val destStr = notif.deepLinkDestination.ifBlank {
                                                     when (notif.type.uppercase()) {
                                                         "DM", "CELEB", "AI_DM" -> if (notif.relatedConversationId.isNotBlank()) "chat:${notif.relatedConversationId}" else "dm_inbox"
@@ -901,6 +1254,8 @@ private fun AuthenticatedFameGramApp(
                                                         "LIVE" -> "live"
                                                         "COLLAB" -> "collaborations"
                                                         "BRAND", "MILESTONE" -> "dashboard"
+                                                        "PROMOTION" -> "wallet"
+                                                        "COMMUNITY" -> "communities"
                                                         "REEL", "VIRAL" -> "reels"
                                                         "FOLLOW" -> "followers"
                                                         else -> "home"
@@ -937,6 +1292,7 @@ private fun AuthenticatedFameGramApp(
                                             posts = posts,
                                             sponsorships = sponsorships,
                                             chatThreads = chatThreads,
+                                            promotions = promotions,
                                             onBack = { navigateBack() },
                                             onAcceptDeal = { viewModel.acceptSponsorship(it) },
                                             onDeclineDeal = { viewModel.declineSponsorship(it) },
@@ -945,7 +1301,9 @@ private fun AuthenticatedFameGramApp(
                                                 viewModel.openChat(persona)
                                                 navigateTo(AppDestination.ChatRoom(persona.id))
                                             },
-                                            onOpenCollaborations = { navigateTo(AppDestination.Collaborations) }
+                                            onOpenCollaborations = { navigateTo(AppDestination.Collaborations) },
+                                            onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
+                                            onPromotePost = { promoteTargetPost = it }
                                         )
 
                                         AppDestination.Tasks -> TasksAndRewardsScreen(
@@ -962,13 +1320,25 @@ private fun AuthenticatedFameGramApp(
                                             userEmail = userEmail,
                                             billingState = billingState,
                                             isDeletingAccount = isDeletingAccount,
+                                            chatThreads = chatThreads,
+                                            moderationAppeals = moderationAppeals,
+                                            profileSlotCount = creatorProfiles.size.coerceAtLeast(1),
+                                            isAdminSessionActive = isAdminSessionActive,
+                                            isAdminBusy = isAdminBusy,
+                                            settingsSectionOrder = globalAdminConfig.settingsSectionOrder,
                                             onBack = { navigateBack() },
                                             onToggleDarkMode = { viewModel.toggleDarkMode(it) },
                                             onOpenPremium = { navigateTo(AppDestination.Premium) },
+                                            onOpenSandbox = { navigateTo(AppDestination.Sandbox) },
+                                            onOpenManageProfiles = { navigateTo(AppDestination.ManageProfiles) },
+                                            onOpenAdminDashboard = { navigateTo(AppDestination.AdminDashboard) },
+                                            onVerifyAdminAccess = { credential, onApproved, onError ->
+                                                adminVm.verifyAdminCredential(credential, onApproved, onError)
+                                            },
                                             onOpenNotificationSettings = { navigateTo(AppDestination.NotificationSettings) },
                                             onLaunchSandboxPurchase = {
                                                 if (activity != null) {
-                                                    billingManager.launchSandboxLifetimePurchase(activity)
+                                                    billingManager.launchSandboxMonthlySubscription(activity)
                                                 }
                                             },
                                             onRestorePurchases = { billingManager.restoreSubscriptions(silent = false) },
@@ -977,13 +1347,207 @@ private fun AuthenticatedFameGramApp(
                                             onConfirmFollowerGenerator = { req -> viewModel.purchaseSandboxFollowers(req) },
                                             onSetWorldSpeedMultiplier = { mult -> viewModel.setWorldSpeedMultiplier(mult) },
                                             onFastForwardWorldHours = { hrs -> viewModel.fastForwardWorldHours(hrs) },
+                                            onUpdateLiveAndStorySettings = { cap, topCount ->
+                                                viewModel.updateLiveAndStorySettings(cap, topCount)
+                                            },
+                                            onSwitchGoogleAccount = {
+                                                viewModel.deactivateFcmTokenOnLogout(context)
+                                                signOutWithCleanup(credentialManager, scope) {
+                                                    onSignedOutOrSwitchedAccount()
+                                                }
+                                            },
                                             onSignOut = {
-                                                signOutWithCleanup(credentialManager, scope)
+                                                viewModel.deactivateFcmTokenOnLogout(context)
+                                                signOutWithCleanup(credentialManager, scope) {
+                                                    onSignedOutOrSwitchedAccount()
+                                                }
+                                            },
+                                            onDeleteActiveProfileOnly = {
+                                                val activeId = profile.activeProfileId.ifBlank { "primary" }
+                                                viewModel.deleteSingleCreatorProfile(activeId)
                                             },
                                             onDeleteAccount = {
-                                                viewModel.deleteAccountAndData {
-                                                    signOutWithCleanup(credentialManager, scope)
+                                                scope.launch {
+                                                    val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
+                                                    if (reauthResult.isFailure) {
+                                                        snackbarHostState.showSnackbar(
+                                                            reauthResult.exceptionOrNull()?.message
+                                                                ?: "Google reauthentication is required before deleting your account."
+                                                        )
+                                                        return@launch
+                                                    }
+                                                    viewModel.deleteAccountAndData(
+                                                        localFilesDir = context.filesDir
+                                                    ) {
+                                                        signOutWithCleanup(credentialManager, scope) {
+                                                            onRestartGameAfterSurrender()
+                                                        }
+                                                    }
                                                 }
+                                            }
+                                        )
+
+                                        AppDestination.ManageProfiles -> ManageProfilesScreen(
+                                            activeProfile = profile,
+                                            profiles = creatorProfiles,
+                                            onBack = { navigateBack() },
+                                            onCreateProfile = { name, handle, bio, category ->
+                                                viewModel.createCreatorProfile(name, handle, bio, category)
+                                            },
+                                            onSwitchProfile = { profileId ->
+                                                viewModel.switchCreatorProfile(profileId)
+                                            },
+                                            onDeleteProfile = { profileId ->
+                                                viewModel.deleteSingleCreatorProfile(profileId)
+                                            },
+                                            onOpenUpgrade = { navigateTo(AppDestination.Premium) }
+                                        )
+
+                                        AppDestination.AdminDashboard -> {
+                                            if (!isAdminSessionActive) {
+                                                LaunchedEffect(Unit) {
+                                                    snackbarHostState.showSnackbar("Admin session expired. Re-verify in Settings → Admin Access.")
+                                                    navigateBack()
+                                                }
+                                            } else {
+                                                AdminDashboardScreen(
+                                                    config = globalAdminConfig,
+                                                    session = adminSession,
+                                                    users = adminUsers,
+                                                    auditLogs = adminAuditLogs,
+                                                    teamMembers = adminTeamMembers,
+                                                    announcements = adminAnnouncements,
+                                                    notificationDiagnostics = adminNotifDiagnostics,
+                                                    activeUserTokens = adminActiveUserTokens,
+                                                    isBusy = isAdminBusy,
+                                                    onBack = { navigateBack() },
+                                                    onLockSession = {
+                                                        adminVm.lockAdminSession { navigateBack() }
+                                                    },
+                                                    onRefreshUsers = {
+                                                        adminVm.refreshUsers()
+                                                        adminVm.refreshMyDeviceTokens()
+                                                    },
+                                                    onUpdateFeatureFlag = { feat, state, msg, rollout ->
+                                                        adminVm.updateFeatureFlag(feat, state, msg, rollout)
+                                                    },
+                                                    onMoveFeatureOrder = { from, to ->
+                                                        adminVm.moveFeatureOrder(from, to)
+                                                    },
+                                                    onMoveSettingsOrder = { from, to ->
+                                                        adminVm.moveSettingsSectionOrder(from, to)
+                                                    },
+                                                    onUpdateSystemConfig = { cap, scale, darkDefault, announcement ->
+                                                        adminVm.updateSystemConfiguration(cap, scale, darkDefault, announcement)
+                                                    },
+                                                    onUpdateEconomyConfig = { s, m, l, daily, firstPost, profBonus, globalPush ->
+                                                        adminVm.updateEconomyAndPricing(s, m, l, daily, firstPost, profBonus, globalPush)
+                                                    },
+                                                    onInviteTeamMember = { email, name, preset, customRole, perms ->
+                                                        adminVm.inviteOrUpdateTeamMember(email, name, preset, customRole, perms)
+                                                    },
+                                                    onRevokeTeamMember = { memberId, email ->
+                                                        adminVm.revokeTeamMember(memberId, email)
+                                                    },
+                                                    onSendAnnouncement = { title, body, cat, prio, aud, targetVal, link, expHrs ->
+                                                        adminVm.sendAdminAnnouncement(title, body, cat, prio, aud, targetVal, link, expHrs)
+                                                    },
+                                                    onToggleSuspendUser = { uid, suspend, reason ->
+                                                        adminVm.toggleUserSuspension(uid, suspend, reason)
+                                                    },
+                                                    onOverrideSubscription = { uid, tier, sandbox, reason ->
+                                                        adminVm.overrideUserSubscription(uid, tier, sandbox, reason)
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        AppDestination.CoinWallet -> CoinWalletAndPromotionsScreen(
+                                            profile = profile,
+                                            walletSummary = walletSummary,
+                                            transactions = transactions,
+                                            promotions = promotions,
+                                            ownPosts = posts,
+                                            onBack = { navigateBack() },
+                                            onOpenTasks = { navigateTo(AppDestination.Tasks) },
+                                            onOpenPromotePicker = { promoteTargetPost = it }
+                                        )
+
+                                        AppDestination.Communities -> CommunitiesHubScreen(
+                                            profile = profile,
+                                            communities = communities,
+                                            onBack = { navigateBack() },
+                                            onOpenCommunity = { cid ->
+                                                viewModel.openCommunity(cid)
+                                                navigateTo(AppDestination.CommunityDetail(cid))
+                                            },
+                                            onToggleJoin = { viewModel.toggleJoinCommunity(it) },
+                                            onCreateCommunity = { name, desc, cat, cover, isPriv, rules ->
+                                                viewModel.createCommunity(name, desc, cat, cover, isPriv, rules) { cid ->
+                                                    viewModel.openCommunity(cid)
+                                                    navigateTo(AppDestination.CommunityDetail(cid))
+                                                }
+                                            }
+                                        )
+
+                                        is AppDestination.CommunityDetail -> {
+                                            LaunchedEffect(dest.communityId) {
+                                                viewModel.openCommunity(dest.communityId)
+                                            }
+                                            val community = communities.firstOrNull { it.id == dest.communityId }
+                                            if (community == null) {
+                                                LaunchedEffect(dest.communityId) { navigateBack() }
+                                            } else {
+                                                CommunityDetailScreen(
+                                                    community = community,
+                                                    posts = activeCommunityPosts,
+                                                    profile = profile,
+                                                    onBack = { navigateBack() },
+                                                    onToggleJoin = { viewModel.toggleJoinCommunity(community) },
+                                                    onPublishPost = { type, text, media, pollQ, pollOpts, evTitle, evDate ->
+                                                        viewModel.publishCommunityPost(
+                                                            communityId = community.id,
+                                                            postType = type,
+                                                            text = text,
+                                                            mediaKey = media,
+                                                            pollQuestion = pollQ,
+                                                            pollOptions = pollOpts,
+                                                            eventTitle = evTitle,
+                                                            eventDateLabel = evDate
+                                                        )
+                                                    },
+                                                    onToggleLike = { postId, liked ->
+                                                        viewModel.toggleLikeCommunityPost(community.id, postId, liked)
+                                                    },
+                                                    onAddComment = { postId, txt ->
+                                                        viewModel.commentOnCommunityPost(community.id, postId, txt)
+                                                    },
+                                                    onVotePoll = { post, idx ->
+                                                        viewModel.voteCommunityPoll(community.id, post, idx)
+                                                    },
+                                                    onReportOrHidePost = { postId, hide ->
+                                                        viewModel.reportOrHideCommunityPost(community.id, postId, hide)
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        AppDestination.Sandbox -> SandboxMembershipScreen(
+                                            profile = profile,
+                                            formattedSandboxPrice = billingState.sandboxFormattedPrice,
+                                            isPlayStoreConnected = billingState is BillingUiState.ProductsReady,
+                                            onNavigateBack = { navigateBack() },
+                                            onSubscribeSandbox = {
+                                                if (activity != null) {
+                                                    billingManager.launchSandboxMonthlySubscription(activity)
+                                                }
+                                            },
+                                            onRestorePurchases = { billingManager.restoreSubscriptions(silent = false) },
+                                            onRedeemAccessCode = { code ->
+                                                viewModel.submitSandboxSecretCode(code) { }
+                                            },
+                                            onGenerateSandboxFollowers = { amount ->
+                                                viewModel.purchaseSandboxFollowers(amount)
                                             }
                                         )
 
@@ -991,9 +1555,9 @@ private fun AuthenticatedFameGramApp(
                                             profile = profile,
                                             billingState = billingState,
                                             onBack = { navigateBack() },
-                                            onLaunchSubscription = {
+                                            onLaunchTierSubscription = { tier ->
                                                 if (activity != null) {
-                                                    billingManager.launchMonthlySubscription(activity)
+                                                    billingManager.launchTierMonthlySubscription(activity, tier)
                                                 }
                                             },
                                             onRestoreSubscription = { billingManager.restoreSubscriptions(silent = false) },
@@ -1036,9 +1600,9 @@ private fun AuthenticatedFameGramApp(
                                             postsCount = posts.size,
                                             startInPreview = dest.startPreview,
                                             onBack = { navigateBack() },
-                                            onSave = { handle, name, bio, web, cat, av, theme, layout, verified, cover ->
+                                            onSave = { handle, name, bio, web, cat, av, theme, layout, verified, cover, coverOffsetY ->
                                                 viewModel.saveProfileCustomization(
-                                                    handle, name, bio, web, cat, av, theme, layout, verified, cover
+                                                    handle, name, bio, web, cat, av, theme, layout, verified, cover, coverOffsetY
                                                 )
                                             }
                                         )
@@ -1136,6 +1700,11 @@ private fun AuthenticatedFameGramApp(
                                                     decks = storyDecks,
                                                     initialAccountIndex = initialAccountIdx,
                                                     initialSegmentIndex = initialSegmentIdx,
+                                                    ownerProfile = profile,
+                                                    chatThreads = chatThreads,
+                                                    onUpdateTopViewersLimit = { newLimit ->
+                                                        viewModel.updateLiveAndStorySettings(profile.liveViewerCap, newLimit)
+                                                    },
                                                     onClose = { navigateBack() },
                                                     onPinToHighlight = { id, title -> viewModel.pinStoryToHighlight(id, title) },
                                                     onDeleteOwnStory = { id -> viewModel.deleteOwnStory(id) },
@@ -1206,6 +1775,26 @@ private fun AuthenticatedFameGramApp(
                                     CreateMenuOption.CREATE_STORY -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 3))
                                     CreateMenuOption.GO_LIVE -> navigateTo(AppDestination.GoLive)
                                     CreateMenuOption.SCHEDULE_POST -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 4))
+                                }
+                            }
+                        )
+                    }
+
+                    // Owner-Only Promote Post / Reel Bottom Sheet (150 / 200 / 250 Coins, Organic Boost)
+                    promoteTargetPost?.let { targetPost ->
+                        PromoteContentBottomSheet(
+                            post = targetPost,
+                            profile = profile,
+                            globalConfig = globalAdminConfig,
+                            isLaunching = isLaunchingPromotion,
+                            onDismiss = { promoteTargetPost = null },
+                            onConfirmPromote = { plan, cost ->
+                                viewModel.launchPromotion(
+                                    post = targetPost,
+                                    plan = plan,
+                                    customCostOverride = cost
+                                ) { success, _ ->
+                                    if (success) promoteTargetPost = null
                                 }
                             }
                         )
@@ -1325,6 +1914,80 @@ private fun AuthenticatedFameGramApp(
                         }
                     }
 
+                    // Phase 3: Post-Onboarding Premium Introduction Pop-Up (NO PRICES on first presentation)
+                    val shouldShowPremiumIntroPopup = !hasActivePremium &&
+                        !introPopupHandledThisSession &&
+                        profile.premiumPromoDismissedCount == 0L &&
+                        profile.premiumPromoLastShownEpochMs == 0L &&
+                        activeCall == null &&
+                        !activeLive.isLive &&
+                        currentDest is AppDestination.Main
+                    if (shouldShowPremiumIntroPopup) {
+                        PremiumIntroPopup(
+                            onExplorePremium = {
+                                introPopupHandledThisSession = true
+                                viewModel.recordPremiumPromoDismissed()
+                                navigateTo(AppDestination.Premium)
+                            },
+                            onMaybeLater = {
+                                introPopupHandledThisSession = true
+                                viewModel.recordPremiumPromoDismissed()
+                            }
+                        )
+                    }
+
+                    // Phase 2: Guest-to-Google Migration Conflict Dialog (Never overwrites existing cloud data silently)
+                    if (guestConflictCloudProfile != null && pendingGuestSession != null) {
+                        val existingCloud = guestConflictCloudProfile!!
+                        AlertDialog(
+                            onDismissRequest = {
+                                guestConflictCloudProfile = null
+                                onClearGuestSession()
+                            },
+                            title = { Text("Existing Cloud Account Found", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Your Google account ($userEmail) already has an active FameGram profile (@${existingCloud.username})."
+                                    )
+                                    Text(
+                                        "Choose whether to keep your existing cloud account untouched or merge your Guest profile details (@${pendingGuestSession.username}) into it.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        guestConflictCloudProfile = null
+                                        onClearGuestSession()
+                                    },
+                                    modifier = Modifier.testTag("guest_conflict_keep_cloud")
+                                ) {
+                                    Text("Keep Cloud Account")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        val fields = GuestMigrationPlanner.buildMigrationFields(
+                                            guest = pendingGuestSession,
+                                            existingCloudProfile = existingCloud,
+                                            decision = GuestMigrationDecision.MERGE_GUEST_PROFILE_INTO_CLOUD
+                                        )
+                                        viewModel.applyGuestMigrationFields(fields)
+                                        guestConflictCloudProfile = null
+                                        onClearGuestSession()
+                                    },
+                                    modifier = Modifier.testTag("guest_conflict_merge")
+                                ) {
+                                    Text("Merge Guest Profile")
+                                }
+                            }
+                        )
+                    }
+
                     // Full-screen Active / Incoming Voice & Video Call Overlay
                     activeCall?.let { call ->
                         LiveCallScreen(
@@ -1338,6 +2001,7 @@ private fun AuthenticatedFameGramApp(
                             onToggleSpeaker = { realtimeVm.toggleCallSpeaker() }
                         )
                     }
+                    } // end onboardingCompleted else
                 }
             }
         }

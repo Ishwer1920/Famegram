@@ -1,23 +1,23 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
 private val FameDarkColorScheme = darkColorScheme(
-    primary = BrandCoral,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF421226),
-    onPrimaryContainer = Color(0xFFFFD9E2),
+    primary = BrandCopper,
+    onPrimary = Color(0xFFFFFBF7),
+    primaryContainer = Color(0xFF422214),
+    onPrimaryContainer = Color(0xFFFFDFC9),
     secondary = BrandAmber,
-    onSecondary = Color(0xFF1F1406),
-    secondaryContainer = Color(0xFF3E260C),
-    onSecondaryContainer = Color(0xFFFFE0B8),
+    onSecondary = Color(0xFF211509),
+    secondaryContainer = Color(0xFF3A2817),
+    onSecondaryContainer = Color(0xFFFFE4C4),
     tertiary = BrandViolet,
     onTertiary = Color.White,
     background = DarkBackground,
@@ -28,19 +28,19 @@ private val FameDarkColorScheme = darkColorScheme(
     onSurfaceVariant = DarkOnSurfaceMuted,
     surfaceContainerHigh = DarkSurfaceHigh,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF222232)
+    outlineVariant = Color(0xFF242128)
 )
 
 private val FameLightColorScheme = lightColorScheme(
-    primary = BrandMagenta,
+    primary = BrandCopperDark,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE4EC),
-    onPrimaryContainer = Color(0xFF4B0721),
-    secondary = Color(0xFFE06B00),
+    primaryContainer = Color(0xFFFFE5D4),
+    onPrimaryContainer = Color(0xFF401908),
+    secondary = Color(0xFFB9772B),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFE8D1),
-    onSecondaryContainer = Color(0xFF3A1A00),
-    tertiary = BrandViolet,
+    secondaryContainer = Color(0xFFFFECD6),
+    onSecondaryContainer = Color(0xFF382005),
+    tertiary = BrandRoyalPurple,
     onTertiary = Color.White,
     background = LightBackground,
     onBackground = LightOnSurface,
@@ -50,14 +50,14 @@ private val FameLightColorScheme = lightColorScheme(
     onSurfaceVariant = LightOnSurfaceMuted,
     surfaceContainerHigh = LightSurfaceHigh,
     outline = LightOutline,
-    outlineVariant = Color(0xFFE9E9F2)
+    outlineVariant = Color(0xFFEAE1D7)
 )
 
 val FameShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable

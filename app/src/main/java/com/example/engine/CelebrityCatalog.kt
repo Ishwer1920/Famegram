@@ -879,6 +879,32 @@ object CelebrityCatalog {
             communicationStyle = "Confident, charismatic, global ambition",
             category = "Bollywood",
             country = "India"
+        ),
+        DirectoryPersona(
+            id = "admin_famegram",
+            name = "FameGram Admin AI",
+            handle = "famegram.admin",
+            role = ContactRole.ADMIN,
+            region = "Community",
+            niche = "Creator Support & Safety",
+            bio = "Official FameGram simulated Admin AI guide. Ask about creator growth, safety policies, and platform tips.",
+            simulatedFollowers = 25_000_000L,
+            simulatedFollowing = 12L,
+            avatarColorHex = "#D9733F",
+            accentColorHex = "#F6F1EA",
+            initials = "FG",
+            personalityPrompt = "Helpful, clear, professional FameGram platform guide and community safety steward. Answers creator strategy, monetization, and safety policy questions warmly and concisely.",
+            collabMinFollowers = 0L,
+            verifiedSimulated = true,
+            samplePostCaption = "Welcome to FameGram! Respectful communities grow fastest—check your Creator Hub daily.",
+            samplePostMediaKey = "preset_studio",
+            samplePostLikes = 520_000L,
+            sampleStoryText = "New creator tools and live controls are now live!",
+            openerMessage = "Welcome to FameGram! I'm your FameGram Admin AI guide—ask me anything about creator growth, discovery preferences, or community safety.",
+            interests = listOf("Creator Economy", "Safety", "Analytics"),
+            communicationStyle = "Clear, welcoming, supportive official guide",
+            category = "Influencers",
+            country = "Global"
         )
     )
 
@@ -898,6 +924,58 @@ object CelebrityCatalog {
         "Influencers"
     )
 
+    // Voluntary simulated profile gender tags used solely for transparent user discovery preferences (never inferred from photos)
+    private val WOMEN_PERSONA_IDS = setOf(
+        "celeb_selenagomez", "celeb_kyliejenner", "celeb_arianagrande", "celeb_taylorswift",
+        "celeb_alia", "celeb_shraddha", "friend_riya", "brand_nova", "bestfriend_maya",
+        "follower_ananya", "vip_sienna", "celeb_zendaya", "celeb_gigihadid", "celeb_priyanka"
+    )
+
+    private val MEN_PERSONA_IDS = setOf(
+        "celeb_cristiano", "celeb_leomessi", "celeb_virat", "celeb_therock", "celeb_mrbeast",
+        "celeb_khaby", "celeb_srk", "celeb_ranveer", "celeb_hardik", "celeb_dhoni",
+        "celeb_carryminati", "celeb_techguruji", "inf_arjun", "fan_rohan", "rival_dev",
+        "stranger_kabir", "celeb_diljit", "celeb_mbappe", "celeb_neeraj", "celeb_badshah",
+        "celeb_kaicenat", "celeb_mkbhd", "celeb_nikhilkamath"
+    )
+
+    fun voluntaryGenderOf(persona: DirectoryPersona): String = when {
+        persona.creatorGender != "UNSPECIFIED" -> persona.creatorGender
+        persona.id in WOMEN_PERSONA_IDS -> "WOMEN"
+        persona.id in MEN_PERSONA_IDS -> "MEN"
+        else -> "UNSPECIFIED"
+    }
+
+    /**
+     * Ranks directory personas according to the user's transparent discovery preferences,
+     * interests, and content preferences (Phase 11 & 18). This is a recommendation boost
+     * rather than an exclusion filter so every creator remains discoverable.
+     */
+    fun rankForDiscovery(
+        personas: List<DirectoryPersona>,
+        creatorPreference: String,
+        interests: List<String>,
+        contentPreferences: List<String>,
+        priorityTags: List<String>,
+        prioritizeCelebrities: Boolean,
+        prioritizeNewCreators: Boolean
+    ): List<DirectoryPersona> {
+        val interestSet = (interests + contentPreferences + priorityTags).map { it.lowercase() }.toSet()
+        return personas.sortedByDescending { persona ->
+            var score = 0
+            val gender = voluntaryGenderOf(persona)
+            if (creatorPreference.equals("WOMEN", ignoreCase = true) && gender == "WOMEN") score += 40
+            if (creatorPreference.equals("MEN", ignoreCase = true) && gender == "MEN") score += 40
+            if (prioritizeCelebrities && persona.role == ContactRole.CELEBRITY) score += 28
+            if (prioritizeNewCreators && persona.simulatedFollowers < 250_000L) score += 28
+            val textBlob = "${persona.niche} ${persona.category} ${persona.interests.joinToString(" ")}".lowercase()
+            interestSet.forEach { tag ->
+                if (tag.isNotBlank() && textBlob.contains(tag)) score += 16
+            }
+            score
+        }
+    }
+
     fun matchesCategory(persona: DirectoryPersona, selectedCategory: String): Boolean {
         if (selectedCategory == "All") return true
         val lower = selectedCategory.lowercase()
@@ -909,7 +987,7 @@ object CelebrityCatalog {
                 "Footballers" -> persona.bio.contains("football", ignoreCase = true)
                 "Athletes" -> persona.niche.contains("Sport", ignoreCase = true) || persona.niche.contains("Athletic", ignoreCase = true)
                 "Musicians" -> persona.niche.contains("Music", ignoreCase = true)
-                "Influencers" -> persona.role in setOf(ContactRole.INFLUENCER, ContactRole.BEST_FRIEND, ContactRole.RIVAL)
+                "Influencers" -> persona.role in setOf(ContactRole.INFLUENCER, ContactRole.BEST_FRIEND, ContactRole.RIVAL, ContactRole.ADMIN)
                 else -> false
             }
     }

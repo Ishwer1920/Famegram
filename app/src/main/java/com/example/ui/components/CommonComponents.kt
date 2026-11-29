@@ -77,29 +77,103 @@ import com.example.ui.theme.parseHexColor
 @Composable
 fun MediaArtwork(
     mediaKey: String,
-    contentDescription: String,
+    contentDescription: String = "",
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
 ) {
     val context = LocalContext.current
     val presetRes = resolvePresetDrawable(mediaKey)
-    val imageData: Any = when {
+    val curatedAsset = remember(mediaKey) { com.example.engine.MediaLibraryCatalog.findByKey(mediaKey) }
+    val imageData: Any? = when {
         presetRes != null -> presetRes
+        curatedAsset?.drawableRes != null -> curatedAsset.drawableRes
         mediaKey.startsWith("content://") || mediaKey.startsWith("file://") || mediaKey.startsWith("http") -> mediaKey
-        else -> R.drawable.img_feed_lifestyle
+        else -> null
     }
-    val request = remember(context, imageData) {
-        ImageRequest.Builder(context)
-            .data(imageData)
-            .crossfade(true)
-            .build()
+    if (imageData != null) {
+        val request = remember(context, imageData) {
+            ImageRequest.Builder(context)
+                .data(imageData)
+                .crossfade(true)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            alignment = alignment,
+            modifier = modifier
+        )
+    } else if (curatedAsset != null) {
+        val c1 = parseHexColor(curatedAsset.primaryHex, Color(0xFF1F2430))
+        val c2 = parseHexColor(curatedAsset.secondaryHex, Color(0xFF4A5568))
+        val c3 = parseHexColor(curatedAsset.accentHex, BrandAmber)
+        Box(
+            modifier = modifier.background(
+                Brush.linearGradient(colors = listOf(c1, c2, c1))
+            ),
+            contentAlignment = Alignment.BottomStart
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = c3.copy(alpha = 0.28f),
+                    radius = size.minDimension * 0.48f,
+                    center = Offset(size.width * 0.78f, size.height * 0.24f)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.08f),
+                    radius = size.minDimension * 0.34f,
+                    center = Offset(size.width * 0.22f, size.height * 0.78f)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.07f),
+                    topLeft = Offset(size.width * 0.08f, size.height * 0.12f),
+                    size = Size(size.width * 0.84f, size.height * 0.76f),
+                    cornerRadius = CornerRadius(24f, 24f),
+                    style = Stroke(width = 2f)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                        )
+                    )
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = curatedAsset.category.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c3,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    text = curatedAsset.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    } else {
+        val fallbackRequest = remember(context) {
+            ImageRequest.Builder(context)
+                .data(R.drawable.img_feed_lifestyle)
+                .crossfade(true)
+                .build()
+        }
+        AsyncImage(
+            model = fallbackRequest,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            alignment = alignment,
+            modifier = modifier
+        )
     }
-    AsyncImage(
-        model = request,
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        modifier = modifier
-    )
 }
 
 @Composable

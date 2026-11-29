@@ -24,18 +24,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.billing.BillingUiState
@@ -72,10 +79,15 @@ import com.example.core.formatCompactCount
 import com.example.core.formatExactNumber
 import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
+import com.example.engine.ModerationEngine
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.model.ChatThread
+import com.example.model.ModerationAppeal
 import com.example.model.PlayerProfile
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoinGold
+import com.example.ui.theme.BrandCopper
+import com.example.ui.theme.BrandCopperSoft
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
@@ -97,9 +109,21 @@ fun SettingsAndSandboxScreen(
     userEmail: String,
     billingState: BillingUiState = BillingUiState.Idle,
     isDeletingAccount: Boolean = false,
+    chatThreads: List<ChatThread> = emptyList(),
+    moderationAppeals: List<ModerationAppeal> = emptyList(),
+    profileSlotCount: Int = 1,
+    isAdminSessionActive: Boolean = false,
+    isAdminBusy: Boolean = false,
+    settingsSectionOrder: List<String> = emptyList(),
     onBack: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onOpenPremium: () -> Unit = {},
+    onOpenSandbox: () -> Unit = {},
+    onOpenManageProfiles: () -> Unit = {},
+    onOpenAdminDashboard: () -> Unit = {},
+    onVerifyAdminAccess: (credential: String, onApproved: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, onErr ->
+        onErr("Admin verification unavailable.")
+    },
     onOpenNotificationSettings: () -> Unit = {},
     onLaunchSandboxPurchase: () -> Unit = {},
     onRestorePurchases: () -> Unit = {},
@@ -108,7 +132,10 @@ fun SettingsAndSandboxScreen(
     onConfirmFollowerGenerator: (Long) -> Unit,
     onSetWorldSpeedMultiplier: (Long) -> Unit = {},
     onFastForwardWorldHours: (Long) -> Unit = {},
+    onUpdateLiveAndStorySettings: (liveViewerCap: Long, storyTopViewersCount: Int) -> Unit = { _, _ -> },
+    onSwitchGoogleAccount: () -> Unit = {},
     onSignOut: () -> Unit,
+    onDeleteActiveProfileOnly: () -> Unit = {},
     onDeleteAccount: () -> Unit = {}
 ) {
     var accessCodeInput by remember { mutableStateOf("") }
@@ -120,6 +147,7 @@ fun SettingsAndSandboxScreen(
     val hasActiveSandbox = remember(profile.sandboxUnlimited, profile.sandboxExpiresAtEpochMs) {
         QuotaAndLoyaltyEngine.hasActiveSandboxEntitlement(profile)
     }
+    val maxProfilesAllowed = remember(profile) { QuotaAndLoyaltyEngine.maxProfilesForProfile(profile) }
     val sandboxExpiryLabel = remember(profile.sandboxExpiresAtEpochMs) {
         if (profile.sandboxExpiresAtEpochMs > 0L) {
             SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(profile.sandboxExpiresAtEpochMs))
@@ -130,8 +158,11 @@ fun SettingsAndSandboxScreen(
 
     var showGuidelinesDialog by remember { mutableStateOf(false) }
     var showPrivacyTermsDialog by remember { mutableStateOf(false) }
-    var showDeleteConfirmStep1 by remember { mutableStateOf(false) }
-    var deleteConfirmTyped by remember { mutableStateOf("") }
+    var showSurrenderWarningStep1 by remember { mutableStateOf(false) }
+    var showSurrenderConfirmStep2 by remember { mutableStateOf(false) }
+    var showAdminAccessDialog by remember { mutableStateOf(false) }
+    var adminCredentialInput by remember { mutableStateOf("") }
+    var adminError by remember { mutableStateOf<String?>(null) }
 
     var followerInputText by remember { mutableStateOf("1000") }
     val requestedFollowers = followerInputText.filter { it.isDigit() }.toLongOrNull() ?: 0L
@@ -178,11 +209,12 @@ fun SettingsAndSandboxScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandGold, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (hasActivePremium) "FameGram Premium Active" else "Upgrade to FameGram Premium",
+                                    text = if (hasActivePremium) "FameGram ${activeTier.displayName} Active" else "FameGram Monthly Plans",
                                     color = Color.White,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold
@@ -191,11 +223,11 @@ fun SettingsAndSandboxScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = if (hasActivePremium) {
-                                    "VIP Membership active • Unlimited AI DMs, Posts, Stories, Likes & Comments."
+                                    "${activeTier.displayName} (${activeTier.priceDisplay}) • Higher AI chat limits, analytics & creator perks."
                                 } else {
-                                    "₹1,999/month subscription • Unlimited AI DMs, Posts, Stories, Analytics Pro & VIP badge."
+                                    "1-Month Plans: Basic ₹599 • Pro ₹999 • Max ₹1,999. Explore benefits or redeem an access code."
                                 },
-                                color = Color(0xFFE7DAFA),
+                                color = Color(0xFFFFE7D4),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -205,7 +237,7 @@ fun SettingsAndSandboxScreen(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = if (hasActivePremium) "MANAGE" else "₹1,999/mo",
+                                text = if (hasActivePremium) "MANAGE" else "PLANS",
                                 color = Color(0xFF1A1002),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Black,
@@ -297,7 +329,7 @@ fun SettingsAndSandboxScreen(
                 }
             }
 
-            // SANDBOX MODE HEADER & UNLOCK SECTION (₹99 Lifetime Play Product + Unified 3-Code Redemption — Strictly Separate from Premium)
+            // DEDICATED SANDBOX ENTRY (Phase 6: Strictly Separate ₹99/month, accessed ONLY via Settings -> Sandbox)
             item(key = "sandbox_mode_card") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -306,9 +338,11 @@ fun SettingsAndSandboxScreen(
                         .fillMaxWidth()
                         .border(
                             width = 1.5.dp,
-                            color = if (hasActiveSandbox) BrandEmerald else BrandViolet.copy(alpha = 0.5f),
+                            color = if (hasActiveSandbox) BrandEmerald else BrandCopper.copy(alpha = 0.6f),
                             shape = RoundedCornerShape(20.dp)
                         )
+                        .clickable(onClick = onOpenSandbox)
+                        .testTag("settings_open_sandbox_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -326,92 +360,62 @@ fun SettingsAndSandboxScreen(
                                 Icon(
                                     imageVector = if (hasActiveSandbox) Icons.Default.AutoAwesome else Icons.Default.Key,
                                     contentDescription = null,
-                                    tint = if (hasActiveSandbox) BrandEmerald else BrandViolet
+                                    tint = if (hasActiveSandbox) BrandEmerald else BrandCopperSoft
                                 )
                                 Text(
-                                    text = "SANDBOX",
+                                    text = "Sandbox",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Surface(
-                                color = if (hasActiveSandbox) BrandEmerald.copy(alpha = 0.2f) else BrandAmber.copy(alpha = 0.2f),
+                                color = if (hasActiveSandbox) BrandEmerald.copy(alpha = 0.2f) else BrandCopper.copy(alpha = 0.2f),
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     text = if (hasActiveSandbox) {
-                                        if (sandboxExpiryLabel != null) "ACTIVE UNTIL $sandboxExpiryLabel" else "LIFETIME SANDBOX"
+                                        if (sandboxExpiryLabel != null) "ACTIVE UNTIL $sandboxExpiryLabel" else "SANDBOX ACTIVE"
                                     } else {
-                                        "NORMAL SANDBOX"
+                                        billingState.sandboxFormattedPrice.ifBlank { "₹99/month" }
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (hasActiveSandbox) BrandEmerald else BrandAmber,
+                                    color = if (hasActiveSandbox) BrandEmerald else BrandCopperSoft,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
 
-                        if (hasActiveSandbox) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.LockOpen, contentDescription = null, tint = BrandEmerald, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = if (sandboxExpiryLabel != null) {
-                                        "Unlimited Sandbox active through $sandboxExpiryLabel. Sandbox is separate from FameGram Premium."
-                                    } else {
-                                        "Lifetime Unlimited Sandbox active! Unlimited coins & follower generator unlocked."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BrandEmerald
-                                )
-                            }
-                        } else {
+                        Text(
+                            text = if (hasActiveSandbox) {
+                                "Sandbox Monthly Membership is active. Tap to open Sandbox tools & instant follower simulator."
+                            } else {
+                                "Standalone ₹99/month add-on for instant follower simulation up to 1B+. Strictly separate from Basic, Pro, and Max plans."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Button(
+                            onClick = onOpenSandbox,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (hasActiveSandbox) BrandEmerald else BrandCopper
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_sandbox_open_btn")
+                        ) {
                             Text(
-                                text = "Unlock Lifetime Sandbox via Google Play (${billingState.sandboxFormattedPrice.ifBlank { "₹99" }} one-time) — strictly separate from FameGram Premium (₹1,999/month).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = if (hasActiveSandbox) "Open Sandbox Tools" else "Open Sandbox (${billingState.sandboxFormattedPrice.ifBlank { "₹99/month" }})",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = onLaunchSandboxPurchase,
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("sandbox_play_purchase_btn")
-                                ) {
-                                    Text(
-                                        text = "Unlock Sandbox (${billingState.sandboxFormattedPrice.ifBlank { "₹99" }})",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onRestorePurchases,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("sandbox_restore_btn")
-                                ) {
-                                    Text("Restore")
-                                }
-                            }
-                            if (profile.sandboxPurchaseState == "PENDING_VERIFICATION" || billingState.hasPendingSandboxPurchase) {
-                                Text(
-                                    text = "Sandbox purchase received — awaiting server-side Google Play verification.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = BrandAmber
-                                )
-                            }
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
-                            text = "Redeem Access Code (Sandbox / Premium)",
+                            text = "Redeem Access Code (Basic / Pro / Max / Sandbox)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -455,6 +459,77 @@ fun SettingsAndSandboxScreen(
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.testTag("sandbox_secret_code_error")
                             )
+                        }
+                    }
+                }
+            }
+
+            // Phase 13, 16 & 23: Live Viewer Cap, Story Top Viewers Count & Moderation Appeals Status
+            item(key = "creator_simulation_and_moderation_prefs") {
+                val blockedThreads = remember(chatThreads) {
+                    chatThreads.filter { ModerationEngine.isConversationBlocked(it) }
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Live & Story Creator Settings",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Live Concurrent Viewer Cap (configurable up to 100M)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                10_000_000L to "10M",
+                                50_000_000L to "50M",
+                                80_000_000L to "80M",
+                                100_000_000L to "100M"
+                            ).forEach { (cap, label) ->
+                                FilterChip(
+                                    selected = profile.liveViewerCap == cap,
+                                    onClick = { onUpdateLiveAndStorySettings(cap, profile.storyTopViewersCount) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Story Top Viewers Limit (for 1M+ follower accounts)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(35, 50, 75, 100).forEach { count ->
+                                FilterChip(
+                                    selected = profile.storyTopViewersCount == count,
+                                    onClick = { onUpdateLiveAndStorySettings(profile.liveViewerCap, count) },
+                                    label = { Text("Top $count") }
+                                )
+                            }
+                        }
+                        if (blockedThreads.isNotEmpty() || moderationAppeals.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = "Blocked AI Conversations & Appeals (${blockedThreads.size} blocked • ${moderationAppeals.size} appeals)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            blockedThreads.forEach { t ->
+                                Text(
+                                    text = "• ${t.contactName} (@${t.contactHandle}) — Appeal: ${t.appealStatus.ifBlank { "NOT SUBMITTED (Free to appeal inside chat)" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -711,7 +786,114 @@ fun SettingsAndSandboxScreen(
                 }
             }
 
-            // Account, Sign Out & Account Deletion (Play Store Requirement)
+            // Phase 5: Multi-Profile Manager (Settings -> Account -> Manage Profiles)
+            item(key = "manage_profiles_section") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenManageProfiles)
+                        .testTag("settings_manage_profiles_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ManageAccounts, contentDescription = null, tint = BrandAmber)
+                            Column {
+                                Text(
+                                    "Manage Profiles ($profileSlotCount / $maxProfilesAllowed)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Switch creator personas without signing out • Free: 1 • Basic: 2 • Pro: 3 • Max: 6",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text("Open", color = BrandAmber, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Phase 3: Dedicated Admin Access Entry (strictly separate from promo/access code box)
+            item(key = "admin_access_section") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAdminSessionActive) BrandEmerald.copy(alpha = 0.7f) else BrandViolet.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (isAdminSessionActive) {
+                                onOpenAdminDashboard()
+                            } else {
+                                adminCredentialInput = ""
+                                adminError = null
+                                showAdminAccessDialog = true
+                            }
+                        }
+                        .testTag("settings_admin_access_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = if (isAdminSessionActive) BrandEmerald else BrandViolet
+                            )
+                            Column {
+                                Text(
+                                    text = if (isAdminSessionActive) "Admin Dashboard (Active)" else "Admin Access",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAdminSessionActive) {
+                                        "Verified session active • Manage feature flags, ordering, users & audit logs"
+                                    } else {
+                                        "Authorized FameGram administrators only (server-verified & rate-limited)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isAdminSessionActive) "Open" else "Verify",
+                            color = if (isAdminSessionActive) BrandEmerald else BrandViolet,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Account, Multi-Gmail Switch, Play Billing Restore & Account Deletion (Phases 1 & 4)
             item(key = "account_section") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -729,6 +911,30 @@ fun SettingsAndSandboxScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedButton(
+                            onClick = onRestorePurchases,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_restore_purchases_button")
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Restore Google Play Purchases")
+                        }
+                        OutlinedButton(
+                            onClick = onSwitchGoogleAccount,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("switch_google_account_button")
+                        ) {
+                            Icon(Icons.Default.SwitchAccount, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Switch Google Account")
+                        }
+                        OutlinedButton(
                             onClick = onSignOut,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -742,11 +948,10 @@ fun SettingsAndSandboxScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                deleteConfirmTyped = ""
-                                showDeleteConfirmStep1 = true
+                                showSurrenderWarningStep1 = true
                             },
                             enabled = !isDeletingAccount,
-                            border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.7f)),
+                            border = BorderStroke(1.2.dp, BrandCoral.copy(alpha = 0.75f)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -756,11 +961,11 @@ fun SettingsAndSandboxScreen(
                             if (isDeletingAccount) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandCoral)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Deleting Account...", color = BrandCoral)
+                                Text("Deleting Account & Restarting...", color = BrandCoral, fontWeight = FontWeight.SemiBold)
                             } else {
                                 Icon(Icons.Default.DeleteForever, contentDescription = null, tint = BrandCoral, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Delete Account & All Data", color = BrandCoral, fontWeight = FontWeight.Bold)
+                                Text("Delete My Account / Surrender", color = BrandCoral, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -803,38 +1008,201 @@ fun SettingsAndSandboxScreen(
         )
     }
 
-    if (showDeleteConfirmStep1) {
+    if (showAdminAccessDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteConfirmStep1 = false },
-            title = { Text("Delete Account & All Cloud Data?", color = BrandCoral, fontWeight = FontWeight.Bold) },
+            onDismissRequest = { if (!isAdminBusy) showAdminAccessDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.AdminPanelSettings,
+                    contentDescription = null,
+                    tint = BrandViolet,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = { Text("Administrator Verification", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "This permanently erases your FameGram profile, posts, reels, stories, AI chat history, followers, sponsorships, and notifications from Firebase. Type DELETE below to confirm."
+                        text = "Enter your administrator passphrase. Access is strictly verified against the server admin allowlist and rate-limited against repeated failed attempts.",
+                        style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
-                        value = deleteConfirmTyped,
-                        onValueChange = { deleteConfirmTyped = it },
-                        label = { Text("Type DELETE to confirm") },
+                        value = adminCredentialInput,
+                        onValueChange = {
+                            adminCredentialInput = it
+                            adminError = null
+                        },
+                        label = { Text("Admin Passphrase") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        visualTransformation = PasswordVisualTransformation(),
+                        isError = adminError != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_credential_input")
                     )
+                    if (adminError != null) {
+                        Text(
+                            text = adminError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("admin_credential_error")
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showDeleteConfirmStep1 = false
-                        onDeleteAccount()
+                        onVerifyAdminAccess(
+                            adminCredentialInput,
+                            {
+                                adminCredentialInput = ""
+                                showAdminAccessDialog = false
+                                onOpenAdminDashboard()
+                            },
+                            { err -> adminError = err }
+                        )
                     },
-                    enabled = deleteConfirmTyped.trim().equals("DELETE", ignoreCase = true),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral)
+                    enabled = !isAdminBusy && adminCredentialInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandViolet),
+                    modifier = Modifier.testTag("admin_credential_submit")
                 ) {
-                    Text("Permanently Delete", color = Color.White)
+                    if (isAdminBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text("Verify & Enter", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmStep1 = false }) { Text("Cancel") }
+                TextButton(
+                    onClick = { showAdminAccessDialog = false },
+                    enabled = !isAdminBusy
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showSurrenderWarningStep1) {
+        val activePlanNote = if (hasActivePremium || hasActiveSandbox) {
+            "Google Play Subscription Notice: Deleting your FameGram account does NOT automatically cancel Google Play Billing subscriptions. Cancel auto-renewal inside Google Play Store → Payments & Subscriptions if you no longer wish to be billed. If you keep an active Google Play subscription and recreate an account on the same Google Play account, tap 'Restore Google Play Purchases' to restore it via verified purchase-token ownership."
+        } else {
+            "Google Play Subscription Notice: Deleting your FameGram account and managing Google Play subscriptions are separate actions. Any active Google Play subscription can be restored only through verified Google Play 'Restore Purchases' (never email-only matching)."
+        }
+        AlertDialog(
+            onDismissRequest = { showSurrenderWarningStep1 = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = BrandCoral,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Delete Account or Profile?",
+                    color = BrandCoral,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Deleting your entire FameGram account permanently erases your cloud profile, secondary profiles, posts, reels, stories, AI chats, sponsorships, coins, and notifications, and restarts from 0."
+                    )
+                    if (profileSlotCount > 1) {
+                        OutlinedButton(
+                            onClick = {
+                                showSurrenderWarningStep1 = false
+                                onDeleteActiveProfileOnly()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("delete_this_profile_only_button")
+                        ) {
+                            Text("Delete This Profile Only (Keep Account & Plan)")
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BrandEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = activePlanNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSurrenderWarningStep1 = false
+                        showSurrenderConfirmStep2 = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                    modifier = Modifier.testTag("surrender_step1_continue")
+                ) {
+                    Text("Delete Entire Account", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSurrenderWarningStep1 = false },
+                    modifier = Modifier.testTag("surrender_step1_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showSurrenderConfirmStep2) {
+        AlertDialog(
+            onDismissRequest = { showSurrenderConfirmStep2 = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Flag,
+                    contentDescription = null,
+                    tint = BrandCoral,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Final Confirmation & Re-Auth",
+                    color = BrandCoral,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You will be asked to confirm your Google Sign-In before permanent deletion. Your entire FameGram account will be erased and the app will restart from 0."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSurrenderConfirmStep2 = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                    modifier = Modifier.testTag("surrender_step2_confirm")
+                ) {
+                    Text("Verify & Delete Forever", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSurrenderConfirmStep2 = false },
+                    modifier = Modifier.testTag("surrender_step2_cancel")
+                ) {
+                    Text("Keep My Account")
+                }
             }
         )
     }

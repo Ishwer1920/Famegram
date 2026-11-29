@@ -120,6 +120,7 @@ import com.example.core.copyPickedMediaToAppStorage
 import com.example.core.formatClockTime
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
+import com.example.engine.ModerationEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.model.ChatMessage
@@ -168,16 +169,19 @@ fun DirectMessagesInboxScreen(
     var showCreateGroupSheet by remember { mutableStateOf(false) }
 
     val filters = listOf(
-        "All", "Groups", "Pinned", "Requests", "VIP & Celebs", "Influencers",
+        "All", "Groups", "Admin AI", "Pinned", "Requests", "VIP & Celebs", "Influencers",
         "Rivals", "Brands", "Friends & Fans", "New & Followers", "Archived"
     )
 
     val threadsById = remember(threads) { threads.associateBy { it.contactId } }
-    val isActivePremium = remember(profile.isPremium, profile.premiumSubscriptionStatus, profile.premiumExpiresAtEpochMs) {
-        QuotaAndLoyaltyEngine.hasActivePremiumEntitlement(profile)
-    }
-    val dmQuota = remember(isActivePremium, profile.quotaDmTimestamps) {
-        QuotaAndLoyaltyEngine.evaluate(QuotaAction.DIRECT_MESSAGE, profile.quotaDmTimestamps, isActivePremium)
+    val dmQuota = remember(
+        profile.isPremium,
+        profile.subscriptionTier,
+        profile.premiumSubscriptionStatus,
+        profile.premiumExpiresAtEpochMs,
+        profile.quotaDmTimestamps
+    ) {
+        QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.DIRECT_MESSAGE, profile.quotaDmTimestamps, profile)
     }
 
     val contacts = remember(roleFilter, searchQuery, threads, profile.blockedAccountIds) {
@@ -188,6 +192,7 @@ fun DirectMessagesInboxScreen(
                 val thread = threadsById[p.id]
                 val isArchived = thread?.archived == true
                 val roleMatch = when (roleFilter) {
+                    "Admin AI" -> p.role == ContactRole.ADMIN && !isArchived
                     "Pinned" -> thread?.pinned == true && !isArchived
                     "Requests" -> (thread?.isRequest == true || p.role == ContactRole.STRANGER) && !isArchived
                     "Archived" -> isArchived
@@ -620,7 +625,8 @@ fun DirectMessageRoomScreen(
     onDeleteMessage: (messageId: String) -> Unit = {},
     onStartVoiceCall: () -> Unit = {},
     onStartVideoCall: () -> Unit = {},
-    onForwardMessageTo: (DirectoryPersona, String) -> Unit = { _, _ -> }
+    onForwardMessageTo: (DirectoryPersona, String) -> Unit = { _, _ -> },
+    onSubmitModerationAppeal: (ChatThread, String) -> Unit = { _, _ -> }
 ) {
     var draft by remember { mutableStateOf("") }
     var searchMode by remember { mutableStateOf(false) }
@@ -632,6 +638,11 @@ fun DirectMessageRoomScreen(
     var editDraft by remember { mutableStateOf("") }
     var showSharedMediaSheet by remember { mutableStateOf(false) }
     var fullScreenMediaMsg by remember { mutableStateOf<ChatMessage?>(null) }
+    var showAppealDialog by remember { mutableStateOf(false) }
+    var appealReasonDraft by remember { mutableStateOf("") }
+    val isConversationBlocked = remember(thread?.moderationBlocked, thread?.warningCount) {
+        ModerationEngine.isConversationBlocked(thread)
+    }
 
     val listState = rememberLazyListState()
     val context = LocalContext.current
@@ -763,10 +774,11 @@ fun DirectMessageRoomScreen(
                                 VerifiedBadgeIcon(size = 15.dp)
                             }
                         }
+                        val isPersonaTyping = aiState.isStreaming && (aiState.contactId == null || aiState.contactId == persona.id)
                         Text(
-                            text = if (aiState.isStreaming) "Typing..." else "${tier.title} • Loyalty $relationshipLevel/100",
+                            text = if (isPersonaTyping) "Typing..." else "${tier.title} • Loyalty $relationshipLevel/100",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (aiState.isStreaming) ChatSentCoral else BrandAmber
+                            color = if (isPersonaTyping) ChatSentCoral else BrandAmber
                         )
                     }
                 }
@@ -839,7 +851,7 @@ fun DirectMessageRoomScreen(
                     .clip(RoundedCornerShape(50))
             )
             Text(
-                text = "${persona.role.label} • ${tier.title} Perk: ${tier.perkDescription}",
+                text = "${persona.role.label} • ${tier.title} Perk: ${tier.description}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -889,12 +901,13 @@ fun DirectMessageRoomScreen(
                 }
             }
 
-            if (aiState.isStreaming) {
+            val matchesCurrentPersona = aiState.contactId == null || aiState.contactId == persona.id
+            if (aiState.isStreaming && matchesCurrentPersona) {
                 item(key = "streaming_bubble") {
                     SwipeableChatBubble(
                         message = ChatMessage(
                             sender = "AI",
-                            text = aiState.streamingText.ifBlank { "${persona.handle} is typing..." }
+                            text = aiState.streamingText.ifBlank { "${persona.name} is typing..." }
                         ),
                         isPlayer = false,
                         isStreaming = true,
@@ -905,17 +918,40 @@ fun DirectMessageRoomScreen(
                 }
             }
 
-            if (aiState.errorMessage != null) {
+            if (aiState.moderationWarningBanner != null && matchesCurrentPersona && !isConversationBlocked) {
+                item(key = "moderation_warning_banner") {
+                    Surface(
+                        color = BrandLiveRed.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_moderation_warning_banner")
+                    ) {
+                        Text(
+                            text = aiState.moderationWarningBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
+            if (aiState.errorMessage != null && matchesCurrentPersona) {
                 item(key = "ai_error_card") {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_ai_error_card")
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = aiState.errorMessage,
@@ -925,14 +961,21 @@ fun DirectMessageRoomScreen(
                             )
                             val retryText = aiState.lastFailedMessage
                             if (retryText != null) {
-                                IconButton(
+                                TextButton(
                                     onClick = { onRetryFailed(retryText) },
                                     modifier = Modifier.testTag("chat_retry_button")
                                 ) {
                                     Icon(
                                         Icons.Default.Refresh,
                                         contentDescription = "Retry AI reply",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Retry",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -1085,6 +1128,98 @@ fun DirectMessageRoomScreen(
                         ) { Text("Send", color = Color.White) }
                     }
                 }
+            }
+        } else if (isConversationBlocked) {
+            // Phase 9: Per-conversation moderation block (ONLY this chat is locked; other conversations remain open)
+            Surface(
+                color = BrandLiveRed.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("chat_blocked_panel")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = ModerationEngine.WARNING_3_TEXT,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Only this conversation with ${persona.name} is blocked. All other conversations remain open. Appealing is completely free.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val appealStatus = thread?.appealStatus.orEmpty()
+                    if (appealStatus == "PENDING") {
+                        Text(
+                            text = "Appeal Status: Under Review (submitted free of charge)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BrandAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else if (thread != null) {
+                        Button(
+                            onClick = { showAppealDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = ChatSentCoral),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_submit_appeal_button")
+                        ) {
+                            Text("Submit Free Appeal / Review", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            if (showAppealDialog && thread != null) {
+                AlertDialog(
+                    onDismissRequest = { showAppealDialog = false },
+                    title = { Text("Request Conversation Review (Free)") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Explain why you believe this conversation block should be reviewed. Submitting an appeal is always free.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedTextField(
+                                value = appealReasonDraft,
+                                onValueChange = { appealReasonDraft = it.take(400) },
+                                label = { Text("Your explanation") },
+                                minLines = 3,
+                                maxLines = 5,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("appeal_reason_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (appealReasonDraft.trim().length >= 5) {
+                                    onSubmitModerationAppeal(thread, appealReasonDraft.trim())
+                                    appealReasonDraft = ""
+                                    showAppealDialog = false
+                                }
+                            },
+                            enabled = appealReasonDraft.trim().length >= 5,
+                            modifier = Modifier.testTag("appeal_submit_confirm")
+                        ) {
+                            Text("Submit Appeal")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showAppealDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
         } else {
             // Tactile Composer Bar (Photo & Video Picker + Real MediaRecorder Voice Note + Send)

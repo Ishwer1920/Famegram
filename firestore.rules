@@ -17,6 +17,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Zero-trust server-enforced administrator allowlist (Phase 3)
+    function isAuthorizedAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'ishwer1920@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -42,89 +50,122 @@ service cloud.firestore {
     }
 
     function isOptionalString(data, key, maxLen) {
-      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+      let val = data.get(key, '');
+      return val is string && val.size() <= maxLen;
     }
 
     function isOptionalBool(data, key) {
-      return !(key in data) || (data[key] is bool);
+      return data.get(key, false) is bool;
     }
 
     function isOptionalIntRange(data, key, minVal, maxVal) {
-      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+      let val = data.get(key, minVal);
+      return val is int && val >= minVal && val <= maxVal;
     }
 
     function isOptionalStringList(data, key, maxLen) {
-      return !(key in data) || isStringList(data[key], maxLen);
+      let arr = data.get(key, []);
+      return arr is list && arr.size() <= maxLen;
     }
 
     function isOptionalIntList(data, key, maxLen) {
-      return !(key in data) || isIntList(data[key], maxLen);
+      let arr = data.get(key, []);
+      return arr is list && arr.size() <= maxLen;
     }
 
-    // Zero-trust rule: Client can NEVER self-elevate isPremium to true
+    // Zero-trust rule: Client can NEVER self-elevate isPremium, subscriptionTier, or sandboxUnlimited
     function premiumEntitlementUnchanged() {
-      return (!('isPremium' in existing()) && (!('isPremium' in incoming()) || incoming().isPremium == false)) ||
-             ('isPremium' in existing() && ('isPremium' in incoming()) && incoming().isPremium == existing().isPremium);
+      return incoming().get('isPremium', false) == existing().get('isPremium', false);
+    }
+
+    function sandboxEntitlementUnchanged() {
+      return incoming().get('sandboxUnlimited', false) == existing().get('sandboxUnlimited', false);
+    }
+
+    function subscriptionTierUnchanged() {
+      return incoming().get('subscriptionTier', 'FREE') == existing().get('subscriptionTier', 'FREE');
+    }
+
+    function isFreeDefaultEntitlements(data) {
+      return data.get('isPremium', false) == false &&
+             data.get('subscriptionTier', 'FREE') == 'FREE' &&
+             data.get('sandboxUnlimited', false) == false &&
+             data.get('premiumPurchaseState', 'NONE') == 'NONE' &&
+             data.get('premiumSubscriptionStatus', 'NONE') == 'NONE' &&
+             data.get('premiumSource', 'NONE') == 'NONE' &&
+             data.get('sandboxPurchaseState', 'NONE') == 'NONE' &&
+             data.get('sandboxSubscriptionStatus', 'NONE') == 'NONE' &&
+             data.get('sandboxSource', 'NONE') == 'NONE';
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
 
+    function isValidPlayerCore(data, userId) {
+      let bio = data.get('bio', '');
+      return data.userId == userId &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             bio is string && bio.size() <= 250 &&
+             data.get('profileTheme', 'SUNSET') in ['SUNSET', 'MIDNIGHT', 'ROSE', 'EMERALD', 'GOLD'] &&
+             data.get('profileLayout', 'GRID') in ['GRID', 'EDITORIAL', 'COMPACT'] &&
+             data.get('creatorBadgeTier', 'NONE') in ['NONE', 'RISING', 'VERIFIED', 'SILVER', 'GOLD', 'GLOBAL_ICON'];
+    }
+
+    function isValidPlayerEntitlementsAndOnboarding(data) {
+      let sExp = data.get('sandboxExpiresAtEpochMs', 0);
+      let pExp = data.get('premiumExpiresAtEpochMs', 0);
+      return data.get('sandboxUnlimited', false) is bool &&
+             data.get('sandboxPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR'] &&
+             data.get('sandboxSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'CANCELLED', 'EXPIRED'] &&
+             data.get('sandboxSource', 'NONE') in ['NONE', 'PLAY_INAPP', 'PLAY_SUBSCRIPTION', 'ACCESS_CODE', 'DEV_CODE', 'ADMIN_OVERRIDE'] &&
+             sExp is int && sExp >= 0 &&
+             data.get('isPremium', false) is bool &&
+             data.get('subscriptionTier', 'FREE') in ['FREE', 'BASIC', 'PRO', 'MAX'] &&
+             data.get('premiumPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR'] &&
+             data.get('premiumSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'CANCELLED', 'EXPIRED'] &&
+             data.get('premiumSource', 'NONE') in ['NONE', 'PLAY_SUBSCRIPTION', 'ACCESS_CODE', 'DEV_CODE', 'ADMIN_OVERRIDE'] &&
+             pExp is int && pExp >= 0;
+    }
+
+    function isValidPlayerPreferences(data) {
+      let step = data.get('onboardingStep', 0);
+      let cap = data.get('liveViewerCap', 100000000);
+      let stv = data.get('storyTopViewersCount', 35);
+      return data.get('onboardingCompleted', false) is bool &&
+             step is int && step >= 0 && step <= 10 &&
+             data.get('discoveryCreatorPreference', 'ALL') in ['ALL', 'WOMEN', 'MEN'] &&
+             cap is int && cap >= 1000 &&
+             stv is int && stv >= 30 && stv <= 100;
+    }
+
+    function isValidPlayerStatsAndLists(data) {
+      let fc = data.get('followerCount', 0);
+      let pf = data.get('purchasedFollowers', 0);
+      let fg = data.get('followingCount', 0);
+      let coins = data.get('coins', 0);
+      let pc = data.get('purchasedCoins', 0);
+      let te = data.get('totalCoinsEarned', 0);
+      let ts = data.get('totalCoinsSpent', 0);
+      let off = data.get('coverOffsetY', 0.5);
+      let rep = data.get('reputation', 0);
+      return fc is int && fc >= 0 &&
+             pf is int && pf >= 0 &&
+             fg is int && fg >= 0 &&
+             coins is int && coins >= 0 &&
+             pc is int && pc >= 0 &&
+             te is int && te >= 0 &&
+             ts is int && ts >= 0 &&
+             off is number && off >= 0 && off <= 1 &&
+             rep is int && rep >= 0 && rep <= 100000 &&
+             (!('createdAt' in data) || isValidTimestamp(data.createdAt)) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
     function isValidPlayerProfile(data, userId) {
-      return data.userId is string && data.userId == userId &&
-             data.username is string && data.username.size() >= 3 && data.username.size() <= 30 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
-             data.bio is string && data.bio.size() <= 200 &&
-             data.website is string && data.website.size() <= 120 &&
-             data.category is string && data.category.size() <= 40 &&
-             data.avatarPreset is string && data.avatarPreset.size() <= 300 &&
-             isOptionalString(data, 'coverBannerPreset', 300) &&
-             data.profileTheme in ['SUNSET', 'MIDNIGHT', 'ROSE', 'EMERALD', 'GOLD'] &&
-             data.profileLayout in ['GRID', 'EDITORIAL', 'COMPACT'] &&
-             data.darkMode is bool &&
-             data.followerCount is int && data.followerCount >= 0 && data.followerCount <= 2000000000 &&
-             data.purchasedFollowers is int && data.purchasedFollowers >= 0 && data.purchasedFollowers <= 2000000000 &&
-             data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 10000 &&
-             data.coins is int && data.coins >= 0 && data.coins <= 2000000000 &&
-             data.reputation is int && data.reputation >= 0 && data.reputation <= 1000 &&
-             data.sandboxUnlimited is bool &&
-             (!('sandboxPurchaseState' in data) || data.sandboxPurchaseState in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR']) &&
-             (!('sandboxSource' in data) || data.sandboxSource in ['NONE', 'PLAY_INAPP', 'ACCESS_CODE', 'DEV_CODE']) &&
-             isOptionalIntRange(data, 'sandboxExpiresAtEpochMs', 0, 9999999999999) &&
-             isOptionalString(data, 'sandboxPurchaseToken', 500) &&
-             isOptionalIntRange(data, 'lastWorldSyncEpochMs', 0, 9999999999999) &&
-             isOptionalIntRange(data, 'worldSpeedMultiplier', 1, 60) &&
-             isOptionalBool(data, 'isPremium') &&
-             (!('premiumPurchaseState' in data) || data.premiumPurchaseState in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR']) &&
-             (!('premiumSubscriptionStatus' in data) || data.premiumSubscriptionStatus in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'CANCELLED', 'EXPIRED']) &&
-             (!('premiumSource' in data) || data.premiumSource in ['NONE', 'PLAY_SUBSCRIPTION', 'ACCESS_CODE']) &&
-             isOptionalIntRange(data, 'premiumExpiresAtEpochMs', 0, 9999999999999) &&
-             isOptionalBool(data, 'premiumAutoRenewing') &&
-             isOptionalString(data, 'premiumPurchaseToken', 500) &&
-             data.verifiedBadge is bool &&
-             data.creatorBadgeTier in ['NONE', 'RISING', 'VERIFIED', 'SILVER', 'GOLD', 'GLOBAL_ICON'] &&
-             data.totalLikes is int && data.totalLikes >= 0 &&
-             data.totalComments is int && data.totalComments >= 0 &&
-             data.totalShares is int && data.totalShares >= 0 &&
-             data.totalReach is int && data.totalReach >= 0 &&
-             data.totalReelViews is int && data.totalReelViews >= 0 &&
-             data.totalStoryViews is int && data.totalStoryViews >= 0 &&
-             data.dailyLoginStreak is int && data.dailyLoginStreak >= 0 && data.dailyLoginStreak <= 36500 &&
-             data.lastLoginDayKey is string && data.lastLoginDayKey.size() <= 20 &&
-             isStringList(data.followingIds, 100) &&
-             isStringList(data.completedTaskIds, 100) &&
-             isStringList(data.unlockedMilestoneIds, 50) &&
-             isStringList(data.highlights, 20) &&
-             isIntList(data.growthHistory, 30) &&
-             isOptionalIntList(data, 'quotaDmTimestamps', 30) &&
-             isOptionalIntList(data, 'quotaPostTimestamps', 10) &&
-             isOptionalIntList(data, 'quotaStoryTimestamps', 10) &&
-             isOptionalIntList(data, 'quotaLikeTimestamps', 120) &&
-             isOptionalIntList(data, 'quotaCommentTimestamps', 50) &&
-             isOptionalStringList(data, 'savedDirectoryPostIds', 100) &&
-             isOptionalStringList(data, 'blockedAccountIds', 100) &&
-             isOptionalStringList(data, 'reportedContentIds', 100) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+      return isValidPlayerCore(data, userId) &&
+             isValidPlayerEntitlementsAndOnboarding(data) &&
+             isValidPlayerPreferences(data) &&
+             isValidPlayerStatsAndLists(data);
     }
 
     function isValidCreatorPost(data, userId) {
@@ -226,7 +267,7 @@ service cloud.firestore {
              data.contactId is string && data.contactId == contactId &&
              data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 60 &&
              data.contactHandle is string && data.contactHandle.size() >= 1 && data.contactHandle.size() <= 40 &&
-             data.contactRole in ['STRANGER', 'REGULAR_FOLLOWER', 'FAN', 'FRIEND', 'BEST_FRIEND', 'INFLUENCER', 'RIVAL', 'BRAND', 'CELEBRITY', 'VIP'] &&
+             data.contactRole in ['STRANGER', 'REGULAR_FOLLOWER', 'FAN', 'FRIEND', 'BEST_FRIEND', 'INFLUENCER', 'RIVAL', 'BRAND', 'CELEBRITY', 'VIP', 'ADMIN'] &&
              data.relationshipLevel is int && data.relationshipLevel >= 0 && data.relationshipLevel <= 100 &&
              data.lastMessage is string && data.lastMessage.size() <= 500 &&
              data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 999 &&
@@ -234,6 +275,12 @@ service cloud.firestore {
              isOptionalBool(data, 'archived') &&
              isOptionalBool(data, 'isRequest') &&
              isOptionalString(data, 'memorySummary', 400) &&
+             isOptionalIntRange(data, 'warningCount', 0, 10) &&
+             isOptionalBool(data, 'moderationBlocked') &&
+             isOptionalString(data, 'moderationBlockedReason', 240) &&
+             (!('appealStatus' in data) || data.appealStatus in ['NONE', 'SUBMITTED', 'APPROVED', 'REJECTED']) &&
+             isOptionalString(data, 'appealMessage', 400) &&
+             isOptionalIntRange(data, 'lastViolationEpochMs', 0, 9999999999999) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -276,7 +323,7 @@ service cloud.firestore {
     function isValidCoinTransaction(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-             data.category in ['REWARD', 'TASK', 'SPONSORSHIP', 'MILESTONE', 'SANDBOX', 'DAILY'] &&
+             data.category in ['REWARD', 'TASK', 'SPONSORSHIP', 'MILESTONE', 'SANDBOX', 'DAILY', 'PROMOTION', 'PURCHASE', 'REFUND'] &&
              data.amount is int &&
              data.balanceAfter is int && data.balanceAfter >= 0 &&
              isValidTimestamp(data.createdAt);
@@ -285,7 +332,8 @@ service cloud.firestore {
     function isValidAppNotification(data, userId) {
       return data.userId is string && data.userId == userId &&
              isOptionalString(data, 'eventId', 120) &&
-             data.type in ['LIKE', 'COMMENT', 'FOLLOW', 'REEL', 'STORY', 'DM', 'CALL', 'LIVE', 'COLLAB', 'MILESTONE', 'BRAND', 'CELEB', 'VIRAL', 'SYSTEM', 'DAILY', 'EVENT'] &&
+             data.type in ['LIKE', 'COMMENT', 'SHARE', 'SAVE', 'MENTION', 'FOLLOW', 'REEL', 'STORY', 'DM', 'AI_DM', 'CALL', 'MISSED_CALL', 'LIVE', 'LIVE_INVITE', 'COLLAB', 'MILESTONE', 'BRAND', 'CELEB', 'VIRAL', 'PROMOTION', 'COMMUNITY', 'ANNOUNCEMENT', 'SECURITY', 'UPDATE', 'SUBSCRIPTION', 'ADMIN', 'SYSTEM', 'DAILY', 'EVENT'] &&
+             (!('priority' in data) || data.priority in ['NORMAL', 'HIGH', 'CRITICAL']) &&
              isOptionalString(data, 'title', 120) &&
              data.actorHandle is string && data.actorHandle.size() >= 1 && data.actorHandle.size() <= 40 &&
              isOptionalString(data, 'senderId', 80) &&
@@ -294,7 +342,9 @@ service cloud.firestore {
              isOptionalString(data, 'relatedConversationId', 120) &&
              isOptionalString(data, 'relatedProfileId', 120) &&
              isOptionalString(data, 'deepLinkDestination', 140) &&
-             (!('deliveryStatus' in data) || data.deliveryStatus in ['PENDING', 'DELIVERED', 'SUPPRESSED']) &&
+             (!('deliveryStatus' in data) || data.deliveryStatus in ['PENDING', 'BACKEND_CREATED', 'DELIVERED', 'FCM_ACCEPTED', 'FCM_FAILED', 'NO_ACTIVE_TOKENS', 'DISPLAYED', 'OPENED', 'SUPPRESSED']) &&
+             isOptionalIntRange(data, 'expiresAtEpochMs', 0, 9999999999999) &&
+             isOptionalString(data, 'fcmErrorSummary', 240) &&
              isOptionalIntRange(data, 'groupedCount', 1, 10000000) &&
              data.readFlag is bool &&
              isValidTimestamp(data.createdAt);
@@ -322,30 +372,32 @@ service cloud.firestore {
     // --- COLLECTION RULES ---
 
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAuthorizedAdmin()) && isValidId(userId);
+      allow list: if isAuthorizedAdmin();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll([
-                         'userId', 'username', 'displayName', 'bio', 'website', 'category',
-                         'avatarPreset', 'profileTheme', 'profileLayout', 'darkMode',
-                         'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
-                         'reputation', 'sandboxUnlimited', 'verifiedBadge', 'creatorBadgeTier',
-                         'totalLikes', 'totalComments', 'totalShares', 'totalReach',
-                         'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
-                         'followingIds', 'completedTaskIds', 'unlockedMilestoneIds', 'highlights',
-                         'growthHistory', 'createdAt', 'updatedAt'
+                         'userId', 'username', 'displayName',
+                         'followerCount', 'coins', 'reputation',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'username', 'displayName', 'bio', 'website', 'category',
-                         'avatarPreset', 'coverBannerPreset', 'profileTheme', 'profileLayout', 'darkMode',
-                         'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
-                         'reputation', 'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSource',
-                         'sandboxExpiresAtEpochMs', 'sandboxPurchaseToken',
-                         'isPremium', 'premiumPurchaseState',
+                         'avatarPreset', 'coverBannerPreset', 'coverOffsetY', 'profileTheme', 'profileLayout', 'darkMode',
+                         'privateAccount', 'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
+                         'purchasedCoins', 'totalCoinsEarned', 'totalCoinsSpent',
+                         'reputation', 'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
+                         'sandboxSource', 'sandboxExpiresAtEpochMs', 'sandboxAutoRenewing', 'sandboxPurchaseToken',
+                         'subscriptionTier', 'isPremium', 'premiumPurchaseState',
                          'premiumSubscriptionStatus', 'premiumSource', 'premiumExpiresAtEpochMs',
                          'premiumAutoRenewing', 'premiumPurchaseToken',
+                         'onboardingCompleted', 'onboardingStep', 'dateOfBirth', 'genderOptional', 'countryRegion',
+                         'interests', 'contentPreferences', 'discoveryCreatorPreference', 'discoveryPriorityTags',
+                         'prioritizeCelebrities', 'prioritizeNewCreators',
+                         'premiumPromoDismissedCount', 'premiumPromoLastShownEpochMs',
+                         'liveViewerCap', 'storyTopViewersCount',
+                         'activeProfileId', 'accountSuspended', 'suspensionReason',
                          'lastWorldSyncEpochMs', 'worldSpeedMultiplier',
                          'verifiedBadge', 'creatorBadgeTier',
                          'totalLikes', 'totalComments', 'totalShares', 'totalReach',
@@ -353,78 +405,98 @@ service cloud.firestore {
                          'followingIds', 'completedTaskIds', 'unlockedMilestoneIds', 'highlights',
                          'growthHistory', 'quotaDmTimestamps', 'quotaPostTimestamps', 'quotaStoryTimestamps',
                          'quotaLikeTimestamps', 'quotaCommentTimestamps', 'savedDirectoryPostIds',
-                         'blockedAccountIds', 'reportedContentIds', 'createdAt', 'updatedAt'
+                         'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
+                         'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'createdAt', 'updatedAt'
                        ]) &&
-                       (!('isPremium' in incoming()) || incoming().isPremium == false) &&
-                       (!('sandboxUnlimited' in incoming()) || incoming().sandboxUnlimited == false) &&
-                       (!('premiumPurchaseState' in incoming()) || incoming().premiumPurchaseState == 'NONE') &&
-                       (!('premiumSubscriptionStatus' in incoming()) || incoming().premiumSubscriptionStatus == 'NONE') &&
-                       (!('premiumSource' in incoming()) || incoming().premiumSource == 'NONE') &&
+                       isFreeDefaultEntitlements(incoming()) &&
+                       incoming().get('purchasedCoins', 0) == 0 &&
+                       incoming().get('accountSuspended', false) == false &&
                        isValidPlayerProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
+      function isValidOwnerUserUpdate(userId) {
+        let data = request.resource.data;
+        let prev = resource.data;
+        let changed = data.diff(prev).affectedKeys();
+        let entitlementsSame =
+            data.get('isPremium', false) == prev.get('isPremium', false) &&
+            data.get('sandboxUnlimited', false) == prev.get('sandboxUnlimited', false) &&
+            data.get('subscriptionTier', 'FREE') == prev.get('subscriptionTier', 'FREE') &&
+            data.get('purchasedCoins', 0) == prev.get('purchasedCoins', 0);
+        return (!('userId' in prev) || data.userId == prev.userId) &&
+               (!('createdAt' in prev) || data.createdAt == prev.createdAt) &&
+               data.get('accountSuspended', false) == prev.get('accountSuspended', false) &&
+               isValidPlayerCore(data, userId) &&
+               isValidPlayerPreferences(data) &&
+               (
+                 (
+                   entitlementsSame &&
+                   changed.hasOnly([
+                     'username', 'displayName', 'bio', 'website', 'category',
+                     'avatarPreset', 'coverBannerPreset', 'coverOffsetY', 'profileTheme', 'profileLayout', 'darkMode',
+                     'privateAccount', 'verifiedBadge', 'creatorBadgeTier', 'highlights', 'activeProfileId',
+                     'onboardingCompleted', 'onboardingStep', 'dateOfBirth', 'genderOptional', 'countryRegion',
+                     'interests', 'contentPreferences',
+                     'discoveryCreatorPreference', 'discoveryPriorityTags',
+                     'prioritizeCelebrities', 'prioritizeNewCreators',
+                     'premiumPromoDismissedCount', 'premiumPromoLastShownEpochMs',
+                     'liveViewerCap', 'storyTopViewersCount',
+                     'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
+                     'totalCoinsEarned', 'totalCoinsSpent', 'reputation',
+                     'totalLikes', 'totalComments', 'totalShares', 'totalReach',
+                     'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
+                     'followingIds', 'completedTaskIds', 'unlockedMilestoneIds', 'growthHistory',
+                     'quotaDmTimestamps', 'quotaPostTimestamps', 'quotaStoryTimestamps',
+                     'quotaLikeTimestamps', 'quotaCommentTimestamps',
+                     'lastWorldSyncEpochMs', 'worldSpeedMultiplier',
+                     'savedDirectoryPostIds', 'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
+                     'notInterestedIds', 'recentSearches', 'joinedCommunityIds',
+                     'updatedAt'
+                   ]) &&
+                   isValidPlayerStatsAndLists(data)
+                 ) ||
+                 (
+                   entitlementsSame &&
+                   changed.hasOnly([
+                     'premiumPurchaseState', 'premiumSubscriptionStatus', 'premiumSource',
+                     'premiumAutoRenewing', 'premiumPurchaseToken',
+                     'sandboxPurchaseState', 'sandboxSubscriptionStatus', 'sandboxSource',
+                     'sandboxAutoRenewing', 'sandboxPurchaseToken', 'updatedAt'
+                   ]) &&
+                   data.get('premiumPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION'] &&
+                   data.get('sandboxPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION'] &&
+                   isValidPlayerEntitlementsAndOnboarding(data)
+                 ) ||
+                 (
+                   changed.hasOnly([
+                     'subscriptionTier', 'isPremium', 'premiumPurchaseState', 'premiumSubscriptionStatus',
+                     'premiumSource', 'premiumExpiresAtEpochMs', 'premiumAutoRenewing',
+                     'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
+                     'sandboxSource', 'sandboxExpiresAtEpochMs', 'sandboxAutoRenewing', 'updatedAt'
+                   ]) &&
+                   (
+                     (data.get('premiumSource', 'NONE') == 'ACCESS_CODE' && data.get('isPremium', false) == true) ||
+                     (data.get('sandboxSource', 'NONE') == 'ACCESS_CODE' && data.get('sandboxUnlimited', false) == true)
+                   ) &&
+                   isValidPlayerEntitlementsAndOnboarding(data)
+                 )
+               );
+      }
+
+      allow update: if (
+                       isAuthorizedAdmin() &&
                        isValidId(userId) &&
-                       isValidPlayerProfile(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         (
-                           premiumEntitlementUnchanged() &&
-                           (
-                             // Action: Profile Customization & Theme Update
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'username', 'displayName', 'bio', 'website', 'category',
-                               'avatarPreset', 'coverBannerPreset', 'profileTheme', 'profileLayout', 'darkMode',
-                               'verifiedBadge', 'highlights', 'updatedAt'
-                             ]) ||
-                             // Action: Gameplay Stats, Coins, Followers, Tasks, Quotas, Timeline & Milestones Progression
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
-                               'reputation', 'verifiedBadge', 'creatorBadgeTier',
-                               'totalLikes', 'totalComments', 'totalShares', 'totalReach',
-                               'totalReelViews', 'totalStoryViews', 'dailyLoginStreak', 'lastLoginDayKey',
-                               'followingIds', 'completedTaskIds', 'unlockedMilestoneIds',
-                               'highlights', 'growthHistory',
-                               'quotaDmTimestamps', 'quotaPostTimestamps', 'quotaStoryTimestamps',
-                               'quotaLikeTimestamps', 'quotaCommentTimestamps',
-                               'lastWorldSyncEpochMs', 'worldSpeedMultiplier',
-                               'updatedAt'
-                             ]) ||
-                             // Action: Safety, Blocking, Reporting & Saved Discovery Posts
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'savedDirectoryPostIds', 'blockedAccountIds', 'reportedContentIds', 'updatedAt'
-                             ]) ||
-                             // Action: Submit Pending Google Play Monthly Subscription Token for Trusted Backend Verification
-                             (incoming().diff(existing()).affectedKeys().hasOnly([
-                               'premiumPurchaseState', 'premiumSubscriptionStatus', 'premiumSource',
-                               'premiumAutoRenewing', 'premiumPurchaseToken', 'updatedAt'
-                             ]) &&
-                              incoming().premiumPurchaseState in ['NONE', 'PENDING_VERIFICATION'] &&
-                              incoming().premiumSubscriptionStatus in ['NONE', 'PENDING_VERIFICATION'] &&
-                              incoming().premiumSource == 'PLAY_SUBSCRIPTION') ||
-                             // Action: Submit Pending Google Play Sandbox Lifetime Token for Trusted Backend Verification
-                             (incoming().diff(existing()).affectedKeys().hasOnly([
-                               'sandboxPurchaseState', 'sandboxSource', 'sandboxPurchaseToken', 'updatedAt'
-                             ]) &&
-                              incoming().sandboxPurchaseState in ['NONE', 'PENDING_VERIFICATION'] &&
-                              incoming().sandboxSource == 'PLAY_INAPP')
-                           )
-                         ) ||
-                         // Action: Dev Build Access-Code Redemption (wasted / 12345 / 1234)
-                         // CRITICAL: Remove this branch once server-side redeemAccessCode Cloud Function is deployed.
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'isPremium', 'premiumPurchaseState', 'premiumSubscriptionStatus',
-                             'premiumSource', 'premiumExpiresAtEpochMs', 'premiumAutoRenewing',
-                             'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSource',
-                             'sandboxExpiresAtEpochMs', 'updatedAt'
-                           ]) &&
-                           (
-                             (incoming().premiumSource == 'ACCESS_CODE' && incoming().isPremium == true) ||
-                             (incoming().sandboxSource == 'ACCESS_CODE' && incoming().sandboxUnlimited == true)
-                           )
-                         )
-                       );
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'accountSuspended', 'suspensionReason',
+                         'isPremium', 'subscriptionTier', 'premiumPurchaseState', 'premiumSubscriptionStatus',
+                         'premiumSource', 'premiumExpiresAtEpochMs',
+                         'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
+                         'sandboxSource', 'sandboxExpiresAtEpochMs', 'updatedAt'
+                       ])
+                     ) || (
+                       isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidOwnerUserUpdate(userId)
+                     );
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -537,17 +609,19 @@ service cloud.firestore {
                          ]) &&
                          isValidChatThread(incoming(), userId, contactId);
 
-        allow update: if isOwner(userId) &&
+                        allow update: if isOwner(userId) &&
                          isValidId(contactId) &&
                          isValidChatThread(incoming(), userId, contactId) &&
                          incoming().userId == existing().userId &&
                          incoming().contactId == existing().contactId &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           // Action: New Message / Relationship Update / Read / Pin / Archive / Memory
+                           // Action: New Message / Relationship / Pin / Archive / Memory / Per-Thread Moderation & Appeal
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'relationshipLevel', 'lastMessage', 'unreadCount',
-                             'pinned', 'archived', 'isRequest', 'memorySummary', 'updatedAt'
+                             'pinned', 'archived', 'isRequest', 'memorySummary',
+                             'warningCount', 'moderationBlocked', 'moderationBlockedReason',
+                             'appealStatus', 'appealMessage', 'lastViolationEpochMs', 'updatedAt'
                            ])
                          );
 
@@ -641,16 +715,17 @@ service cloud.firestore {
 
       // --- NOTIFICATIONS SUBCOLLECTION ---
       match /notifications/{notifId} {
-        allow get: if isOwner(userId) && isValidId(notifId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAuthorizedAdmin()) && isValidId(notifId);
+        allow list: if isOwner(userId) || isAuthorizedAdmin();
 
-        allow create: if isOwner(userId) &&
+        allow create: if (isOwner(userId) || isAuthorizedAdmin()) &&
                          isValidId(notifId) &&
                          incoming().keys().hasAll(['userId', 'type', 'actorHandle', 'message', 'readFlag', 'createdAt']) &&
                          incoming().keys().hasOnly([
-                           'userId', 'eventId', 'type', 'title', 'actorHandle', 'senderId',
+                           'userId', 'eventId', 'type', 'priority', 'title', 'actorHandle', 'senderId',
                            'message', 'relatedPostId', 'relatedConversationId', 'relatedProfileId',
-                           'deepLinkDestination', 'deliveryStatus', 'groupedCount', 'readFlag', 'createdAt'
+                           'deepLinkDestination', 'deliveryStatus', 'expiresAtEpochMs', 'fcmErrorSummary',
+                           'groupedCount', 'readFlag', 'createdAt'
                          ]) &&
                          isValidAppNotification(incoming(), userId);
 
@@ -691,9 +766,45 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(collabId);
       }
 
+      // --- OWNER-ONLY CONTENT PROMOTIONS SUBCOLLECTION ---
+      match /promotions/{promoId} {
+        allow get, list: if isOwner(userId) || isAuthorizedAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(promoId) &&
+                         incoming().userId == userId &&
+                         incoming().contentId is string && incoming().contentId.size() >= 1 && incoming().contentId.size() <= 80 &&
+                         incoming().contentType in ['POST', 'PHOTO', 'REEL', 'VIDEO'] &&
+                         incoming().planId in ['SMALL', 'MEDIUM', 'LARGE'] &&
+                         incoming().coinsSpent is int && incoming().coinsSpent >= 1 && incoming().coinsSpent <= 10000 &&
+                         incoming().durationHours is int && incoming().durationHours >= 1 && incoming().durationHours <= 168 &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().get('impressions', 0) == 0 &&
+                         incoming().get('reach', 0) == 0 &&
+                         incoming().get('likes', 0) == 0 &&
+                         incoming().get('followsAttributed', 0) == 0 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(promoId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().contentId == existing().contentId &&
+                         incoming().coinsSpent == existing().coinsSpent &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().status in ['ACTIVE', 'COMPLETED', 'CANCELLED', 'PAUSED'] &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'impressions', 'reach', 'plays', 'likes', 'comments', 'shares', 'saves',
+                           'profileVisits', 'followsAttributed', 'status', 'lastTickEpochMs', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isOwner(userId) && isValidId(promoId);
+      }
+
       // --- FCM DEVICE TOKENS SUBCOLLECTION ---
       match /fcmTokens/{tokenId} {
-        allow get, list: if isOwner(userId);
+        allow get, list: if isOwner(userId) || isAuthorizedAdmin();
         allow create, update: if isOwner(userId) &&
                                  isValidId(tokenId) &&
                                  incoming().userId == userId &&
@@ -744,6 +855,21 @@ service cloud.firestore {
         }
       }
 
+      // --- MODERATION APPEALS SUBCOLLECTION (PHASE 9) ---
+      match /moderationAppeals/{appealId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(appealId) &&
+                         incoming().userId == userId &&
+                         incoming().contactId is string && incoming().contactId.size() >= 1 && incoming().contactId.size() <= 80 &&
+                         incoming().userExplanation is string && incoming().userExplanation.size() >= 10 && incoming().userExplanation.size() <= 500 &&
+                         incoming().status == 'SUBMITTED' &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(appealId);
+      }
+
       // --- VOICE & VIDEO CALL SIGNALING + HISTORY ---
       match /calls/{callId} {
         allow get, list: if isOwner(userId);
@@ -776,6 +902,135 @@ service cloud.firestore {
           allow update, delete: if isOwner(userId) && isValidId(msgId);
         }
       }
+
+      // --- MULTI-PROFILE SLOTS SUBCOLLECTION (PHASE 5) ---
+      match /profiles/{profileId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(profileId) &&
+                                 incoming().userId == userId &&
+                                 incoming().username is string && incoming().username.size() >= 1 && incoming().username.size() <= 40 &&
+                                 incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 60 &&
+                                 incoming().get('bio', '') is string && incoming().get('bio', '').size() <= 250 &&
+                                 incoming().get('followerCount', 0) is int && incoming().get('followerCount', 0) >= 0 &&
+                                 incoming().get('coins', 0) is int && incoming().get('coins', 0) >= 0 &&
+                                 incoming().get('reputation', 0) is int && incoming().get('reputation', 0) >= 0 &&
+                                 isValidTimestamp(incoming().updatedAt);
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+    }
+
+    // --- COMMUNITIES & COMMUNITY POSTS ---
+    match /communities/{communityId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidId(communityId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().name is string && incoming().name.size() >= 3 && incoming().name.size() <= 60 &&
+                       incoming().visibility in ['PUBLIC', 'PRIVATE'] &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       isValidId(communityId) &&
+                       (
+                         existing().ownerUid == request.auth.uid ||
+                         isAuthorizedAdmin() ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'postCount', 'updatedAt'])
+                       ) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAuthorizedAdmin());
+
+      match /posts/{postId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         incoming().authorUid == request.auth.uid &&
+                         incoming().communityId == communityId &&
+                         incoming().postType in ['POST', 'POLL', 'ANNOUNCEMENT', 'EVENT'] &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow update: if isSignedIn() &&
+                         isValidId(postId) &&
+                         (
+                           existing().authorUid == request.auth.uid ||
+                           isAuthorizedAdmin() ||
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'likedByUids', 'likesCount', 'comments', 'pollVotes', 'votedUids',
+                             'reportCount', 'hiddenByModeration', 'updatedAt'
+                           ])
+                         ) &&
+                         isValidTimestamp(incoming().updatedAt);
+        allow delete: if isSignedIn() && (existing().authorUid == request.auth.uid || isAuthorizedAdmin());
+      }
+    }
+
+    // --- ZERO-TRUST ADMIN COLLECTIONS (PHASE 3 & 10) ---
+    match /adminConfig/{docId} {
+      // Public-safe global feature flags & ordering readable by signed-in users; security hash readable ONLY by admin
+      allow get: if (docId == 'global' && isSignedIn()) || (docId == 'security' && isAuthorizedAdmin());
+      allow list: if false;
+      allow create, update: if isAuthorizedAdmin() && docId in ['global', 'security'];
+      allow delete: if false;
+    }
+
+    match /adminSessions/{uid} {
+      allow get: if isAuthorizedAdmin() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if isAuthorizedAdmin() &&
+                               request.auth.uid == uid &&
+                               incoming().uid == uid &&
+                               incoming().role in ['CEO', 'SUPER_ADMIN', 'SUB_ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                               incoming().active is bool;
+      allow delete: if isAuthorizedAdmin() && request.auth.uid == uid;
+    }
+
+    match /adminAccessState/{uid} {
+      allow get: if isOwner(uid) || isAuthorizedAdmin();
+      allow list: if isAuthorizedAdmin();
+      allow create, update: if (isOwner(uid) || isAuthorizedAdmin()) &&
+                               incoming().uid == uid &&
+                               incoming().failedAttempts is int &&
+                               incoming().failedAttempts >= 0 &&
+                               incoming().failedAttempts <= 20;
+      allow delete: if isAuthorizedAdmin();
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAuthorizedAdmin();
+      allow create: if isAuthorizedAdmin() &&
+                       (incoming().get('actorUid', '') == request.auth.uid || incoming().get('adminUid', '') == request.auth.uid) &&
+                       incoming().action is string && incoming().action.size() >= 1 && incoming().action.size() <= 80 &&
+                       incoming().summary is string && incoming().summary.size() <= 300;
+      // Audit logs are strictly immutable
+      allow update, delete: if false;
+    }
+
+    match /adminTeam/{memberId} {
+      allow get, list: if isAuthorizedAdmin();
+      allow create, update: if isAuthorizedAdmin() &&
+                               isValidId(memberId) &&
+                               incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
+                               incoming().rolePreset is string &&
+                               incoming().active is bool;
+      // Soft-revoke via active=false for audit integrity
+      allow delete: if false;
+    }
+
+    match /adminAnnouncements/{announcementId} {
+      allow get, list: if isAuthorizedAdmin();
+      allow create: if isAuthorizedAdmin() &&
+                       isValidId(announcementId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 100 &&
+                       incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 240;
+      // Announcement dispatch records are immutable from clients; Cloud Functions updates delivery status server-side
+      allow update, delete: if false;
+    }
+
+    match /notificationDiagnostics/{diagId} {
+      allow get, list: if isAuthorizedAdmin();
+      // Written exclusively by Cloud Functions Admin SDK
+      allow create, update, delete: if false;
     }
   }
 }

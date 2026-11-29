@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -46,6 +47,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,19 +76,22 @@ import com.example.ui.components.VoiceNoteController
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandLiveRed
 import com.example.ui.theme.ChatSentCoral
+import com.example.viewmodel.GroupAiUiState
 import kotlinx.coroutines.delay
 
 /**
  * Full Group Chat Room with participant management (Add/Remove members, Admin badge),
- * Firestore-persisted messages, and real MediaRecorder voice messages.
+ * Firestore-persisted messages, real Gemini AI streaming replies, and real MediaRecorder voice messages.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupChatRoomScreen(
     group: GroupChatThread,
     messages: List<ChatMessage>,
+    aiState: GroupAiUiState = GroupAiUiState(),
     onBack: () -> Unit,
     onSendGroupMessage: (text: String, messageType: String, mediaUri: String, voiceDurationSec: Long) -> Unit,
+    onRetryAiReply: (String) -> Unit = {},
     onAddMember: (DirectoryPersona) -> Unit,
     onRemoveMember: (String) -> Unit
 ) {
@@ -223,6 +228,73 @@ fun GroupChatRoomScreen(
                                 fontSize = 10.sp,
                                 color = if (isPlayer) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+            }
+
+            if (aiState.isStreaming && (aiState.groupId == null || aiState.groupId == group.id)) {
+                item(key = "group_streaming_bubble") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Text(
+                            text = "${aiState.responderName.ifBlank { "Creator" }} (AI)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BrandAmber,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.widthIn(max = 290.dp)
+                        ) {
+                            Text(
+                                text = aiState.streamingText.ifBlank { "${aiState.responderName.ifBlank { "Creator" }} is typing..." },
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (aiState.errorMessage != null && (aiState.groupId == null || aiState.groupId == group.id)) {
+                item(key = "group_ai_error") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = aiState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            val retryPrompt = aiState.lastFailedPrompt
+                            if (retryPrompt != null) {
+                                TextButton(onClick = { onRetryAiReply(retryPrompt) }) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Retry group AI reply",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Retry",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                 }

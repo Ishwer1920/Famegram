@@ -1,5 +1,31 @@
 # FameGram Changelog
 
+## v5.0.0 — Master Product Development Upgrade: Brand Intro, 6-Step Onboarding, 3 Monthly Premium Tiers, Separate Sandbox, AI Moderation, Live Superstar Scale & Story Top Viewers
+
+### Animated Brand Intro & 6-Step Guided Onboarding (`AnimatedBrandIntroScreen.kt`, `OnboardingScreen.kt`)
+- Added **Phase 1 Animated Brand Intro** (`AnimatedBrandIntroScreen`) featuring a custom Compose `Canvas` copper-gold lightning trace drawing the FameGram `F` monogram, crisp `Skip` control, and smooth automatic transition.
+- Added **Phase 2 6-Step Guided Onboarding** (`OnboardingScreen`) with automatic Firestore step persistence & interrupted-session resume, DOB 13+ validation (`OnboardingValidator`), optional voluntary gender, 15 interest tags, content preferences, avatar + privacy toggle + live profile preview, and completion summary.
+
+### Post-Onboarding Premium Intro, 3 Monthly-Only Premium Tiers & Strictly Separate Sandbox (`PremiumIntroAndSandboxScreens.kt`, `PremiumMembershipScreen.kt`, `PlayBillingManager.kt`)
+- Added **Phase 3 Post-Onboarding Premium Intro Pop-Up** (`PremiumIntroPopup`) with exact title *"Make More of Your FameGram Experience"* and subtitle *"Unlock more ways to connect, create, discover and grow."*, **zero prices on first presentation**, and a gentle dismissible `CompactPremiumPromoBanner` with 24h frequency cap.
+- Upgraded monetization to **3 Monthly-Only Premium Tiers** (INR, 1 month only, no yearly plans) with a central `TierEntitlements` matrix (`QuotaAndLoyaltyEngine`):
+  - **Basic (`₹599/month`)** — `famegram_basic_monthly`
+  - **Pro (`₹999/month`)** — `famegram_pro_monthly`
+  - **Max (`₹1,999/month`)** — `famegram_max_monthly`
+- Enforced **strict Sandbox separation**: **Sandbox Monthly (`₹99/month`, `famegram_sandbox_monthly`)** lives exclusively under **Settings → Sandbox** (`SandboxMembershipScreen`), is NEVER listed inside Basic/Pro/Max, and is NEVER granted by Premium plans. Every tier and Sandbox includes an independent *"Have an access code?"* option.
+
+### Fixed Gemini AI Messaging & Per-Conversation 3-Strike Moderation (`AiChatRepository.kt`, `ModerationEngine.kt`, `DirectMessagesScreen.kt`)
+- Fixed Gemini AI chat reliability with `gemini-2.5-flash` primary + `gemini-2.5-flash-lite` automatic fallback, strict alternating `user`/`model` history sanitization (`AiChatRepository.sanitizeHistory`), streaming with unary fallback, backoff retry, and guaranteed `try/catch/finally` state cleanup.
+- Added **Per-Conversation 3-Strike AI Moderation** (`ModerationEngine`) with exact Warnings 1–3, educational/safety context protection, strict per-thread blocking (never disables unrelated chats; applies identically to **FameGram Admin AI**), and a **free Appeal/Review flow** persisted in `users/{userId}/moderationAppeals/{appealId}`.
+
+### Final UI Direction, Transparent Discovery, Live Superstar Scale & Story Top Viewers
+- Updated theme (`Color.kt`, `Theme.kt`) to the **Warm Copper/Terracotta (`#D9733F`) + Deep Matte Charcoal (`#0B0A0C`)** Final UI Direction, with `For You | Following | Communities` Home Feed tabs and transparent **Discovery Preferences** (women/men/all creators via voluntary metadata, priority tags, celebrity/new-creator boosts) in Explore.
+- Upgraded **Live Stream Audience Simulation** (`LiveAudienceSimulationEngine`, `GoLiveScreen`) to scale stochastically up to **10M–50M+** concurrent simulated viewers for 1B-follower superstars (configurable cap default `100,000,000`, aggregate counts only), added **Slow Chat Mode** toggle + cooldown/pacing, and added **Five Quick Live Reactions** (`❤️ 🔥 😂 👏 😮`) with floating animations.
+- Upgraded **Story Viewers** (`StoryTopViewerEngine`, `StoryViewerScreen`) to show full sorted viewers under `1M` followers and a dedicated **Top Viewers** section (default `35`, configurable `30–100`) at `>= 1M` followers while preserving separate total view counts.
+- Updated & deployed `/firestore.rules` (refactored into shallow validators + `moderationAppeals` rules), updated `/functions/src/index.ts` for all 4 monthly Play subscriptions, and added `MasterUpgradeV5Test.kt`.
+
+---
+
 ## v4.0.0 — Complete Editorial UI Redesign, Go Live Studio, Live Voice/Video Calling & Modern Creation Suite
 
 ### Editorial Charcoal & Glass Design System (`EditorialGlassComponents.kt`)

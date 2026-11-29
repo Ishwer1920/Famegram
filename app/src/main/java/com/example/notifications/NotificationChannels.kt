@@ -44,19 +44,39 @@ object AppVisibilityTracker {
  * Structured deep-link payload passed via notification intents or foreground banners.
  */
 data class DeepLinkPayload(
-    val destination: String = "notifications", // notifications, home, reels, chat:<id>, profile:<id>, story:<id>, collaborations, dashboard, premium
+    val destination: String = "notifications",
     val title: String = "FameGram",
     val body: String = "",
     val type: String = "SYSTEM",
     val actorHandle: String = "famegram",
-    val eventId: String = ""
+    val eventId: String = "",
+    val priority: String = "NORMAL", // NORMAL, IMPORTANT, URGENT
+    val notificationId: String = ""
 )
+
+data class ChannelHealthStatus(
+    val channelId: String,
+    val channelName: String,
+    val importance: Int,
+    val isEnabledInSystem: Boolean
+) {
+    val enabled: Boolean get() = isEnabledInSystem
+}
+
+data class DeviceNotificationDiagnostics(
+    val permissionGranted: Boolean,
+    val notificationsEnabledAtAppLevel: Boolean,
+    val channels: List<ChannelHealthStatus>
+) {
+    val postNotificationsGranted: Boolean get() = permissionGranted
+    val areNotificationsEnabled: Boolean get() = notificationsEnabledAtAppLevel
+}
 
 /**
  * Process-wide bus for foreground push banners delivered by FCM or local world ticks.
  */
 object InAppNotificationBus {
-    private val _events = MutableSharedFlow<DeepLinkPayload>(extraBufferCapacity = 12)
+    private val _events = MutableSharedFlow<DeepLinkPayload>(extraBufferCapacity = 16)
     val events: SharedFlow<DeepLinkPayload> = _events.asSharedFlow()
 
     fun emit(payload: DeepLinkPayload) {
@@ -65,114 +85,143 @@ object InAppNotificationBus {
 }
 
 /**
- * Central Android Notification Channel registry and system-tray dispatcher for FameGram.
+ * Central Android Notification Channel registry and system-tray dispatcher for FameGram (Phase 12).
  *
- * Implements all 5 required channels:
- * - `famegram_messages`: Direct & AI Messages (HIGH)
- * - `famegram_social_activity`: Followers, Likes, Comments, Reels, Stories (DEFAULT)
- * - `famegram_creator_opportunities`: Collaborations & Brand Deals (HIGH)
- * - `famegram_game_events`: Milestones, Daily Rewards & VIP Events (DEFAULT)
- * - `famegram_system_updates`: System & Billing Notices (LOW)
+ * Implements all 8 dedicated channels without duplicates:
+ * 1. `famegram_messages`             — Direct Messages (HIGH)
+ * 2. `famegram_calls`                — Calls (HIGH)
+ * 3. `famegram_social_activity`      — Social Activity (DEFAULT)
+ * 4. `famegram_reels_stories`        — Reels and Stories (DEFAULT)
+ * 5. `famegram_creator_opportunities`— Creator Opportunities (HIGH)
+ * 6. `famegram_live_activity`        — Live Events (HIGH)
+ * 7. `famegram_admin_announcements`  — Admin Announcements (DEFAULT)
+ * 8. `famegram_important_updates`    — Important Account Updates (HIGH)
+ *
+ * Strictly respects Android POST_NOTIFICATIONS permission, system channel blocks, and user DND.
  */
 object NotificationChannels {
     const val CHANNEL_MESSAGES = "famegram_messages"
-    const val CHANNEL_SOCIAL_ACTIVITY = "famegram_social_activity"
     const val CHANNEL_CALLS = "famegram_calls"
-    const val CHANNEL_LIVE_ACTIVITY = "famegram_live_activity"
+    const val CHANNEL_SOCIAL_ACTIVITY = "famegram_social_activity"
+    const val CHANNEL_REELS_STORIES = "famegram_reels_stories"
     const val CHANNEL_CREATOR_OPPORTUNITIES = "famegram_creator_opportunities"
-    const val CHANNEL_GAME_EVENTS = "famegram_game_events"
-    const val CHANNEL_SYSTEM_UPDATES = "famegram_system_updates"
+    const val CHANNEL_LIVE_ACTIVITY = "famegram_live_activity"
+    const val CHANNEL_ADMIN_ANNOUNCEMENTS = "famegram_admin_announcements"
+    const val CHANNEL_IMPORTANT_UPDATES = "famegram_important_updates"
+
+    // Legacy alias kept for compatibility with earlier code references
+    const val CHANNEL_GAME_EVENTS = CHANNEL_CREATOR_OPPORTUNITIES
+    const val CHANNEL_SYSTEM_UPDATES = CHANNEL_ADMIN_ANNOUNCEMENTS
 
     const val EXTRA_DEEP_LINK_DESTINATION = "famegram_deep_link_destination"
     const val EXTRA_NOTIFICATION_TYPE = "famegram_notification_type"
     const val EXTRA_EVENT_ID = "famegram_event_id"
+    const val EXTRA_NOTIFICATION_DOC_ID = "famegram_notification_doc_id"
 
     private const val GROUP_SOCIAL = "com.aistudio.famegram.GROUP_SOCIAL"
     private const val GROUP_MESSAGES = "com.aistudio.famegram.GROUP_MESSAGES"
     private const val SUMMARY_SOCIAL_ID = 9001
     private const val SUMMARY_MESSAGES_ID = 9002
 
+    private val CHANNEL_DEFINITIONS = listOf(
+        Triple(CHANNEL_MESSAGES, "Direct Messages", NotificationManager.IMPORTANCE_HIGH),
+        Triple(CHANNEL_CALLS, "Calls", NotificationManager.IMPORTANCE_HIGH),
+        Triple(CHANNEL_SOCIAL_ACTIVITY, "Social Activity", NotificationManager.IMPORTANCE_DEFAULT),
+        Triple(CHANNEL_REELS_STORIES, "Reels and Stories", NotificationManager.IMPORTANCE_DEFAULT),
+        Triple(CHANNEL_CREATOR_OPPORTUNITIES, "Creator Opportunities", NotificationManager.IMPORTANCE_HIGH),
+        Triple(CHANNEL_LIVE_ACTIVITY, "Live Events", NotificationManager.IMPORTANCE_HIGH),
+        Triple(CHANNEL_ADMIN_ANNOUNCEMENTS, "Admin Announcements", NotificationManager.IMPORTANCE_DEFAULT),
+        Triple(CHANNEL_IMPORTANT_UPDATES, "Important Account Updates", NotificationManager.IMPORTANCE_HIGH)
+    )
+
     fun ensureChannelsCreated(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-        val channels = listOf(
-            NotificationChannel(
-                CHANNEL_MESSAGES,
-                "Direct & AI Messages",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Direct messages, group messages, celebrity AI replies, and story replies."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_SOCIAL_ACTIVITY,
-                "Social Activity",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "New followers, post likes, comments, reel boosts, and story views."
-            },
-            NotificationChannel(
-                CHANNEL_CALLS,
-                "Voice & Video Calls",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Incoming voice/video call alerts and missed call notifications."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_LIVE_ACTIVITY,
-                "Live Streams",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Live stream starts, guest invitations, and live updates."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_CREATOR_OPPORTUNITIES,
-                "Creator Opportunities",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Collaboration invites, brand sponsorships, and VIP event invites."
-                enableVibration(true)
-            },
-            NotificationChannel(
-                CHANNEL_GAME_EVENTS,
-                "Milestones & Rewards",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Follower milestones, daily login rewards, and creator awards."
-            },
-            NotificationChannel(
-                CHANNEL_SYSTEM_UPDATES,
-                "System & Account Updates",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Subscription sync, cloud save, and simulation updates."
-            }
+        val descriptions = mapOf(
+            CHANNEL_MESSAGES to "Direct messages, AI creator replies, fictional celebrity messages, and group chats.",
+            CHANNEL_CALLS to "Incoming voice/video calls and missed call alerts.",
+            CHANNEL_SOCIAL_ACTIVITY to "New followers, likes, comments, replies, shares, saves, and mentions.",
+            CHANNEL_REELS_STORIES to "Reel milestones, viral surges, story reactions, replies, and story mentions.",
+            CHANNEL_CREATOR_OPPORTUNITIES to "Brand deals, sponsorship offers, collaborations, milestones, and promotions.",
+            CHANNEL_LIVE_ACTIVITY to "Followed creators going live, live invites, and community live events.",
+            CHANNEL_ADMIN_ANNOUNCEMENTS to "Platform announcements, new features, maintenance notices, and community guidelines.",
+            CHANNEL_IMPORTANT_UPDATES to "Important account updates, billing updates, and time-sensitive security notices."
         )
+
+        val channels = CHANNEL_DEFINITIONS.map { (id, name, importance) ->
+            NotificationChannel(id, name, importance).apply {
+                description = descriptions[id].orEmpty()
+                enableVibration(importance >= NotificationManager.IMPORTANCE_HIGH)
+                setShowBadge(true)
+            }
+        }
         manager.createNotificationChannels(channels)
     }
 
-    fun channelForType(type: String): String = when (type.uppercase()) {
-        "DM", "CELEB", "AI_DM" -> CHANNEL_MESSAGES
-        "CALL" -> CHANNEL_CALLS
-        "LIVE" -> CHANNEL_LIVE_ACTIVITY
-        "FOLLOW", "LIKE", "COMMENT", "REEL", "STORY", "VIRAL" -> CHANNEL_SOCIAL_ACTIVITY
-        "COLLAB", "BRAND" -> CHANNEL_CREATOR_OPPORTUNITIES
-        "MILESTONE", "DAILY", "EVENT" -> CHANNEL_GAME_EVENTS
-        else -> CHANNEL_SYSTEM_UPDATES
+    fun channelForType(type: String, priority: String = "NORMAL"): String {
+        val upperPriority = priority.uppercase()
+        val upperType = type.uppercase()
+        if (upperPriority == "IMPORTANT" || upperPriority == "URGENT" || upperPriority == "CRITICAL" ||
+            upperType in setOf("SECURITY", "ACCOUNT_UPDATE", "BILLING", "IMPORTANT_UPDATE")
+        ) {
+            return CHANNEL_IMPORTANT_UPDATES
+        }
+        return when (upperType) {
+            "DM", "CELEB", "AI_DM", "GROUP_DM" -> CHANNEL_MESSAGES
+            "CALL", "MISSED_CALL" -> CHANNEL_CALLS
+            "LIVE", "LIVE_INVITE" -> CHANNEL_LIVE_ACTIVITY
+            "REEL", "STORY", "VIRAL" -> CHANNEL_REELS_STORIES
+            "FOLLOW", "LIKE", "COMMENT", "SHARE", "SAVE", "MENTION", "COMMUNITY" -> CHANNEL_SOCIAL_ACTIVITY
+            "COLLAB", "BRAND", "MILESTONE", "DAILY", "EVENT", "PROMOTION" -> CHANNEL_CREATOR_OPPORTUNITIES
+            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE", "SYSTEM" -> CHANNEL_ADMIN_ANNOUNCEMENTS
+            else -> CHANNEL_ADMIN_ANNOUNCEMENTS
+        }
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
+        val appEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
+            appEnabled && ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         } else {
-            NotificationManagerCompat.from(context).areNotificationsEnabled()
+            appEnabled
         }
+    }
+
+    fun inspectDeviceDiagnostics(context: Context): DeviceNotificationDiagnostics {
+        ensureChannelsCreated(context)
+        val permissionOk = hasNotificationPermission(context)
+        val appEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val channelStatuses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            CHANNEL_DEFINITIONS.map { (id, name, defaultImportance) ->
+                val ch = nm?.getNotificationChannel(id)
+                val imp = ch?.importance ?: defaultImportance
+                ChannelHealthStatus(
+                    channelId = id,
+                    channelName = name,
+                    importance = imp,
+                    isEnabledInSystem = appEnabled && imp != NotificationManager.IMPORTANCE_NONE
+                )
+            }
+        } else {
+            CHANNEL_DEFINITIONS.map { (id, name, defaultImportance) ->
+                ChannelHealthStatus(
+                    channelId = id,
+                    channelName = name,
+                    importance = defaultImportance,
+                    isEnabledInSystem = appEnabled
+                )
+            }
+        }
+        return DeviceNotificationDiagnostics(
+            permissionGranted = permissionOk,
+            notificationsEnabledAtAppLevel = appEnabled,
+            channels = channelStatuses
+        )
     }
 
     fun extractDeepLinkFromIntent(intent: Intent?): String? {
@@ -185,45 +234,72 @@ object NotificationChannels {
                 ?.takeIf { it.isNotEmpty() }
     }
 
+    fun extractNotificationDocId(intent: Intent?): String? {
+        if (intent == null) return null
+        return intent.getStringExtra(EXTRA_NOTIFICATION_DOC_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: intent.getStringExtra("notificationDocId")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+    }
+
     /**
      * Dispatches either a foreground in-app banner or an Android system notification
      * while honoring master push switch, category toggles, quiet hours, lock-screen preview privacy,
-     * sound/vibration toggles, and notification grouping.
+     * sound/vibration toggles, Android permission & channel blocks, and notification grouping.
+     *
+     * Returns `true` ONLY when a banner or system tray notification was actually displayed.
      */
     fun dispatchNotification(
         context: Context,
         payload: DeepLinkPayload,
         preferences: NotificationPreferences = NotificationPreferences(),
         forceSystemTray: Boolean = false
-    ) {
-        if (!WorldClockEngine.isNotificationTypeEnabled(preferences, payload.type)) {
-            return
+    ): Boolean {
+        val isUrgentSecurity = payload.priority.equals("URGENT", ignoreCase = true) ||
+            payload.type.equals("SECURITY", ignoreCase = true)
+
+        if (!isUrgentSecurity && !WorldClockEngine.isNotificationTypeEnabled(preferences, payload.type)) {
+            return false
         }
 
         val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val inQuietHours = WorldClockEngine.isInQuietHours(preferences, currentHour)
+        val inQuietHours = !isUrgentSecurity && WorldClockEngine.isInQuietHours(preferences, currentHour)
 
-        // Foreground routing -> Animated in-app banner
+        // Foreground routing -> Animated in-app banner (never duplicates a system tray notification)
         if (AppVisibilityTracker.isInForeground && !forceSystemTray) {
             if (preferences.inAppBannersEnabled && !inQuietHours) {
                 InAppNotificationBus.emit(payload)
+                return true
             }
-            return
+            return false
         }
 
-        // Background routing -> Android Notification Tray
-        if (!preferences.pushMasterEnabled) return
-        if (inQuietHours) return
-        if (!hasNotificationPermission(context)) return
+        // Background routing -> Android Notification Tray (strictly respects system permission & channels)
+        if (!isUrgentSecurity && !preferences.pushMasterEnabled) return false
+        if (inQuietHours) return false
+        if (!hasNotificationPermission(context)) return false
 
         ensureChannelsCreated(context)
 
-        val channelId = channelForType(payload.type)
+        val channelId = channelForType(payload.type, payload.priority)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val ch = nm?.getNotificationChannel(channelId)
+            if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
+
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_DEEP_LINK_DESTINATION, payload.destination)
             putExtra(EXTRA_NOTIFICATION_TYPE, payload.type)
             putExtra(EXTRA_EVENT_ID, payload.eventId)
+            if (payload.notificationId.isNotBlank()) {
+                putExtra(EXTRA_NOTIFICATION_DOC_ID, payload.notificationId)
+            }
         }
 
         val requestCode = (payload.eventId.ifBlank { "${payload.type}_${payload.destination}_${System.currentTimeMillis()}" }).hashCode()
@@ -238,7 +314,7 @@ object NotificationChannels {
         val groupKey = if (isMessageChannel) GROUP_MESSAGES else GROUP_SOCIAL
 
         val publicVersion = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_famegram)
             .setContentTitle("FameGram")
             .setContentText("You have new creator activity")
             .build()
@@ -250,8 +326,16 @@ object NotificationChannels {
             payload.body.ifBlank { "New activity on your creator profile" }
         }
 
+        val highPriorityChannel = channelId in setOf(
+            CHANNEL_MESSAGES,
+            CHANNEL_CALLS,
+            CHANNEL_LIVE_ACTIVITY,
+            CHANNEL_CREATOR_OPPORTUNITIES,
+            CHANNEL_IMPORTANT_UPDATES
+        )
+
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_famegram)
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
@@ -266,7 +350,7 @@ object NotificationChannels {
             )
             .setPublicVersion(publicVersion)
             .setPriority(
-                if (channelId == CHANNEL_MESSAGES || channelId == CHANNEL_CREATOR_OPPORTUNITIES) {
+                if (highPriorityChannel) {
                     NotificationCompat.PRIORITY_HIGH
                 } else {
                     NotificationCompat.PRIORITY_DEFAULT
@@ -279,18 +363,18 @@ object NotificationChannels {
         if (!preferences.vibrationEnabled) {
             builder.setVibrate(longArrayOf(0L))
         }
-        if (preferences.groupNotifications) {
+        if (preferences.groupNotifications && channelId != CHANNEL_IMPORTANT_UPDATES) {
             builder.setGroup(groupKey)
         }
 
         val notificationId = kotlin.math.abs(requestCode).coerceAtLeast(100)
-        try {
+        return try {
             val nm = NotificationManagerCompat.from(context)
             nm.notify(notificationId, builder.build())
 
-            if (preferences.groupNotifications) {
+            if (preferences.groupNotifications && channelId != CHANNEL_IMPORTANT_UPDATES) {
                 val summary = NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_famegram)
                     .setContentTitle(if (isMessageChannel) "FameGram Messages" else "FameGram Activity")
                     .setContentText("New notifications waiting")
                     .setGroup(groupKey)
@@ -300,8 +384,9 @@ object NotificationChannels {
                     .build()
                 nm.notify(if (isMessageChannel) SUMMARY_MESSAGES_ID else SUMMARY_SOCIAL_ID, summary)
             }
+            true
         } catch (_: SecurityException) {
-            // Gracefully ignore if permission was revoked concurrently by the user
+            false
         }
     }
 }

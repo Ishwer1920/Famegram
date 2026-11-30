@@ -108,6 +108,7 @@ data class PlayerProfile(
     val notInterestedIds: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
     val joinedCommunityIds: List<String> = emptyList(),
+    val closeFriendsIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -195,6 +196,12 @@ data class CreatorPost(
     val targetFollowers: Long = 0L,
     val publishedEpochMs: Long = 0L,
     val lastSimulatedEpochMs: Long = 0L,
+    // Paid Collaborator System (Pro/Max) & Audio Preservation (Phases 4, 7, 8)
+    val collaboratorHandle: String = "",
+    val collaboratorDisplayName: String = "",
+    val collaboratorAvatarHex: String = "#DF2C83",
+    val collaboratorStatus: String = "NONE", // NONE, PENDING, ACCEPTED, REJECTED
+    val keepOriginalAudio: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -215,12 +222,16 @@ data class CreatorStory(
     val pollQuestion: String = "",
     val pollOptions: List<String> = emptyList(),
     val pollVotes: List<Long> = emptyList(),
+    val pollVoterHandles: List<String> = emptyList(),
     val questionPrompt: String = "",
     val countdownTitle: String = "",
     val countdownEpochMs: Long = 0L,
+    val countdownTimezone: String = "",
     val linkUrl: String = "",
     val audience: String = "PUBLIC",
     val archived: Boolean = false,
+    val keepOriginalAudio: Boolean = true,
+    val canvasElementsJson: String = "",
     val viewsCount: Long = 0L,
     val reactionsCount: Long = 0L,
     val viewers: List<String> = emptyList(),
@@ -497,6 +508,7 @@ data class NotificationPreferences(
     val quietHoursEnabled: Boolean = false,
     val quietHoursStartHour: Int = 23,
     val quietHoursEndHour: Int = 7,
+    val timezoneId: String = "",
     val hideLockScreenPreview: Boolean = false,
     val groupNotifications: Boolean = true,
     val permissionOnboardingSeen: Boolean = false,

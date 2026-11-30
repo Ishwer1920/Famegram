@@ -282,6 +282,16 @@ class AdminViewModel(
         }
     }
 
+    fun reactivateTeamMember(memberId: String, email: String) {
+        viewModelScope.launch {
+            repository.reactivateTeamMember(memberId, email).onSuccess {
+                _events.tryEmit("Restored active access for $email.")
+            }.onFailure {
+                _events.tryEmit("Could not reactivate team member.")
+            }
+        }
+    }
+
     fun sendAdminAnnouncement(
         title: String,
         body: String,

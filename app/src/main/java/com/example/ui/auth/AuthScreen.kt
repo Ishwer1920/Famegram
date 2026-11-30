@@ -275,10 +275,16 @@ suspend fun reauthenticateCurrentGoogleUser(
 fun signOutWithCleanup(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    onBeforeSignOut: (suspend () -> Unit)? = null,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
+            try {
+                onBeforeSignOut?.invoke()
+            } catch (e: Exception) {
+                Log.w(AUTH_TAG, "Pre-sign-out cleanup skipped: ${e.message}")
+            }
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
@@ -290,6 +296,14 @@ fun signOutWithCleanup(
         }
     }
 }
+
+private data class WelcomeShowcaseSlide(
+    val badge: String,
+    val title: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val accent: Color
+)
 
 @Composable
 fun AuthScreen(
@@ -304,6 +318,34 @@ fun AuthScreen(
     var isAutoChecking by remember(skipAutoSignIn) { mutableStateOf(!skipAutoSignIn) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val showcaseSlides = remember {
+        listOf(
+            WelcomeShowcaseSlide(
+                badge = "CREATOR SOCIAL FEED",
+                title = "Share Moments, Reels & Live Stages",
+                subtitle = "Publish photo carousels, vertical reels, 24h interactive stories, and real-time CameraX live broadcasts.",
+                icon = Icons.Default.CameraAlt,
+                accent = BrandCoral
+            ),
+            WelcomeShowcaseSlide(
+                badge = "AI CELEBRITIES & COMMUNITIES",
+                title = "Connect, Chat & Build Squads",
+                subtitle = "DM lifelike AI creators, join trending interest communities, and collaborate on brand campaigns.",
+                icon = Icons.Default.Verified,
+                accent = BrandViolet
+            ),
+            WelcomeShowcaseSlide(
+                badge = "BY EVOKIN STUDIOS",
+                title = "Crafted for Next-Gen Creators",
+                subtitle = "Multi-profile switching, animated analytics, cloud sync, and an evolving creator universe built by EVOKIN STUDIOS.",
+                icon = Icons.Default.AutoAwesome,
+                accent = BrandAmber
+            )
+        )
+    }
+
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { showcaseSlides.size })
 
     LaunchedEffect(skipAutoSignIn) {
         if (skipAutoSignIn) {
@@ -326,6 +368,15 @@ fun AuthScreen(
         )
     }
 
+    // Gentle auto-advance on the welcome showcase pager
+    LaunchedEffect(pagerState) {
+        while (true) {
+            kotlinx.coroutines.delay(4_200L)
+            val next = (pagerState.currentPage + 1) % showcaseSlides.size
+            runCatching { pagerState.animateScrollToPage(next) }
+        }
+    }
+
     val heroBgRequest = remember(context) {
         ImageRequest.Builder(context)
             .data(R.drawable.img_feed_studio)
@@ -344,24 +395,26 @@ fun AuthScreen(
             .fillMaxSize()
             .background(DarkBackground)
     ) {
+        // Atmospheric hero studio photography backdrop
         AsyncImage(
             model = heroBgRequest,
             contentDescription = "Creator studio background",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(420.dp)
+                .height(380.dp)
                 .align(Alignment.TopCenter)
         )
 
+        // Rich obsidian gradient scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0x660A0A0F),
-                        0.35f to Color(0xCC0A0A0F),
-                        0.55f to DarkBackground,
+                        0.0f to Color(0x880D0B18),
+                        0.32f to Color(0xCC0D0B18),
+                        0.52f to DarkBackground,
                         1.0f to DarkBackground
                     )
                 )
@@ -372,48 +425,61 @@ fun AuthScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp)
+                .padding(horizontal = 24.dp, vertical = 18.dp)
                 .widthIn(max = 520.dp)
                 .align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
+            // Top Organization Presenter Pill (EVOKIN STUDIOS)
             Surface(
                 shape = RoundedCornerShape(50),
-                color = Color(0x40FFFFFF)
+                color = Color(0x88151326),
+                border = BorderStroke(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            com.example.ui.theme.BrandApertureMagenta.copy(alpha = 0.65f),
+                            com.example.ui.theme.BrandStarGold.copy(alpha = 0.65f)
+                        )
+                    )
+                ),
+                modifier = Modifier.testTag("welcome_evokin_badge")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = null,
-                        tint = BrandAmber,
-                        modifier = Modifier.size(16.dp)
+                        tint = com.example.ui.theme.BrandStarGold,
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "INFLUENCER CAREER SIMULATOR",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "EVOKIN STUDIOS  •  PRESENTS",
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
 
+            // Center Brand Hero + Interactive 3-Slide Social Welcome Showcase
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                // Iconic New FameGram Aperture-Starburst Logo in Glowing Ring
                 Box(
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(96.dp)
                         .clip(CircleShape)
                         .background(StoryRingGradient)
                         .padding(3.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF120F1C)),
+                        .background(com.example.ui.theme.BrandObsidianInk),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
@@ -421,30 +487,118 @@ fun AuthScreen(
                         contentDescription = "FameGram emblem",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(64.dp)
+                            .fillMaxSize()
                             .clip(CircleShape)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    text = "FameGram",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = Color.White
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Fame",
+                        style = MaterialTheme.typography.displayLarge,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Gram",
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            brush = com.example.ui.theme.FameLogoGradient
+                        )
+                    )
+                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Text(
-                    text = "Rise from 0 to 100M+ followers. Drop viral reels, chat with AI celebrities, land luxury brand deals, and rule the creator economy.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color(0xFFC2C2D6),
-                    textAlign = TextAlign.Center
-                )
+                // Interactive Swipeable Social Welcome Card
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("welcome_showcase_pager")
+                ) { page ->
+                    val slide = showcaseSlides[page]
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xCC161426),
+                        border = BorderStroke(1.dp, slide.accent.copy(alpha = 0.38f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = slide.accent.copy(alpha = 0.16f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = slide.icon,
+                                        contentDescription = null,
+                                        tint = slide.accent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = slide.badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = slide.accent,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                            Text(
+                                text = slide.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = slide.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFC2BED9),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
+                // Animated pill page indicator dots
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(showcaseSlides.size) { index ->
+                        val active = pagerState.currentPage == index
+                        Box(
+                            modifier = Modifier
+                                .height(6.dp)
+                                .width(if (active) 24.dp else 7.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (active) com.example.ui.theme.FameLogoGradient
+                                    else Brush.linearGradient(listOf(Color(0x55FFFFFF), Color(0x55FFFFFF)))
+                                )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Quick ecosystem highlights
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -470,6 +624,7 @@ fun AuthScreen(
                 }
             }
 
+            // Bottom Auth CTAs + EVOKIN STUDIOS Footer
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -492,56 +647,70 @@ fun AuthScreen(
                     }
                 }
 
-                Button(
-                    onClick = {
-                        errorMessage = null
-                        isSigningIn = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            forceAccountPicker = true,
-                            onAuthSuccess = {
-                                isSigningIn = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isSigningIn = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isSigningIn = false
-                            }
-                        )
-                    },
-                    enabled = !isSigningIn && !isAutoChecking,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BrandMagenta,
-                        contentColor = Color.White
-                    ),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .testTag("google_sign_in_button")
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (!isSigningIn && !isAutoChecking) {
+                                com.example.ui.theme.CopperPrimaryGradient
+                            } else {
+                                Brush.linearGradient(listOf(Color(0xFF3E3A54), Color(0xFF2D2A3E)))
+                            }
+                        )
                 ) {
-                    if (isSigningIn || isAutoChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = if (isAutoChecking) "Restoring studio..." else "Choosing Google account...",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    } else {
-                        Text(
-                            text = "Sign in with Google",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Button(
+                        onClick = {
+                            errorMessage = null
+                            isSigningIn = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                forceAccountPicker = true,
+                                onAuthSuccess = {
+                                    isSigningIn = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isSigningIn = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isSigningIn = false
+                                }
+                            )
+                        },
+                        enabled = !isSigningIn && !isAutoChecking,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isSigningIn || isAutoChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = if (isAutoChecking) "Restoring studio..." else "Choosing Google account...",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        } else {
+                            Text(
+                                text = "Continue with Google",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
                 }
 
@@ -554,7 +723,7 @@ fun AuthScreen(
                     },
                     enabled = !isSigningIn && !isAutoChecking,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color(0x55FFFFFF)),
+                    border = BorderStroke(1.dp, Color(0x48FFFFFF)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -568,7 +737,7 @@ fun AuthScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Continue as Guest",
+                        text = "Explore as Guest",
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
@@ -578,9 +747,9 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Sign in with any Gmail account for cloud sync & multi-profile support, or try Guest Mode locally and link Google later.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8B8BA6),
+                    text = "EVOKIN STUDIOS • Cloud sync, multi-profile switching & creator analytics",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF938FB0),
                     textAlign = TextAlign.Center
                 )
             }
@@ -596,25 +765,26 @@ private fun FeaturePill(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color(0xFF161622),
-        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF171526),
+        border = BorderStroke(1.dp, Color(0x1EFFFFFF)),
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFE6E6F2),
+                color = Color(0xFFEAE8F6),
                 maxLines = 1
             )
         }

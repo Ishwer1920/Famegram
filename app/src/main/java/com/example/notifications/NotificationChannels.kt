@@ -122,6 +122,36 @@ object NotificationChannels {
     private const val GROUP_MESSAGES = "com.aistudio.famegram.GROUP_MESSAGES"
     private const val SUMMARY_SOCIAL_ID = 9001
     private const val SUMMARY_MESSAGES_ID = 9002
+    private const val DEDUP_TTL_MS = 5L * 60_000L
+    private const val DEDUP_MAX_ENTRIES = 120
+
+    private val recentDispatchedEvents = object : LinkedHashMap<String, Long>(DEDUP_MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
+            return size > DEDUP_MAX_ENTRIES
+        }
+    }
+
+    /**
+     * Returns `true` if [eventKey] was already dispatched within the last 5 minutes,
+     * otherwise records it and returns `false`. Prevents duplicate notifications when
+     * both WorkManager and FCM deliver the same event.
+     */
+    @Synchronized
+    fun checkAndRecordDuplicate(eventKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val clean = eventKey.trim()
+        if (clean.isEmpty()) return false
+        val previous = recentDispatchedEvents[clean]
+        if (previous != null && (nowMs - previous) < DEDUP_TTL_MS) {
+            return true
+        }
+        recentDispatchedEvents[clean] = nowMs
+        return false
+    }
+
+    @Synchronized
+    fun clearDeduplicationCacheForTest() {
+        recentDispatchedEvents.clear()
+    }
 
     private val CHANNEL_DEFINITIONS = listOf(
         Triple(CHANNEL_MESSAGES, "Direct Messages", NotificationManager.IMPORTANCE_HIGH),
@@ -163,7 +193,7 @@ object NotificationChannels {
         val upperPriority = priority.uppercase()
         val upperType = type.uppercase()
         if (upperPriority == "IMPORTANT" || upperPriority == "URGENT" || upperPriority == "CRITICAL" ||
-            upperType in setOf("SECURITY", "ACCOUNT_UPDATE", "BILLING", "IMPORTANT_UPDATE")
+            upperType in setOf("SECURITY", "ACCOUNT_UPDATE", "ACCOUNT_STATUS", "BILLING", "SUBSCRIPTION", "UPDATE", "IMPORTANT_UPDATE")
         ) {
             return CHANNEL_IMPORTANT_UPDATES
         }
@@ -174,7 +204,7 @@ object NotificationChannels {
             "REEL", "STORY", "VIRAL" -> CHANNEL_REELS_STORIES
             "FOLLOW", "LIKE", "COMMENT", "SHARE", "SAVE", "MENTION", "COMMUNITY" -> CHANNEL_SOCIAL_ACTIVITY
             "COLLAB", "BRAND", "MILESTONE", "DAILY", "EVENT", "PROMOTION" -> CHANNEL_CREATOR_OPPORTUNITIES
-            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE", "SYSTEM" -> CHANNEL_ADMIN_ANNOUNCEMENTS
+            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "ADMIN", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE", "SYSTEM" -> CHANNEL_ADMIN_ANNOUNCEMENTS
             else -> CHANNEL_ADMIN_ANNOUNCEMENTS
         }
     }
@@ -257,15 +287,20 @@ object NotificationChannels {
         preferences: NotificationPreferences = NotificationPreferences(),
         forceSystemTray: Boolean = false
     ): Boolean {
+        val dedupKey = payload.eventId.ifBlank { payload.notificationId }
+        if (!forceSystemTray && dedupKey.isNotBlank() && checkAndRecordDuplicate(dedupKey)) {
+            return false
+        }
+
         val isUrgentSecurity = payload.priority.equals("URGENT", ignoreCase = true) ||
+            payload.priority.equals("CRITICAL", ignoreCase = true) ||
             payload.type.equals("SECURITY", ignoreCase = true)
 
         if (!isUrgentSecurity && !WorldClockEngine.isNotificationTypeEnabled(preferences, payload.type)) {
             return false
         }
 
-        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val inQuietHours = !isUrgentSecurity && WorldClockEngine.isInQuietHours(preferences, currentHour)
+        val inQuietHours = !isUrgentSecurity && WorldClockEngine.isInQuietHoursForTimezone(preferences)
 
         // Foreground routing -> Animated in-app banner (never duplicates a system tray notification)
         if (AppVisibilityTracker.isInForeground && !forceSystemTray) {
@@ -280,6 +315,9 @@ object NotificationChannels {
         if (!isUrgentSecurity && !preferences.pushMasterEnabled) return false
         if (inQuietHours) return false
         if (!hasNotificationPermission(context)) return false
+        if (forceSystemTray && dedupKey.isNotBlank() && checkAndRecordDuplicate(dedupKey)) {
+            return false
+        }
 
         ensureChannelsCreated(context)
 
@@ -367,10 +405,10 @@ object NotificationChannels {
             builder.setGroup(groupKey)
         }
 
-        val notificationId = kotlin.math.abs(requestCode).coerceAtLeast(100)
+        val safeId = ((requestCode.toLong() and 0x7fffffffL) % 900_000_000L).toInt().coerceAtLeast(100)
         return try {
             val nm = NotificationManagerCompat.from(context)
-            nm.notify(notificationId, builder.build())
+            nm.notify(safeId, builder.build())
 
             if (preferences.groupNotifications && channelId != CHANNEL_IMPORTANT_UPDATES) {
                 val summary = NotificationCompat.Builder(context, channelId)

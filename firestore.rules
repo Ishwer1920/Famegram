@@ -342,7 +342,7 @@ service cloud.firestore {
              isOptionalString(data, 'relatedConversationId', 120) &&
              isOptionalString(data, 'relatedProfileId', 120) &&
              isOptionalString(data, 'deepLinkDestination', 140) &&
-             (!('deliveryStatus' in data) || data.deliveryStatus in ['PENDING', 'BACKEND_CREATED', 'DELIVERED', 'FCM_ACCEPTED', 'FCM_FAILED', 'NO_ACTIVE_TOKENS', 'DISPLAYED', 'OPENED', 'SUPPRESSED']) &&
+             (!('deliveryStatus' in data) || data.deliveryStatus in ['PENDING', 'BACKEND_CREATED', 'LOCAL_DISPLAYED', 'DELIVERED', 'FCM_ACCEPTED', 'FCM_FAILED', 'NO_ACTIVE_TOKENS', 'DISPLAYED', 'OPENED', 'SUPPRESSED', 'EXPIRED']) &&
              isOptionalIntRange(data, 'expiresAtEpochMs', 0, 9999999999999) &&
              isOptionalString(data, 'fcmErrorSummary', 240) &&
              isOptionalIntRange(data, 'groupedCount', 1, 10000000) &&
@@ -406,7 +406,7 @@ service cloud.firestore {
                          'growthHistory', 'quotaDmTimestamps', 'quotaPostTimestamps', 'quotaStoryTimestamps',
                          'quotaLikeTimestamps', 'quotaCommentTimestamps', 'savedDirectoryPostIds',
                          'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
-                         'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'createdAt', 'updatedAt'
+                         'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'closeFriendsIds', 'createdAt', 'updatedAt'
                        ]) &&
                        isFreeDefaultEntitlements(incoming()) &&
                        incoming().get('purchasedCoins', 0) == 0 &&
@@ -449,7 +449,7 @@ service cloud.firestore {
                      'quotaLikeTimestamps', 'quotaCommentTimestamps',
                      'lastWorldSyncEpochMs', 'worldSpeedMultiplier',
                      'savedDirectoryPostIds', 'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
-                     'notInterestedIds', 'recentSearches', 'joinedCommunityIds',
+                     'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'closeFriendsIds',
                      'updatedAt'
                    ]) &&
                    isValidPlayerStatsAndLists(data)
@@ -523,11 +523,13 @@ service cloud.firestore {
                          incoming().mediaType == existing().mediaType &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           // Action: Engagement / Player Interaction / Timeline Sync Update
+                           // Action: Engagement / Player Interaction / Timeline Sync / Collaborator Status Update
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'likesCount', 'commentsCount', 'sharesCount', 'savesCount', 'viewsCount',
                              'avgWatchSeconds', 'completionRatePct', 'viralBoost', 'likedByPlayer', 'savedByPlayer',
-                             'sampleComments', 'lastSimulatedEpochMs', 'status', 'commentsHidden', 'updatedAt'
+                             'sampleComments', 'lastSimulatedEpochMs', 'status', 'commentsHidden',
+                             'collaboratorHandle', 'collaboratorDisplayName', 'collaboratorAvatarHex',
+                             'collaboratorStatus', 'keepOriginalAudio', 'updatedAt'
                            ]) ||
                            // Action: Edit Caption / Location / Audience / AltText
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -561,6 +563,7 @@ service cloud.firestore {
                            // Action: Story Views/Viewers/Replies, Poll Votes, Archive, Timeline Sync or Highlight Pin
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'viewsCount', 'reactionsCount', 'viewers', 'replies', 'pollVotes',
+                             'pollVoterHandles', 'countdownTimezone', 'keepOriginalAudio', 'canvasElementsJson',
                              'highlightTitle', 'archived', 'lastSimulatedEpochMs', 'updatedAt'
                            ])
                          );
@@ -811,6 +814,7 @@ service cloud.firestore {
                                  incoming().token is string &&
                                  incoming().token.size() >= 10 && incoming().token.size() <= 512 &&
                                  incoming().platform == 'ANDROID' &&
+                                 isOptionalString(incoming(), 'timezoneId', 64) &&
                                  isValidTimestamp(incoming().updatedAt);
         allow delete: if isOwner(userId) && isValidId(tokenId);
       }
@@ -828,8 +832,15 @@ service cloud.firestore {
                                  incoming().quietHoursStartHour >= 0 && incoming().quietHoursStartHour <= 23 &&
                                  incoming().quietHoursEndHour is int &&
                                  incoming().quietHoursEndHour >= 0 && incoming().quietHoursEndHour <= 23 &&
+                                 isOptionalString(incoming(), 'timezoneId', 64) &&
                                  isValidTimestamp(incoming().updatedAt);
         allow delete: if isOwner(userId) && prefId == 'notifications';
+      }
+
+      // --- BILLING VERIFICATION AUDIT SUBCOLLECTION (SERVER-WRITTEN) ---
+      match /billingAudit/{auditId} {
+        allow get, list: if isOwner(userId) || isAuthorizedAdmin();
+        allow create, update, delete: if false;
       }
 
       // --- LIVE STREAM SESSIONS & LIVE CHAT ---
@@ -979,7 +990,7 @@ service cloud.firestore {
       allow create, update: if isAuthorizedAdmin() &&
                                request.auth.uid == uid &&
                                incoming().uid == uid &&
-                               incoming().role in ['CEO', 'SUPER_ADMIN', 'SUB_ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                               incoming().role in ['CEO', 'SUPER_ADMIN', 'TEAM_ADMIN', 'SUB_ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
                                incoming().active is bool;
       allow delete: if isAuthorizedAdmin() && request.auth.uid == uid;
     }
@@ -1031,6 +1042,16 @@ service cloud.firestore {
       allow get, list: if isAuthorizedAdmin();
       // Written exclusively by Cloud Functions Admin SDK
       allow create, update, delete: if false;
+    }
+
+    match /purchaseTokens/{tokenHash} {
+      // Strictly server-only anti-fraud purchase token ownership index
+      allow read, write: if false;
+    }
+
+    match /systemJobs/{jobId} {
+      // Strictly server-only scheduled job pagination cursors
+      allow read, write: if false;
     }
   }
 }

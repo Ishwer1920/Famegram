@@ -195,7 +195,7 @@ class WorldSyncWorker(
                         "relatedConversationId" to (summary.triggerOfflineAiPersonaId ?: ""),
                         "relatedProfileId" to "",
                         "deepLinkDestination" to dest,
-                        "deliveryStatus" to "DELIVERED",
+                        "deliveryStatus" to "LOCAL_DISPLAYED",
                         "groupedCount" to (summary.totalNewLikes + summary.totalNewFollowers).coerceAtLeast(1L),
                         "readFlag" to false,
                         "createdAt" to FieldValue.serverTimestamp()
@@ -210,7 +210,8 @@ class WorldSyncWorker(
                         body = body,
                         type = type,
                         actorHandle = "famegram",
-                        eventId = eventBucket
+                        eventId = eventBucket,
+                        notificationId = eventBucket
                     ),
                     preferences = prefs,
                     forceSystemTray = true

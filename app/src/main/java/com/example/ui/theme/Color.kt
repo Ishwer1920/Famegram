@@ -3,26 +3,33 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Final UI Direction — Warm Copper / Terracotta Editorial Palette
-val BrandCopper = Color(0xFFD9733F)
-val BrandCopperDark = Color(0xFFB85A2C)
-val BrandCopperSoft = Color(0xFFE89262)
-val BrandCopperGlow = Color(0xFFF4B183)
-val BrandTerracotta = Color(0xFFC9683A)
+// FameGram v5.3.0 Visual Identity — Anchored to the New Aperture-Starburst Logo (EVOKIN STUDIOS)
+val BrandApertureMagenta = Color(0xFFDF2B8F)
+val BrandSunsetCoral = Color(0xFFFF5C67)
+val BrandTangerine = Color(0xFFFF9560)
+val BrandStarGold = Color(0xFFF8CF58)
+val BrandObsidianInk = Color(0xFF12111D)
 
-// Preserved semantic brand tokens harmonized to the warm copper/editorial system
-val BrandCoral = Color(0xFFD9733F)
-val BrandLiveRed = Color(0xFFFF3B30)
-val BrandMagenta = Color(0xFFC9683A)
-val BrandViolet = Color(0xFF9C7CF4)
-val BrandRoyalPurple = Color(0xFF6D4C9E)
-val BrandAmber = Color(0xFFF2C27B)
-val BrandAmberDeep = Color(0xFFD9733F)
-val BrandGold = Color(0xFFF6D28B)
+// Harmonized signature brand tokens (calibrated to the new FameGram logo gradient)
+val BrandCopper = Color(0xFFFF6E5E)       // Vibrant coral-tangerine primary accent
+val BrandCopperDark = Color(0xFFD93B6B)   // Deep sunset magenta-rose
+val BrandCopperSoft = Color(0xFFFF9560)   // Warm tangerine highlight
+val BrandCopperGlow = Color(0xFFFFC178)   // Luminous solar peach glow
+val BrandTerracotta = Color(0xFFE94B76)   // Vivid rose-coral accent
+
+// Preserved semantic brand tokens harmonized to the Midnight Obsidian & Sunset Aperture palette
+val BrandCoral = Color(0xFFFF5C67)
+val BrandLiveRed = Color(0xFFFF3355)
+val BrandMagenta = Color(0xFFDF2B8F)
+val BrandViolet = Color(0xFF9E7BFF)
+val BrandRoyalPurple = Color(0xFF6B4CE6)
+val BrandAmber = Color(0xFFF7B955)
+val BrandAmberDeep = Color(0xFFFF7A59)
+val BrandGold = Color(0xFFF8CF58)
 val BrandVerifiedBlue = Color(0xFF38BDF8)
 val BrandEmerald = Color(0xFF22C55E)
-val BrandCoinGold = Color(0xFFF5A623)
-val ChatSentCoral = Color(0xFFC9683A)
+val BrandCoinGold = Color(0xFFF8C146)
+val ChatSentCoral = Color(0xFFE63E7A)
 
 // Convenience aliases for upgraded social/wallet/communities screens
 val FameAmber = BrandAmber
@@ -31,59 +38,69 @@ val FameEmerald = BrandEmerald
 val FameGold = BrandGold
 val FameRose = BrandCoral
 
-// Deep Matte Charcoal Dark Surfaces (Final UI Direction primary visual system)
-val DarkBackground = Color(0xFF0B0A0C)
-val DarkSurface = Color(0xFF141316)
-val DarkSurfaceVariant = Color(0xFF1C1A1F)
-val DarkSurfaceHigh = Color(0xFF26232A)
-val DarkOnSurface = Color(0xFFF6F1EA)
-val DarkOnSurfaceMuted = Color(0xFFA79F98)
-val DarkOutline = Color(0xFF302C34)
+// Deep Midnight Obsidian Surfaces (directly matching the new FameGram logo backdrop #12111D)
+val DarkBackground = Color(0xFF0A0A12)
+val DarkSurface = Color(0xFF12111D)
+val DarkSurfaceVariant = Color(0xFF1B1A2A)
+val DarkSurfaceHigh = Color(0xFF252338)
+val DarkOnSurface = Color(0xFFF8F6FC)
+val DarkOnSurfaceMuted = Color(0xFFA6A3BD)
+val DarkOutline = Color(0xFF312F47)
 
-// Translucent Glass Tokens
-val GlassPanelDark = Color(0xC217151A)
-val GlassPanelElevated = Color(0xD4211E25)
-val GlassBorderDark = Color(0x28F6F1EA)
-val GlassPillDark = Color(0xB818161B)
+// Translucent Midnight Glass Tokens
+val GlassPanelDark = Color(0xCC141322)
+val GlassPanelElevated = Color(0xDE1E1C30)
+val GlassBorderDark = Color(0x2EF8F6FC)
+val GlassPillDark = Color(0xD9131220)
 
-// Warm Editorial Light Palette
-val LightBackground = Color(0xFFFAF6F1)
+// Crisp Luminous Editorial Light Palette
+val LightBackground = Color(0xFFFAF8FC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF3ECE4)
-val LightSurfaceHigh = Color(0xFFE9DFD3)
-val LightOnSurface = Color(0xFF1A1614)
-val LightOnSurfaceMuted = Color(0xFF6F645B)
-val LightOutline = Color(0xFFDFD3C6)
+val LightSurfaceVariant = Color(0xFFF2EEF7)
+val LightSurfaceHigh = Color(0xFFE7E0F0)
+val LightOnSurface = Color(0xFF14121F)
+val LightOnSurfaceMuted = Color(0xFF645E78)
+val LightOutline = Color(0xFFDAD2E6)
+
+// Signature FameGram New-Logo Gradient (Magenta -> Coral -> Tangerine -> Star Gold)
+val FameLogoGradient = Brush.linearGradient(
+    colors = listOf(BrandApertureMagenta, BrandSunsetCoral, BrandTangerine, BrandStarGold)
+)
+
+val EvokinStudioGradient = Brush.linearGradient(
+    colors = listOf(Color(0xFF1A162D), Color(0xFF36193B), Color(0xFF7D2558), BrandSunsetCoral)
+)
 
 val CopperPrimaryGradient = Brush.linearGradient(
-    colors = listOf(BrandCopperSoft, BrandCopper, BrandCopperDark)
+    colors = listOf(BrandApertureMagenta, BrandSunsetCoral, BrandTangerine)
 )
 
 val StoryRingGradient = Brush.linearGradient(
-    colors = listOf(BrandGold, BrandCopperSoft, BrandCopper, Color(0xFFD84A6A))
+    colors = listOf(BrandStarGold, BrandTangerine, BrandSunsetCoral, BrandApertureMagenta)
 )
 
-// Luminous Cred / Progress Ring gradient (warm copper-gold -> amber -> soft violet)
+// Luminous Cred / Progress Ring gradient matching the new aperture spectrum
 val CredRingGradient = Brush.sweepGradient(
     colors = listOf(
-        BrandCopper,
-        BrandGold,
-        BrandCopperSoft,
+        BrandApertureMagenta,
+        BrandSunsetCoral,
+        BrandTangerine,
+        BrandStarGold,
         BrandViolet,
-        BrandCopper
+        BrandApertureMagenta
     )
 )
 
 val CreateOrbGradient = Brush.linearGradient(
-    colors = listOf(BrandCopperGlow, BrandCopper, BrandCopperDark)
+    colors = listOf(BrandStarGold, BrandTangerine, BrandSunsetCoral, BrandApertureMagenta)
 )
 
 val PremiumLuxuryGradient = Brush.linearGradient(
-    colors = listOf(Color(0xFF2B1B15), Color(0xFF7A3B1E), BrandCopper, BrandGold)
+    colors = listOf(Color(0xFF1B142C), Color(0xFF6B1E5C), BrandSunsetCoral, BrandStarGold)
 )
 
 val PremiumGoldGradient = Brush.linearGradient(
-    colors = listOf(Color(0xFFFFE6B3), BrandCopperSoft, BrandCopper)
+    colors = listOf(Color(0xFFFFECAD), BrandStarGold, BrandTangerine)
 )
 
 val VerifiedGradient = Brush.linearGradient(
@@ -91,16 +108,16 @@ val VerifiedGradient = Brush.linearGradient(
 )
 
 val GoldEmpireGradient = Brush.linearGradient(
-    colors = listOf(BrandGold, BrandCopperSoft, BrandCopper)
+    colors = listOf(BrandStarGold, BrandTangerine, BrandSunsetCoral)
 )
 
 fun profileThemeGradient(themeKey: String): Brush {
     return when (themeKey) {
-        "MIDNIGHT" -> Brush.linearGradient(listOf(Color(0xFF161522), Color(0xFF2A2642), Color(0xFF47375F)))
-        "ROSE" -> Brush.linearGradient(listOf(Color(0xFF38121B), Color(0xFF8C2D42), BrandCopperSoft))
+        "MIDNIGHT" -> Brush.linearGradient(listOf(Color(0xFF12111D), Color(0xFF261E45), Color(0xFF4F2B6B)))
+        "ROSE" -> Brush.linearGradient(listOf(Color(0xFF2B1024), Color(0xFF91205A), BrandSunsetCoral))
         "EMERALD" -> Brush.linearGradient(listOf(Color(0xFF0A241C), Color(0xFF115E48), Color(0xFF2EA87E)))
-        "GOLD" -> Brush.linearGradient(listOf(Color(0xFF2E1A0B), Color(0xFF8F491D), BrandGold))
-        else -> Brush.linearGradient(listOf(Color(0xFF1C1714), Color(0xFF4A2A1C), Color(0xFF8F4A2A)))
+        "GOLD" -> Brush.linearGradient(listOf(Color(0xFF2B180E), Color(0xFF9A4C22), BrandStarGold))
+        else -> Brush.linearGradient(listOf(Color(0xFF1A1228), Color(0xFF6D1F58), BrandSunsetCoral, BrandTangerine))
     }
 }
 

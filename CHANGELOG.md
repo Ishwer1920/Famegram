@@ -1,5 +1,57 @@
 # FameGram Changelog
 
+## v5.2.0 — Professional Animated Statistics UI, Live Telemetry & Play Store Release Readiness
+
+### Professional Animated Statistics UI System (`ProfessionalStatsComponents.kt`)
+- Built a cohesive, theme-aware animated data visualization library harmonized to FameGram's Warm Copper & Editorial Charcoal design system (supporting both Dark and Light themes):
+  - **`InteractiveGrowthAreaChart`**: Smooth cubic-Bezier area chart with animated sweep reveal, dashed gridlines, compact Y-axis scale, and tap/drag interactive scrubber tooltips.
+  - **`AnimatedStackedDonutChart`**: Spring/tween multi-segment donut chart with center KPI readout and tap-to-inspect segment filtering.
+  - **`AnimatedVerticalBarChart`**: Spring-animated gradient bar chart with top value badges and tap-to-highlight selection.
+  - **`AnimatedStatKpiCard` & `AnimatedCompactCounterText`**: Editorial KPI tiles with icon badges, animated rolling compact counters (`0 → 1B+` safe), trend pills, and embedded `MiniSparkline` curves.
+  - **`AnimatedHorizontalMetricBar` & `AnimatedMiniCompletionRing`**: Smoothly animated gradient progress bars and circular completion gauges.
+- Animated **`CreatorCredCircularGauge`** (`EditorialGlassComponents.kt`) with smooth entrance & progress arc sweep.
+
+### App-Wide Statistics Integration
+- **Creator Dashboard (`CreatorDashboardScreen.kt`)**: Upgraded Follower Growth chart to `InteractiveGrowthAreaChart`, upgraded all 10 KPI tiles to `AnimatedStatKpiCard` (with sparklines), upgraded Views vs. Reach vs. Impressions to `AnimatedStackedDonutChart`, upgraded Weekly/Monthly Engagement Mix to `AnimatedVerticalBarChart`, upgraded Demographics/Loyalty/Brand Deals bars to `AnimatedHorizontalMetricBar`, and added an overall Milestones & Achievements `AnimatedMiniCompletionRing` summary card.
+- **Profile (`ProfileScreen.kt`)**: Upgraded 4-column Profile Stats Strip with `AnimatedCompactCounterText` and upgraded the Next Milestone card with `AnimatedHorizontalMetricBar` showing exact % progress and remaining followers.
+- **Coin Wallet & Promotions (`CoinWalletAndPromotionsScreen.kt`)**: Added animated balance counter, **Coin Economy Flow Donut** (`Earned / Spent / Purchased`), **Aggregate Discovery Performance** KPI grid, and animated campaign delivery progress bars.
+- **Tasks & Rewards (`TasksAndRewardsScreen.kt`)**: Added animated **Challenge Completion Ring** (`completed / total`), streak header, animated coin counter, and animated mission progress bars.
+- **Admin Dashboard (`AdminDashboardScreen.kt`)**: Upgraded Overview with `AnimatedStatKpiCard` KPIs, real-data **Account & Subscription Distribution Donut Chart**, and **Platform Operations & Notification Delivery Health** bars.
+- **Go Live Studio (`GoLiveScreen.kt`)**: Added animated simulated viewer counter in the live HUD and a real-time session viewer `MiniSparkline` inside the Audience Telemetry overlay.
+
+### Play Store Production Readiness & Testing
+- Hardened `/app/proguard-rules.pro` with production R8 keep rules for Firestore models, Firebase SDKs, Google Play Billing, Credential Manager, WorkManager, FCM, Media3, and CameraX.
+- Bumped release version to `versionCode = 6` / `versionName = "5.2.0"` and added `StatisticsAndProductionReadinessTest.kt` unit tests covering zero, negative, flat, NaN/Infinity, and 1B+ superstar scales.
+
+---
+
+## v5.1.0 — Complete Project Audit, Push Notification Hardening, Real Play Billing Verification & Stability Repair
+
+### Push Notification System & FCM End-to-End Fixes (`AndroidManifest.xml`, `NotificationChannels.kt`, `FameGramMessagingService.kt`, `WorldSyncWorker.kt`, `MainActivity.kt`, `functions/src/index.ts`)
+- Added missing `<intent-filter>` for `OPEN_FAMEGRAM_DEEP_LINK` (`CATEGORY_DEFAULT`) on `MainActivity` so tapping background/closed OS-rendered FCM notifications routes reliably into the app.
+- Eliminated duplicate notifications between `WorldSyncWorker` and Cloud Functions: `WorldSyncWorker` now writes `deliveryStatus = "LOCAL_DISPLAYED"` with `notificationId = eventBucket`, `dispatchFcmOnNotificationCreated` skips already-handled statuses, and `NotificationChannels` adds a bounded 120-entry / 5-minute TTL deduplication cache.
+- Fixed sign-out & account-switch FCM token deactivation race condition (`GameViewModel.deactivateFcmTokenNow` + `AuthScreen.signOutWithCleanup(onBeforeSignOut = ...)`) so `active = false` persists BEFORE `Firebase.auth.signOut()` revokes credentials across all sign-out paths.
+- Fixed Quiet Hours timezone bug: persisted user's IANA `timezoneId` in `NotificationPreferences` and `fcmTokens`, updated `WorldClockEngine.isInQuietHoursForTimezone`, and switched Cloud Functions quiet-hours evaluation from UTC to user's local timezone via `Intl.DateTimeFormat`.
+- Fixed `Int.MIN_VALUE` negative hash overflow in `FcmTokenManager.tokenDocIdFor` & `GameRepository` (`tok_<unsigned32Hex>`) and added safe redacted token-hash diagnostics logging (never logging raw tokens).
+- Wired `notificationDocId` tracking in `MainActivity` (`onCreate`, `onNewIntent`, and foreground banner taps) to call `viewModel.markNotificationOpened(docId)`.
+- Unified all 8 notification channels, 18 preference categories, and `CRITICAL`/`URGENT`/`IMPORTANT` priorities identically across Android and Cloud Functions.
+- Replaced `.limit(250)` in `dispatchAdminAnnouncement` with cursor-paginated fan-out (`startAfter` + chunked `WriteBatch` without overwriting existing docs), and replaced `.limit(50)` starvation in `scheduledRealWorldSimulationTick` with cursor-paginated scanning persisted in `systemJobs/worldSyncCursor`.
+
+### Google Play Billing Real Verification & Resilience (`functions/src/index.ts`, `PlayBillingManager.kt`)
+- Replaced `verifyGooglePlayPurchase` stub with real `googleapis` `androidpublisher("v3")` `purchases.subscriptionsv2.get` verification for all 4 monthly SKUs (`famegram_basic_monthly`, `famegram_pro_monthly`, `famegram_max_monthly`, `famegram_sandbox_monthly`), anti-fraud `purchaseTokens/{sha256}` UID binding, server-side acknowledgment, and transactional entitlement + `billingAudit` updates (requires `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in Cloud Functions runtime).
+- Added bounded automatic reconnect handling to `PlayBillingManager` on `onBillingServiceDisconnected()` and before checkout/restore calls.
+
+### Media, Lifecycle, Permissions, RBAC & Backup Hardening
+- Fixed Discovery Reel Share button in `ReelsScreen.kt` (previously called `onReportContent` instead of launching the Android `ACTION_SEND` share chooser).
+- Fixed stale `LifecycleEventObserver` closure in `VideoPlayerComposable.kt` using `rememberUpdatedState` so off-screen Reels never resume simultaneously after background/foreground transitions, and detached `PlayerView.player = null` on release.
+- Fixed missing `hasCameraPerm` guard in `GoLiveScreen.kt` (`ActiveLiveStudioScreen`) and per-call-type `CAMERA`/`RECORD_AUDIO` permission keying in `LiveCallScreen.kt`.
+- Fixed duplicate double-tap ❤️ story DM replies in `StoryViewerScreen.kt`.
+- Fixed RBAC permission mismatch in `functions/src/index.ts` (`FEATURES` | `MANAGE_FEATURES`) and added `TEAM_ADMIN` role + `timezoneId` + `LOCAL_DISPLAYED`/`EXPIRED` + `billingAudit`/`purchaseTokens`/`systemJobs` rules in `firestore.rules` (with new emulator tests in `firestore.test.js` and JVM tests in `MasterAuditRepairTest.kt`).
+- Configured Android Auto Backup & Android 12+ Data Extraction exclusions (`backup_rules.xml`, `data_extraction_rules.xml`) for `famegram_guest_session_v1.xml` and Firebase Auth/AppCheck/FCM SharedPreferences.
+- Added missing `/functions/tsconfig.json`, updated `/functions/package.json` to v5.1.0, and reconciled all project documentation (`PLAY_STORE_RELEASE_GUIDE.md`, `AUDIT_AND_DEVELOPMENT_REPORT.md`, `.env.example`).
+
+---
+
 ## v5.0.0 — Master Product Development Upgrade: Brand Intro, 6-Step Onboarding, 3 Monthly Premium Tiers, Separate Sandbox, AI Moderation, Live Superstar Scale & Story Top Viewers
 
 ### Animated Brand Intro & 6-Step Guided Onboarding (`AnimatedBrandIntroScreen.kt`, `OnboardingScreen.kt`)

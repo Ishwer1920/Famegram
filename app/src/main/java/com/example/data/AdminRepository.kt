@@ -188,24 +188,31 @@ class AdminRepository(
         }
         val docId = "tm_${cleanEmail.replace(Regex("[^a-z0-9]"), "_").take(50)}"
         val nowMs = System.currentTimeMillis()
+        val resolvedTitle = customRoleName.trim().take(40).ifBlank { rolePreset.title }
         return try {
             teamCol().document(docId).set(
                 mapOf(
                     "email" to cleanEmail,
                     "displayName" to displayName.trim().take(60).ifBlank { cleanEmail.substringBefore("@") },
+                    // Preserves firestore.rules requirements (rolePreset + active) AND AdminTeamMember fields
                     "rolePreset" to rolePreset.name,
                     "customRoleName" to customRoleName.trim().take(40),
-                    "permissions" to permissions.distinct().take(20),
                     "active" to active,
+                    "roleId" to rolePreset.id,
+                    "roleTitle" to resolvedTitle,
+                    "customRole" to customRoleName.isNotBlank(),
+                    "status" to if (active) "ACTIVE" else "REVOKED",
+                    "permissions" to permissions.distinct().take(20),
                     "invitedByEmail" to actor.email.orEmpty().lowercase(),
                     "invitedAtEpochMs" to nowMs,
+                    "revokedAtEpochMs" to if (active) 0L else nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             appendAuditLog(
                 action = "TEAM_MEMBER_UPSERT",
                 targetId = cleanEmail,
-                summary = "Assigned ${customRoleName.ifBlank { rolePreset.title }} (${permissions.size} perms, active=$active)"
+                summary = "Assigned $resolvedTitle (${permissions.size} perms, status=${if (active) "ACTIVE" else "REVOKED"})"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -217,10 +224,13 @@ class AdminRepository(
     }
 
     suspend fun revokeTeamMember(memberId: String, email: String): Result<Unit> {
+        val nowMs = System.currentTimeMillis()
         return try {
             teamCol().document(memberId).update(
                 mapOf(
                     "active" to false,
+                    "status" to "REVOKED",
+                    "revokedAtEpochMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -228,6 +238,30 @@ class AdminRepository(
                 action = "TEAM_MEMBER_REVOKE",
                 targetId = email.ifBlank { memberId },
                 summary = "Revoked team access for $email"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactivateTeamMember(memberId: String, email: String): Result<Unit> {
+        return try {
+            teamCol().document(memberId).update(
+                mapOf(
+                    "active" to true,
+                    "status" to "ACTIVE",
+                    "revokedAtEpochMs" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            appendAuditLog(
+                action = "TEAM_MEMBER_REACTIVATE",
+                targetId = email.ifBlank { memberId },
+                summary = "Restored active team access for $email"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -261,17 +295,29 @@ class AdminRepository(
             ref.set(
                 mapOf(
                     "title" to cleanTitle,
+                    // Writes both firestore.rules fields (body, audienceTarget, status) AND AdminAnnouncementRecord fields
                     "body" to cleanBody,
+                    "message" to cleanBody,
                     "category" to category.uppercase().take(40),
                     "priority" to priority.name,
                     "audienceTarget" to audienceTarget.name,
+                    "targetAudience" to audienceTarget.name,
                     "targetValue" to targetValue.trim().take(120),
+                    "targetCommunityId" to if (audienceTarget == AnnouncementAudienceTarget.SELECTED_COMMUNITY) targetValue.trim().take(120) else "",
+                    "targetUserId" to if (audienceTarget == AnnouncementAudienceTarget.SPECIFIC_USER) targetValue.trim().take(120) else "",
                     "deepLinkDestination" to deepLinkDestination.trim().ifBlank { "notifications" }.take(120),
+                    "showInAppCenter" to true,
+                    "sendPushNotification" to true,
+                    "startAtEpochMs" to nowMs,
                     "expiresAtEpochMs" to expiresAt,
                     "createdByUid" to actor.uid,
                     "createdByEmail" to actor.email.orEmpty().lowercase(),
                     "status" to "BACKEND_CREATED",
-                    "recipientCount" to 0L,
+                    "deliveryStatus" to "BACKEND_CREATED",
+                    "recipientCount" to 1L,
+                    "fcmAcceptedCount" to 0L,
+                    "fcmFailedCount" to 0L,
+                    "lastErrorSummary" to "",
                     "createdAtEpochMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -279,7 +325,7 @@ class AdminRepository(
             ).await()
 
             // Also deliver immediately into target user's own notifications collection when targeting SPECIFIC_USER
-            // or self-previewing so in-app activity feed reflects it right away alongside Cloud Functions FCM fan-out.
+            // or self-previewing so in-app activity feed & Home banner reflect it right away alongside Cloud Functions FCM fan-out.
             val directUid = if (audienceTarget == AnnouncementAudienceTarget.SPECIFIC_USER && targetValue.isNotBlank()) {
                 targetValue.trim()
             } else {
@@ -296,7 +342,7 @@ class AdminRepository(
                             "type" to category.uppercase().take(40),
                             "priority" to priority.name,
                             "title" to cleanTitle,
-                            "actorHandle" to "famegram_official",
+                            "actorHandle" to "evokin_famegram",
                             "senderId" to actor.uid,
                             "message" to cleanBody,
                             "relatedPostId" to "",

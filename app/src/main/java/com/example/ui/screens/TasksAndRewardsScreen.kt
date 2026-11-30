@@ -50,10 +50,16 @@ import com.example.core.formatRelativeTime
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.model.CoinTransaction
 import com.example.model.PlayerProfile
+import com.example.ui.components.AnimatedCompactCounterText
+import com.example.ui.components.AnimatedHorizontalMetricBar
+import com.example.ui.components.AnimatedMiniCompletionRing
+import com.example.ui.components.StatisticsMath
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoinGold
+import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,7 +86,10 @@ fun TasksAndRewardsScreen(
             }
         )
 
-        // Creator Coins Balance Hero Card
+        // Creator Coins Balance & Animated Challenge Completion Hero Card
+        val completedCount = MilestoneAndTaskCatalog.CHALLENGES.count { it.id in profile.completedTaskIds }
+        val totalChallenges = MilestoneAndTaskCatalog.CHALLENGES.size
+        val completionRatio = StatisticsMath.computeMilestoneRatio(completedCount.toLong(), totalChallenges.toLong())
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -91,12 +100,18 @@ fun TasksAndRewardsScreen(
             Row(
                 modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column {
+                AnimatedMiniCompletionRing(
+                    progress = completionRatio,
+                    centerText = "$completedCount/$totalChallenges",
+                    accentColor = BrandEmerald,
+                    ringSize = 54.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "CREATOR COINS WALLET",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "CREATOR COINS • DAY ${profile.dailyLoginStreak.coerceAtLeast(1)} STREAK",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
@@ -107,13 +122,21 @@ fun TasksAndRewardsScreen(
                             Icons.Default.MonetizationOn,
                             contentDescription = null,
                             tint = if (profile.sandboxUnlimited) BrandEmerald else BrandCoinGold,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(24.dp)
                         )
-                        Text(
-                            text = if (profile.sandboxUnlimited) "UNLIMITED" else formatExactNumber(profile.coins),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (profile.sandboxUnlimited) {
+                            Text(
+                                text = "UNLIMITED",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            AnimatedCompactCounterText(
+                                targetValue = profile.coins,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
                 }
                 Button(
@@ -228,18 +251,13 @@ fun TasksAndRewardsScreen(
                                 }
                             }
 
-                            LinearProgressIndicator(
-                                progress = { if (claimed) 1f else fraction },
-                                color = if (claimed || readyToClaim) BrandEmerald else BrandCoral,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50))
-                            )
-                            Text(
-                                text = "${formatCompactCount(if (claimed) task.targetValue else progress)} / ${formatCompactCount(task.targetValue)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            AnimatedHorizontalMetricBar(
+                                label = "Mission progress",
+                                progress = if (claimed) 1f else fraction,
+                                valueText = "${formatCompactCount(if (claimed) task.targetValue else progress)} / ${formatCompactCount(task.targetValue)}",
+                                barColor = if (claimed || readyToClaim) BrandEmerald else BrandCopper,
+                                secondaryColor = BrandGold,
+                                barHeight = 7.dp
                             )
                         }
                     }

@@ -14,7 +14,10 @@ import com.example.data.GameRepository
 import com.example.engine.AccessCodeGrant
 import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
+import com.example.engine.CollaboratorAccessEngine
+import com.example.engine.DemoCommunityAccounts
 import com.example.engine.FollowerSimulationEngine
+import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.ModerationEngine
 import com.example.engine.PromotionAndWalletEngine
@@ -22,6 +25,8 @@ import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.QuotaStatus
 import com.example.engine.ReelsCatalog
+import com.example.engine.StoryPollEngine
+import com.example.engine.StoryViewerEntry
 import com.example.engine.SubscriptionTier
 import com.example.engine.WalletSummary
 import com.example.engine.WorldClockEngine
@@ -460,10 +465,19 @@ class GameViewModel(
         saturationAdj: Float = 1f,
         trimStartSec: Long = 0L,
         trimEndSec: Long = 0L,
-        scheduledForEpochMs: Long = 0L
+        scheduledForEpochMs: Long = 0L,
+        collaboratorHandle: String = "",
+        collaboratorDisplayName: String = "",
+        collaboratorAvatarHex: String = "#DF2C83",
+        keepOriginalAudio: Boolean = true
     ) {
         val profile = currentProfile() ?: return
         if (_isPublishing.value) return
+        val cleanAudience = audience.ifBlank { "PUBLIC" }
+        if (cleanAudience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
+            _snackbarEvents.tryEmit("Add at least one account to your Close Friends list before sharing to Close Friends.")
+            return
+        }
         viewModelScope.launch {
             if (!checkAndConsumeQuota(profile, QuotaAction.POST)) return@launch
             _isPublishing.value = true
@@ -496,7 +510,17 @@ class GameViewModel(
                     it.id == sponsoredDealId && it.status == "ACTIVE"
                 }
 
-                val resolvedMediaKey = mediaKey.ifBlank { if (isVideo) "preset_fashion" else "preset_lifestyle" }
+                // Validate paid collaborator invitation rules (Pro/Max only, never real celebrities)
+                val cleanCollabHandle = collaboratorHandle.trim().removePrefix("@").take(40)
+                val cleanCollabName = collaboratorDisplayName.trim().take(60)
+                val collabAllowed = cleanCollabHandle.isNotBlank() &&
+                    CollaboratorAccessEngine.canInviteCollaborators(profile) &&
+                    !DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanCollabHandle, cleanCollabName)
+                if (cleanCollabHandle.isNotBlank() && !CollaboratorAccessEngine.canInviteCollaborators(profile)) {
+                    _snackbarEvents.tryEmit("Collaborator invites require Pro or Max. Published without collaborator.")
+                }
+
+                val resolvedMediaKey = mediaKey.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
                 val resolvedMediaKeys = if (mediaKeys.isNotEmpty()) mediaKeys.take(10) else listOf(resolvedMediaKey)
                 val resolvedVideoUrl = if (isVideo) {
                     videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(resolvedMediaKey) }
@@ -520,7 +544,7 @@ class GameViewModel(
                         }
                     },
                     altText = altText.trim().take(240),
-                    audience = audience.ifBlank { "PUBLIC" },
+                    audience = cleanAudience,
                     filterPreset = filterPreset.ifBlank { "ORIGINAL" },
                     brightnessAdj = brightnessAdj.coerceIn(-0.5f, 0.5f).toDouble(),
                     contrastAdj = contrastAdj.coerceIn(0.5f, 1.8f).toDouble(),
@@ -531,8 +555,17 @@ class GameViewModel(
                     status = if (isScheduled) "SCHEDULED" else "PUBLISHED",
                     hashtags = hashtags,
                     location = location.trim(),
-                    taggedUsers = taggedUsers.take(10),
-                    audioTrack = if (isVideo) audioTrack else "",
+                    taggedUsers = taggedUsers
+                        .map { it.trim().removePrefix("@") }
+                        .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+                        .distinct()
+                        .take(10),
+                    collaboratorHandle = if (collabAllowed) cleanCollabHandle else "",
+                    collaboratorDisplayName = if (collabAllowed) cleanCollabName.ifBlank { cleanCollabHandle } else "",
+                    collaboratorAvatarHex = if (collabAllowed) collaboratorAvatarHex.ifBlank { "#DF2C83" } else "",
+                    collaboratorStatus = if (collabAllowed) "PENDING" else "NONE",
+                    audioTrack = audioTrack.trim().take(100),
+                    keepOriginalAudio = keepOriginalAudio,
                     qualityScore = sim.qualityScore,
                     viralBoost = false,
                     likesCount = 0L,
@@ -560,6 +593,17 @@ class GameViewModel(
                 if (createRes.isFailure || postId.isNullOrBlank()) {
                     _snackbarEvents.tryEmit("Couldn't publish post. Please try again.")
                     return@launch
+                }
+
+                if (collabAllowed) {
+                    emitInAppAndPersistNotification(
+                        type = "COLLAB",
+                        title = "Collaborator Invite Sent",
+                        actorHandle = cleanCollabHandle,
+                        message = "Invited @$cleanCollabHandle to co-author this post. It will display as @${profile.username} × @$cleanCollabHandle once accepted.",
+                        relatedPostId = postId,
+                        deepLinkDestination = "feed"
+                    )
                 }
 
                 var updatedCoins = (profile.coins + sim.coinReward).coerceIn(0L, 2_000_000_000L)
@@ -792,6 +836,59 @@ class GameViewModel(
         }
     }
 
+    fun respondToPostCollaboration(postId: String, accept: Boolean) {
+        val profile = currentProfile() ?: return
+        val post = posts.value.firstOrNull { it.id == postId } ?: return
+        if (post.collaboratorHandle.isBlank()) return
+        val nextStatus = if (accept) "ACCEPTED" else "REJECTED"
+        viewModelScope.launch {
+            val res = repository.updatePostInteraction(
+                userId = currentUserId,
+                postId = postId,
+                updates = mapOf("collaboratorStatus" to nextStatus)
+            )
+            if (res.isSuccess) {
+                if (accept) {
+                    val dualLabel = CollaboratorAccessEngine.formatCollaborativeHandles(
+                        profile.username,
+                        post.collaboratorHandle
+                    )
+                    emitInAppAndPersistNotification(
+                        type = "COLLAB",
+                        title = "Collaboration Active",
+                        actorHandle = post.collaboratorHandle,
+                        message = "@${post.collaboratorHandle} accepted your invite! Post now displays as $dualLabel.",
+                        relatedPostId = postId,
+                        deepLinkDestination = "feed"
+                    )
+                    _snackbarEvents.tryEmit("Collaboration accepted • Now live as $dualLabel")
+                } else {
+                    _snackbarEvents.tryEmit("Collaboration invite with @${post.collaboratorHandle} declined.")
+                }
+            }
+        }
+    }
+
+    fun updateCloseFriends(closeFriendsHandles: List<String>) {
+        val cleaned = closeFriendsHandles
+            .map { it.trim().removePrefix("@") }
+            .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+            .distinctBy { it.lowercase() }
+            .take(100)
+        viewModelScope.launch {
+            val res = repository.updateGameplayStats(
+                userId = currentUserId,
+                fields = mapOf("closeFriendsIds" to cleaned)
+            )
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit(
+                    if (cleaned.isEmpty()) "Close Friends list cleared"
+                    else "Close Friends updated (${cleaned.size} ${if (cleaned.size == 1) "person" else "people"})"
+                )
+            }
+        }
+    }
+
     // --- STORIES ---
 
     fun publishStory(
@@ -808,11 +905,19 @@ class GameViewModel(
         questionPrompt: String = "",
         countdownTitle: String = "",
         countdownEpochMs: Long = 0L,
+        countdownTimezone: String = "",
         linkUrl: String = "",
-        audience: String = "PUBLIC"
+        audience: String = "PUBLIC",
+        keepOriginalAudio: Boolean = true,
+        canvasElementsJson: String = ""
     ) {
         val profile = currentProfile() ?: return
         if (_isPublishing.value) return
+        val cleanAudience = audience.ifBlank { "PUBLIC" }
+        if (cleanAudience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
+            _snackbarEvents.tryEmit("Add at least one account to Close Friends before sharing a Close Friends story.")
+            return
+        }
         viewModelScope.launch {
             if (!checkAndConsumeQuota(profile, QuotaAction.STORY)) return@launch
             _isPublishing.value = true
@@ -824,7 +929,7 @@ class GameViewModel(
                     musicTrack = musicTrack,
                     knownFollowerHandles = followers.value.map { it.username }
                 )
-                val resolvedMediaKey = mediaKey.ifBlank { "preset_lifestyle" }
+                val resolvedMediaKey = mediaKey.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
                 val resolvedVideo = if (mediaType == "VIDEO") {
                     videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(resolvedMediaKey) }
                 } else {
@@ -832,33 +937,61 @@ class GameViewModel(
                 }
                 val nowMs = System.currentTimeMillis()
                 val cleanPollOpts = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+
+                // Phase 2: Realistic new-user experience. Accounts with 0 followers start at 0 genuine views
+                // and NEVER receive fake views or celebrity viewers.
+                val hasAudience = profile.followerCount > 0L
+                val realisticTargetViews = if (hasAudience) {
+                    sim.viewsCount.coerceIn(1L, (profile.followerCount * 2L).coerceAtLeast(1L))
+                } else {
+                    0L
+                }
+                val realisticTargetReactions = if (hasAudience) {
+                    sim.reactionsCount.coerceIn(0L, realisticTargetViews)
+                } else {
+                    0L
+                }
+                val realisticTargetFollowers = if (hasAudience) {
+                    sim.gainedFollowers.coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+
                 val story = CreatorStory(
                     userId = currentUserId,
                     mediaType = mediaType,
                     mediaKey = resolvedMediaKey,
                     videoUrl = resolvedVideo,
                     overlayText = overlayText.trim(),
-                    sticker = sticker,
-                    musicTrack = musicTrack,
-                    mentions = mentions.take(8),
+                    sticker = sticker.trim(),
+                    musicTrack = musicTrack.trim(),
+                    keepOriginalAudio = keepOriginalAudio,
+                    mentions = mentions
+                        .map { it.trim().removePrefix("@") }
+                        .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+                        .distinct()
+                        .take(8),
                     location = location.trim().take(80),
                     pollQuestion = pollQuestion.trim().take(120),
                     pollOptions = cleanPollOpts,
                     pollVotes = List(cleanPollOpts.size) { 0L },
+                    pollVoterHandles = emptyList(),
                     questionPrompt = questionPrompt.trim().take(120),
                     countdownTitle = countdownTitle.trim().take(80),
-                    countdownEpochMs = countdownEpochMs,
+                    countdownEpochMs = countdownEpochMs.coerceAtLeast(0L),
+                    countdownTimezone = countdownTimezone.trim().take(64),
+                    canvasElementsJson = canvasElementsJson.take(12000),
                     linkUrl = linkUrl.trim().take(200),
-                    audience = audience.ifBlank { "PUBLIC" },
+                    audience = cleanAudience,
                     viewsCount = 0L,
                     reactionsCount = 0L,
                     viewers = emptyList(),
                     replies = emptyList(),
                     highlightTitle = "",
                     expiresAtEpochMs = nowMs + WorldClockEngine.ONE_DAY_MS,
-                    targetViews = sim.viewsCount.coerceAtLeast(18L),
-                    targetReactions = sim.reactionsCount.coerceAtLeast(3L),
-                    targetFollowers = sim.gainedFollowers.coerceAtLeast(1L),
+                    targetViews = realisticTargetViews,
+                    targetReactions = realisticTargetReactions,
+                    targetFollowers = realisticTargetFollowers,
                     publishedEpochMs = nowMs,
                     lastSimulatedEpochMs = nowMs
                 )
@@ -885,11 +1018,107 @@ class GameViewModel(
                     )
                 )
                 _snackbarEvents.tryEmit(
-                    "Story is live for 24h! +${sim.coinReward} coins • Views & reactions will build naturally over 24 hours."
+                    if (hasAudience) {
+                        "Story is live for 24h! +${sim.coinReward} coins • Views & reactions update live as people watch."
+                    } else {
+                        "Story is live for 24h! +${sim.coinReward} coins • Starts at 0 views and updates as real viewers watch."
+                    }
                 )
             } finally {
                 _isPublishing.value = false
             }
+        }
+    }
+
+    /**
+     * Records a genuine unique story view for [viewerHandle] without duplicate counting per account.
+     */
+    fun recordGenuineStoryView(
+        storyId: String,
+        viewerHandle: String,
+        viewerDisplayName: String,
+        avatarColorHex: String = "#DF2C83"
+    ) {
+        val story = stories.value.firstOrNull { it.id == storyId } ?: return
+        val normalizedHandle = viewerHandle.trim().removePrefix("@").lowercase()
+        if (normalizedHandle.isBlank()) return
+        if (DemoCommunityAccounts.isBlockedCelebrityIdentity(normalizedHandle, viewerDisplayName)) return
+        val existingHandles = story.viewers
+            .map { QuotaAndLoyaltyEngine.parseStoryViewer(it).handle.lowercase() }
+            .toSet()
+        if (normalizedHandle in existingHandles) return
+        val entry = QuotaAndLoyaltyEngine.encodeStoryViewer(
+            StoryViewerEntry(
+                handle = normalizedHandle,
+                displayName = viewerDisplayName.trim().ifBlank { normalizedHandle },
+                reactionEmoji = "",
+                liked = false,
+                viewedAtEpochMs = System.currentTimeMillis(),
+                avatarColorHex = avatarColorHex.ifBlank { "#DF2C83" },
+                isOnline = true
+            )
+        )
+        viewModelScope.launch {
+            repository.updateStoryEngagement(
+                userId = currentUserId,
+                storyId = storyId,
+                updates = mapOf(
+                    "viewsCount" to FieldValue.increment(1L),
+                    "viewers" to (listOf(entry) + story.viewers).distinct().take(50)
+                )
+            )
+        }
+    }
+
+    /**
+     * Casts a single deduplicated vote on a story poll and persists updated votes to Firestore.
+     */
+    fun voteOnStoryPoll(storyId: String, optionIndex: Int, voterHandle: String? = null) {
+        val profile = currentProfile() ?: return
+        val story = stories.value.firstOrNull { it.id == storyId } ?: return
+        val effectiveVoter = (voterHandle ?: profile.username).trim().removePrefix("@")
+        val voteResult = StoryPollEngine.castVote(
+            options = story.pollOptions,
+            currentVotes = story.pollVotes,
+            existingVoterHandles = story.pollVoterHandles,
+            voterHandle = effectiveVoter,
+            selectedOptionIndex = optionIndex
+        )
+        if (!voteResult.accepted) {
+            _snackbarEvents.tryEmit(
+                if (voteResult.alreadyVoted) "You have already voted on this poll." else "Unable to submit vote."
+            )
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.updateStoryEngagement(
+                userId = currentUserId,
+                storyId = storyId,
+                updates = mapOf(
+                    "pollVotes" to voteResult.updatedVotes,
+                    "pollVoterHandles" to voteResult.updatedVoterHandles
+                )
+            )
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Vote recorded!")
+            }
+        }
+    }
+
+    /**
+     * Notifies the creator when a story countdown reaches completion (00:00:00).
+     */
+    fun notifyCountdownCompleted(storyId: String, countdownTitle: String) {
+        val titleClean = countdownTitle.trim().ifBlank { "Story Countdown" }
+        viewModelScope.launch {
+            emitInAppAndPersistNotification(
+                type = "SYSTEM",
+                title = "Countdown Completed",
+                actorHandle = "famegram",
+                message = "\"$titleClean\" has reached zero and is now complete!",
+                relatedPostId = storyId,
+                deepLinkDestination = "feed"
+            )
         }
     }
 
@@ -1193,13 +1422,19 @@ class GameViewModel(
         }
     }
 
-    fun deactivateFcmTokenOnLogout(context: Context) {
-        viewModelScope.launch {
+    suspend fun deactivateFcmTokenNow(context: Context) {
+        kotlinx.coroutines.withTimeoutOrNull(2_500L) {
             runCatching {
                 val dbId = context.getString(com.example.R.string.firestore_database_id)
                 val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
                 FcmTokenManager.deactivateCurrentDeviceToken(db, currentUserId)
             }
+        }
+    }
+
+    fun deactivateFcmTokenOnLogout(context: Context) {
+        viewModelScope.launch {
+            deactivateFcmTokenNow(context)
         }
     }
 

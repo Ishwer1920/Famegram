@@ -99,27 +99,34 @@ fun LiveCallScreen(
     onToggleSpeaker: () -> Unit
 ) {
     val context = LocalContext.current
-    var hasPermissions by remember {
+    var hasAudioPerm by remember(callState.callId, callState.callType) {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-                (callState.callType != "VIDEO" ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasCameraPerm by remember(callState.callId, callState.callType) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { res ->
-        hasPermissions = res.values.all { it }
+        if (Manifest.permission.RECORD_AUDIO in res) {
+            hasAudioPerm = res[Manifest.permission.RECORD_AUDIO] == true
+        }
+        if (Manifest.permission.CAMERA in res) {
+            hasCameraPerm = res[Manifest.permission.CAMERA] == true
+        }
     }
 
-    LaunchedEffect(callState.callId) {
-        if (!hasPermissions) {
-            val req = if (callState.callType == "VIDEO") {
-                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-            } else {
-                arrayOf(Manifest.permission.RECORD_AUDIO)
-            }
-            permLauncher.launch(req)
+    LaunchedEffect(callState.callId, callState.callType) {
+        val needed = buildList {
+            if (!hasAudioPerm) add(Manifest.permission.RECORD_AUDIO)
+            if (callState.callType == "VIDEO" && !hasCameraPerm) add(Manifest.permission.CAMERA)
+        }
+        if (needed.isNotEmpty()) {
+            permLauncher.launch(needed.toTypedArray())
         }
     }
 
@@ -212,7 +219,7 @@ fun LiveCallScreen(
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     CameraXLivePreview(
-                        cameraEnabled = callState.cameraEnabled && hasPermissions,
+                        cameraEnabled = callState.cameraEnabled && hasCameraPerm,
                         useFrontCamera = callState.useFrontCamera,
                         avatarMediaKey = profile.avatarPreset,
                         displayName = profile.displayName,

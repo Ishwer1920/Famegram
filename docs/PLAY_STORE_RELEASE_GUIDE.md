@@ -1,16 +1,17 @@
 # FameGram — Google Play Store Release & Production Setup Guide
 
-This guide documents every technical, backend, notification, real-time media, and Google Play Console step required to ship **FameGram v5.0.0** (`com.aistudio.famegram.vkqmxz`) to **Google Play Internal / Closed Testing** and **Production**.
+This guide documents every technical, backend, notification, real-time media, and Google Play Console step required to ship **FameGram v5.2.0** (`versionCode = 6`, `com.aistudio.famegram.vkqmxz`) to **Google Play Internal / Closed Testing** and **Production**.
 
 ---
 
-## 1. Release Artifacts & Versioning
+## 1. Release Artifacts, R8 ProGuard & Versioning
 
 - **Package Name (`applicationId`)**: `com.aistudio.famegram.vkqmxz`
-- **Version**: `versionCode = 5`, `versionName = "5.0.0"`
+- **Version**: `5.2.0` (`versionCode = 6`)
 - **Target / Compile SDK**: Android API 36 (`minSdk = 24`)
-- **Build Commands**:
-  - Debug APK (for direct phone testing): `gradle :app:assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
+- **R8 / ProGuard**: Production keep rules for Firestore models (`com.example.model.**`), Firebase SDKs, Play Billing, Credential Manager, WorkManager, FCM, Media3, and CameraX are configured in `app/proguard-rules.pro`.
+- **Build Commands** (use `gradle`, never `./gradlew`):
+  - Debug APK (for direct device testing): `gradle :app:assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
   - Debug AAB: `gradle :app:bundleDebug` → `app/build/outputs/bundle/debug/app-debug.aab`
   - Release AAB (requires upload keystore env vars `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD`): `gradle :app:bundleRelease` → `app/build/outputs/bundle/release/app-release.aab`
 
@@ -30,36 +31,51 @@ FameGram uses the official **Google Play Billing Library (`billing-ktx:7.1.1`)**
 
 Create and activate all 4 subscriptions in **Play Console → Monetize with Play → Products → Subscriptions** after uploading your signed `.aab` to Internal Testing.
 
-### Zero-Trust Server-Side Verification & Access Codes
+### Zero-Trust Server-Side Verification & Anti-Fraud Token Binding
 - The Android client **never** grants Play Billing entitlements locally; it writes `PENDING_VERIFICATION` + `purchaseToken` and waits for backend verification.
-- Reference Cloud Functions are ready in `/functions/src/index.ts`:
-  - `verifyGooglePlayPurchase` — validates all 4 monthly SKUs via `purchases.subscriptionsv2.get` and writes verified tier or Sandbox entitlements using Firebase Admin SDK.
-  - `redeemAccessCode` — validates scoped tier and Sandbox access codes (`wasted`, `1234`, `12345`, `famegram_basic`, `famegram_pro`, `famegram_max`, `famegram_sandbox`) securely on the server for release builds.
+- `/functions/src/index.ts` implements real Google Play Developer API (`googleapis` `androidpublisher` v3 `purchases.subscriptionsv2.get`) verification in `verifyGooglePlayPurchase`:
+  - Verifies package `com.aistudio.famegram.vkqmxz` and matches the requested monthly SKU (`famegram_basic_monthly`, `famegram_pro_monthly`, `famegram_max_monthly`, `famegram_sandbox_monthly`).
+  - Evaluates subscription state (`ACTIVE`, `IN_GRACE_PERIOD`, `CANCELED`, `ON_HOLD`, `PAUSED`, `EXPIRED`) and `expiryTime`.
+  - Binds each purchase token hash (`purchaseTokens/{sha256}`) to a single UID to prevent cross-account token replay.
+  - Acknowledges unacknowledged active subscriptions server-side and transactionally writes `users/{uid}` entitlements + `users/{uid}/billingAudit`.
+- **Required Server Configuration**:
+  1. Create a Google Cloud Service Account with **Google Play Android Developer API** access and grant it *View financial data* + *Manage orders and subscriptions* in **Play Console → Users and permissions**.
+  2. Configure the service account JSON as `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in Firebase Functions environment/secrets before deploying.
 - **CRITICAL BEFORE PRODUCTION LAUNCH**: Remove the dev access-code update branch in `firestore.rules` and redeploy rules once `/functions` is deployed.
 
 ---
 
 ## 3. Firebase Cloud Messaging (FCM) & Cloud Functions Deployment
 
-FameGram v4.0.0 includes full Android Push Notifications (`FameGramMessagingService`, **7 Android Notification Channels** including `famegram_calls` and `famegram_live_activity`, WorkManager `WorldSyncWorker`, first-run non-nagging onboarding dialog, foreground animated banners, and deep-link navigation).
+FameGram includes full Android Push Notifications (`FameGramMessagingService`, **8 Android Notification Channels**, WorkManager `WorldSyncWorker` with `LOCAL_DISPLAYED` deduplication, first-run non-nagging onboarding dialog, foreground animated banners, `OPEN_FAMEGRAM_DEEP_LINK` intent-filter, timezone-aware Quiet Hours, and deep-link navigation with open-status tracking):
+
+1. `famegram_messages` — Direct Messages (HIGH)
+2. `famegram_calls` — Calls (HIGH)
+3. `famegram_social_activity` — Social Activity (DEFAULT)
+4. `famegram_reels_stories` — Reels and Stories (DEFAULT)
+5. `famegram_creator_opportunities` — Creator Opportunities (HIGH)
+6. `famegram_live_activity` — Live Events (HIGH)
+7. `famegram_admin_announcements` — Admin Announcements (DEFAULT)
+8. `famegram_important_updates` — Important Account Updates (HIGH)
 
 ### Deploy Backend Functions (`/functions`)
-1. Install dependencies & compile TypeScript:
+1. Install dependencies & compile TypeScript (`functions/tsconfig.json` included):
    ```bash
    cd functions && npm install && npm run build
    ```
-2. Deploy to your Firebase project:
+2. Deploy to Firebase project `gen-lang-client-0077519599`:
    ```bash
    firebase deploy --only functions,firestore:rules
    ```
-3. Deployed functions:
-   - `dispatchFcmOnNotificationCreated`: triggers on `users/{userId}/notifications/{notificationId}` writes, checks user's `preferences/notifications` (master toggle, quiet hours, 14 category switches, lock-screen privacy), and pushes FCM messages with high priority for DMs, Calls, Live Streams, and Collaborations.
-   - `scheduledRealWorldSimulationTick`: runs every 30 minutes to progress active posts/stories on the server for offline users and queue grouped catch-up notifications.
-   - `redeemAccessCode` & `verifyGooglePlayPurchase`: callable functions for production monetization & code redemption.
+3. Deployed functions (all bound to named Firestore DB `ai-studio-android-famegram-0d272072-ff4f-4a0f-baa0-f0c5ff9fe0a5`):
+   - `dispatchFcmOnNotificationCreated`: triggers on `users/{userId}/notifications/{notifId}`, skips already-displayed local alerts (`LOCAL_DISPLAYED`), checks all **18 user notification categories** + user-timezone Quiet Hours + lock-screen preview privacy, pushes via FCM Admin SDK with `OPEN_FAMEGRAM_DEEP_LINK`, logs token-redacted diagnostics to `notificationDiagnostics`, and prunes invalid tokens.
+   - `dispatchAdminAnnouncement`: cursor-paginated fan-out across all matching users (page size 400 + chunked `WriteBatch`) without overwriting existing documents.
+   - `scheduledRealWorldSimulationTick`: runs every 30 minutes with cursor pagination (`systemJobs/worldSyncCursor`) so large user bases are scanned fairly without starving users.
+   - `verifyGooglePlayPurchase`, `redeemAccessCode`, `verifyAdminAccess`, `updateGlobalAdminConfig`, and `createPromotionAtomic`.
 
 ### Real-Time Cross-Device Live Streaming & WebRTC Calling (Optional External Infrastructure)
 - Local **CameraX** front/rear preview & shutter capture, camera-off avatar fallback, `MediaRecorder`/`MediaPlayer` voice notes, and **Firestore real-time signaling/chat/call-history/group-chats** work immediately on device with zero extra keys.
-- To relay live audio/video streams between **two separate physical devices** in production, configure your TURN/ICE server or managed SFU endpoint (e.g., LiveKit, Agora, or Coturn) in the **AI Studio Secrets panel** using the placeholders declared in `.env.example`:
+- To relay live audio/video streams between **two separate physical devices** in production, configure your TURN/ICE server or managed SFU endpoint in the **AI Studio Secrets panel** using the placeholders declared in `.env.example`:
   - `WEBRTC_ICE_SERVER_URL`
   - `LIVE_STREAM_SFU_ENDPOINT`
 
@@ -69,33 +85,38 @@ FameGram v4.0.0 includes full Android Push Notifications (`FameGramMessagingServ
 
 ---
 
-## 4. Firebase & App Check Verification
+## 4. Firebase, Google Sign-In & App Check Verification
 
+- **Firebase Project**: `gen-lang-client-0077519599`
 - **Firestore Database**: `ai-studio-android-famegram-0d272072-ff4f-4a0f-baa0-f0c5ff9fe0a5`
-- **Authentication**: Google Sign-In via Jetpack `CredentialManager`. Add Play App Signing **SHA-1** and **SHA-256** fingerprints from Play Console (**Setup → App signing**) into **Firebase Console → Project Settings → Android App**.
+- **Authentication**: Google Sign-In via Jetpack `CredentialManager` (`GetSignInWithGoogleOption` full multi-account picker). Add Play App Signing **SHA-1** and **SHA-256** fingerprints from Play Console (**Setup → App signing**) into **Firebase Console → Project Settings → Android App**, and re-download `google-services.json` if new OAuth clients are generated.
 - **Firebase App Check**: Register **Play Integrity** in Firebase App Check using your Play Console SHA-256 fingerprint before production launch.
 
 ---
 
 ## 5. Google Play Policy & Data Safety Checklist
 
-| Play Console Section | Recommended Declaration / Status |
+| Play Console Section | Status / Implementation |
 |---|---|
-| **Data Safety — Personal Info** | Name, Email address, User IDs collected via Google Sign-In for account management & cloud sync. Encrypted in transit. |
-| **Data Safety — User Content** | User-created captions, comments, simulated posts/stories, collaborations, and AI chat messages stored privately under user's Firebase UID. |
-| **Data Safety — Device IDs** | Firebase Cloud Messaging (FCM) registration token stored under `users/{userId}/fcmTokens` solely for delivering user-configurable creator notifications. |
-| **Account Deletion** | Implemented in-app under **Settings → Account Control → Delete Account & All Data** (erases profile, posts, stories, DMs, notifications, collaborations, FCM tokens, preferences + Firebase Auth account). |
-| **Media Permissions** | Zero broad storage permissions (`READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` are NOT declared). Uses Android Photo Picker (`PickVisualMedia`). |
-| **Notifications Permission** | `POST_NOTIFICATIONS` (Android 13+) requested with clear user consent and 12 granular category controls + Quiet Hours. |
-| **User-Generated Content & AI Safety** | In-app Report Content, Block Account, Blocked Accounts Manager, Community Guidelines, and persistent Fictional AI Simulation disclosures. |
+| **Data Safety — Personal Info** | Name, Email address, and Firebase UID collected via Google Sign-In for account management & cloud sync. Encrypted in transit. |
+| **Data Safety — User Content** | User-created posts, reels, stories, collaborations, communities, promotions, and AI chat messages stored in Cloud Firestore with owner-scoped security rules. |
+| **Data Safety — Device IDs** | FCM registration token + IANA timezone stored under `users/{userId}/fcmTokens` solely for user-configurable notifications; deactivated before sign-out. |
+| **Backup & Data Extraction** | `backup_rules.xml` & `data_extraction_rules.xml` explicitly exclude guest session and Firebase Auth/AppCheck/FCM SharedPreferences. |
+| **Account Deletion** | Implemented in-app under **Settings → Account Control → Surrender (Delete Account & All Data)** with Google reauthentication, warning confirmation, full Firestore subcollection + Auth deletion, and clean game restart. |
+| **Media Permissions** | Zero broad storage permissions (`READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` are NOT declared). Uses zero-permission Android Photo Picker (`PickVisualMedia`). |
+| **Notifications Permission** | `POST_NOTIFICATIONS` (Android 13+) requested with clear rationale, **8 Android channels**, **18 granular category switches**, Quiet Hours (user timezone), and Lock-Screen Privacy toggle. |
+| **User-Generated Content & AI Safety** | In-app Report Content, Block/Restrict Account, 3-strike per-conversation AI moderation with free Appeal flow, Community Guidelines, and persistent Fictional AI Simulation disclosures. |
 | **Store Listing Assets** | Original FameGram branding only; no third-party trademarks or logos. |
 
 ---
 
-## 6. Device QA Verification Checklist
+## 6. Physical Device QA Verification Checklist
 
-1. **Real-World Timeline**: Publish a post & story → verify counts start at `0` and grow gradually (no instant 25-second dump). In debug builds, verify **Settings → Timeline Speed (`1x`/`10x`/`60x` and `+1h`/`+6h`/`+24h`)** and close/reopen offline catch-up without duplicate increments.
-2. **Push Notifications**: Open **Settings → Push Notifications** → grant `POST_NOTIFICATIONS` → send a Test Notification → verify foreground animated banner + background system tray notification + deep-link tap navigation + Quiet Hours + 12 category toggles.
-3. **Dual Billing & 3 Codes**: Verify `famegram_premium_monthly` (₹1,999/mo SUBS) and `famegram_sandbox_lifetime` (₹99 lifetime INAPP) remain separate; test `wasted`, `12345`, and `1234` in debug build.
-4. **Collaborations & Directory**: Open **Explore** (test all 12 celebrity categories) and **Creator Dashboard → Collabs** (create, accept, negotiate, complete a collaboration).
-5. **Core Features**: Verify ExoPlayer Reels & Video Stories, Immersive Story Viewer & Owner Viewers Panel, 10-role AI Direct Messages, and Account Deletion.
+1. **Multi-Account Google Sign-In & Guest Upgrade**: Sign in with two different Gmail accounts, test Switch Account, Guest Mode → Link Google Account upgrade, and Surrender (Delete Account) full reset.
+2. **Real Push Notifications (Physical Device + Deployed Cloud Functions)**:
+   - Grant `POST_NOTIFICATIONS` and verify FCM token appears in `users/{uid}/fcmTokens/tok_<hex>` with `active: true` and your `timezoneId`.
+   - Test **foreground** (in-app animated banner), **background**, **closed app**, **locked screen** (with Hide Preview toggle), **notification tap deep-link routing** (`OPEN_FAMEGRAM_DEEP_LINK`), and **sign-out token deactivation** (`active: false`).
+   - Verify Quiet Hours suppresses normal notifications during your local quiet window while allowing `URGENT`/`CRITICAL` security alerts.
+3. **Google Play Billing (Internal Testing Track)**: Test all 4 monthly subscriptions (`famegram_basic_monthly` ₹599, `famegram_pro_monthly` ₹999, `famegram_max_monthly` ₹1,999, `famegram_sandbox_monthly` ₹99), Restore Subscriptions after reinstall/account recreation on the same Play account, and verify strict Premium vs Sandbox separation.
+4. **Media, Reels, Stories, Live & Calls**: Scroll rapidly through Reels, background/resume app (verify only the active Reel plays), test Discovery Reel Share sheet, double-tap Story reactions, Go Live CameraX + Slow Chat + Quick Reactions, and Voice/Video Calls with permission toggling.
+5. **Admin Dashboard & RBAC**: Sign in with `ishwer1920@gmail.com`, verify 2-step Admin credential unlock, test Global Feature Controls, Targeted Announcement fan-out, and Notification Diagnostics viewer.

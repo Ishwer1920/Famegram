@@ -5,6 +5,7 @@ import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.engine.AccessCodeGrant
+import com.example.engine.MediaLibraryCatalog
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.SubscriptionTier
 import com.example.model.AppNotification
@@ -1088,7 +1089,7 @@ class GameRepository(
             val payload = mapOf(
                 "userId" to uid,
                 "mediaType" to post.mediaType,
-                "mediaKey" to post.mediaKey.take(300).ifBlank { "preset_lifestyle" },
+                "mediaKey" to post.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "mediaKeys" to post.mediaKeys.take(10),
                 "videoUrl" to post.videoUrl.take(500),
                 "caption" to post.caption.take(500),
@@ -1105,7 +1106,12 @@ class GameRepository(
                 "hashtags" to post.hashtags.take(15),
                 "location" to post.location.take(80),
                 "taggedUsers" to post.taggedUsers.take(10),
+                "collaboratorHandle" to post.collaboratorHandle.take(40),
+                "collaboratorDisplayName" to post.collaboratorDisplayName.take(60),
+                "collaboratorAvatarHex" to post.collaboratorAvatarHex.take(16),
+                "collaboratorStatus" to post.collaboratorStatus.take(16).ifBlank { "NONE" },
                 "audioTrack" to post.audioTrack.take(100),
+                "keepOriginalAudio" to post.keepOriginalAudio,
                 "qualityScore" to post.qualityScore.coerceIn(1L, 100L),
                 "viralBoost" to post.viralBoost,
                 "likesCount" to post.likesCount.coerceAtLeast(0L),
@@ -1188,19 +1194,23 @@ class GameRepository(
             val payload = mapOf(
                 "userId" to uid,
                 "mediaType" to story.mediaType,
-                "mediaKey" to story.mediaKey.take(300).ifBlank { "preset_lifestyle" },
+                "mediaKey" to story.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "videoUrl" to story.videoUrl.take(500),
                 "overlayText" to story.overlayText.take(200),
                 "sticker" to story.sticker.take(60),
                 "musicTrack" to story.musicTrack.take(100),
+                "keepOriginalAudio" to story.keepOriginalAudio,
                 "mentions" to story.mentions.take(10),
                 "location" to story.location.take(80),
                 "pollQuestion" to story.pollQuestion.take(140),
                 "pollOptions" to story.pollOptions.take(4),
                 "pollVotes" to story.pollVotes.take(4),
+                "pollVoterHandles" to story.pollVoterHandles.take(200),
                 "questionPrompt" to story.questionPrompt.take(140),
                 "countdownTitle" to story.countdownTitle.take(80),
                 "countdownEpochMs" to story.countdownEpochMs.coerceAtLeast(0L),
+                "countdownTimezone" to story.countdownTimezone.take(64),
+                "canvasElementsJson" to story.canvasElementsJson.take(12000),
                 "linkUrl" to story.linkUrl.take(240),
                 "audience" to story.audience,
                 "archived" to story.archived,
@@ -1855,6 +1865,7 @@ class GameRepository(
         val path = "users/$userId/preferences/notifications"
         return try {
             val uid = requireUserId(userId)
+            val resolvedTimezone = prefs.timezoneId.ifBlank { java.util.TimeZone.getDefault().id }.take(64)
             userDoc(uid).collection("preferences").document("notifications").set(
                 mapOf(
                     "userId" to uid,
@@ -1865,6 +1876,7 @@ class GameRepository(
                     "quietHoursEnabled" to prefs.quietHoursEnabled,
                     "quietHoursStartHour" to prefs.quietHoursStartHour.coerceIn(0, 23),
                     "quietHoursEndHour" to prefs.quietHoursEndHour.coerceIn(0, 23),
+                    "timezoneId" to resolvedTimezone,
                     "hideLockScreenPreview" to prefs.hideLockScreenPreview,
                     "groupNotifications" to prefs.groupNotifications,
                     "permissionOnboardingSeen" to prefs.permissionOnboardingSeen,
@@ -1908,7 +1920,8 @@ class GameRepository(
     ): Result<Unit> {
         val clean = token.trim().take(400)
         if (clean.isEmpty()) return Result.success(Unit)
-        val tokenDocId = "tok_${kotlin.math.abs(clean.hashCode())}"
+        val tokenDocId = com.example.notifications.FcmTokenManager.tokenDocIdFor(clean)
+        val timezoneId = java.util.TimeZone.getDefault().id.take(64)
         val path = "users/$userId/fcmTokens/$tokenDocId"
         return try {
             val uid = requireUserId(userId)
@@ -1921,6 +1934,7 @@ class GameRepository(
                     "osVersion" to osVersion.take(40),
                     "appVersion" to appVersion.take(30),
                     "profileId" to profileId.take(60),
+                    "timezoneId" to timezoneId,
                     "active" to true,
                     "lastRefreshedEpochMs" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1938,7 +1952,7 @@ class GameRepository(
     suspend fun deactivateFcmToken(userId: String, token: String): Result<Unit> {
         val clean = token.trim().take(400)
         if (clean.isEmpty()) return Result.success(Unit)
-        val tokenDocId = "tok_${kotlin.math.abs(clean.hashCode())}"
+        val tokenDocId = com.example.notifications.FcmTokenManager.tokenDocIdFor(clean)
         return try {
             val uid = requireUserId(userId)
             userDoc(uid).collection("fcmTokens").document(tokenDocId).update(

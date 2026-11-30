@@ -183,6 +183,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val _pendingDeepLink = MutableStateFlow<String?>(null)
     private val pendingDeepLink: StateFlow<String?> = _pendingDeepLink.asStateFlow()
+    private val _pendingNotificationDocId = MutableStateFlow<String?>(null)
+    private val pendingNotificationDocId: StateFlow<String?> = _pendingNotificationDocId.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -191,17 +193,22 @@ class MainActivity : ComponentActivity() {
         // Mandatory Firebase App Check wiring with launch intent BEFORE UI or ViewModels
         configureAppCheck(this, intent)
 
-        // Initialize all 7 Android Notification Channels & schedule battery-aware background world sync
+        // Initialize all 8 Android Notification Channels & schedule battery-aware background world sync
         NotificationChannels.ensureChannelsCreated(this)
         WorldSyncWorker.schedulePeriodic(this)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
+        NotificationChannels.extractNotificationDocId(intent)?.let { _pendingNotificationDocId.value = it }
 
         enableEdgeToEdge()
 
         setContent {
             AppRoot(
                 pendingDeepLinkFlow = pendingDeepLink,
-                onDeepLinkConsumed = { _pendingDeepLink.value = null }
+                pendingNotificationDocIdFlow = pendingNotificationDocId,
+                onDeepLinkConsumed = {
+                    _pendingDeepLink.value = null
+                    _pendingNotificationDocId.value = null
+                }
             )
         }
     }
@@ -210,6 +217,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
+        NotificationChannels.extractNotificationDocId(intent)?.let { _pendingNotificationDocId.value = it }
     }
 
     override fun onStart() {
@@ -266,6 +274,7 @@ private sealed interface AppDestination {
 @Composable
 private fun AppRoot(
     pendingDeepLinkFlow: StateFlow<String?>,
+    pendingNotificationDocIdFlow: StateFlow<String?>,
     onDeepLinkConsumed: () -> Unit
 ) {
     val context = LocalContext.current
@@ -330,6 +339,7 @@ private fun AppRoot(
                     userDisplayName = user.displayName ?: "New Creator",
                     userEmail = user.email ?: "creator@famegram.app",
                     pendingDeepLinkFlow = pendingDeepLinkFlow,
+                    pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
                     onDeepLinkConsumed = onDeepLinkConsumed,
                     pendingGuestSession = pendingGuestMigration,
                     onClearGuestSession = { guestManager.clearGuestSession() },
@@ -356,6 +366,7 @@ private fun AuthenticatedFameGramApp(
     userDisplayName: String,
     userEmail: String,
     pendingDeepLinkFlow: StateFlow<String?>,
+    pendingNotificationDocIdFlow: StateFlow<String?>,
     onDeepLinkConsumed: () -> Unit,
     pendingGuestSession: GuestSessionData? = null,
     onClearGuestSession: () -> Unit = {},
@@ -489,6 +500,7 @@ private fun AuthenticatedFameGramApp(
     val savedDirPosts by viewModel.savedDirectoryPosts.collectAsStateWithLifecycle()
     val moderationAppeals by viewModel.moderationAppeals.collectAsStateWithLifecycle()
     val pendingDeepLink by pendingDeepLinkFlow.collectAsStateWithLifecycle()
+    val pendingNotificationDocId by pendingNotificationDocIdFlow.collectAsStateWithLifecycle()
 
     // v4.0.0 Realtime Social state (Go Live, Voice/Video Calling, Call History, Group Chats)
     val liveSessions by realtimeVm.liveSessions.collectAsStateWithLifecycle()
@@ -640,9 +652,14 @@ private fun AuthenticatedFameGramApp(
         }
     }
 
-    LaunchedEffect(pendingDeepLink, profileState) {
-        if (pendingDeepLink != null && profileState is UiState.Success) {
-            handleDeepLink(pendingDeepLink!!)
+    LaunchedEffect(pendingDeepLink, pendingNotificationDocId, profileState) {
+        if ((pendingDeepLink != null || pendingNotificationDocId != null) && profileState is UiState.Success) {
+            pendingNotificationDocId?.let { docId ->
+                viewModel.markNotificationOpened(docId)
+            }
+            pendingDeepLink?.let { dest ->
+                handleDeepLink(dest)
+            }
             onDeepLinkConsumed()
         }
     }
@@ -692,7 +709,11 @@ private fun AuthenticatedFameGramApp(
                                 }
                                 Button(
                                     onClick = {
-                                        signOutWithCleanup(credentialManager, scope) {
+                                        signOutWithCleanup(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                        ) {
                                             onSignedOutOrSwitchedAccount()
                                         }
                                     }
@@ -720,7 +741,11 @@ private fun AuthenticatedFameGramApp(
                                 )
                                 Button(
                                     onClick = {
-                                        signOutWithCleanup(credentialManager, scope) {
+                                        signOutWithCleanup(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                        ) {
                                             onSignedOutOrSwitchedAccount()
                                         }
                                     }
@@ -882,7 +907,31 @@ private fun AuthenticatedFameGramApp(
                                                     onPromoteOwnPost = { promoteTargetPost = it },
                                                     onNotInterested = { viewModel.markContentNotInterested(it) },
                                                     onOpenCoinWallet = { navigateTo(AppDestination.CoinWallet) },
-                                                    onOpenCommunities = { navigateTo(AppDestination.Communities) }
+                                                    onOpenCommunities = { navigateTo(AppDestination.Communities) },
+                                                    globalAnnouncementText = globalAdminConfig.maintenanceAnnouncement,
+                                                    officialAnnouncements = remember(adminAnnouncements) {
+                                                        adminAnnouncements.take(10).map { ann ->
+                                                            com.example.ui.screens.OfficialAnnouncementBannerItem(
+                                                                id = ann.id.ifBlank { "${ann.createdAtEpochMs}_${ann.title}" },
+                                                                title = ann.title,
+                                                                message = ann.message,
+                                                                category = ann.category,
+                                                                priority = ann.priority,
+                                                                deepLinkDestination = ann.deepLinkDestination,
+                                                                timestampEpochMs = ann.createdAtEpochMs
+                                                            )
+                                                        }
+                                                    },
+                                                    onOpenAnnouncementDeepLink = { link ->
+                                                        when (link.lowercase()) {
+                                                            "wallet" -> navigateTo(AppDestination.CoinWallet)
+                                                            "communities" -> navigateTo(AppDestination.Communities)
+                                                            "dashboard" -> navigateTo(AppDestination.Dashboard)
+                                                            "reels" -> navigateTo(AppDestination.Main(MainTab.REELS))
+                                                            "premium" -> navigateTo(AppDestination.Premium)
+                                                            else -> navigateTo(AppDestination.Notifications)
+                                                        }
+                                                    }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
@@ -1024,7 +1073,21 @@ private fun AuthenticatedFameGramApp(
                                                     onDeletePost = { viewModel.deleteOwnPost(it) },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
-                                                    onPromotePost = { promoteTargetPost = it }
+                                                    onPromotePost = { promoteTargetPost = it },
+                                                    creatorProfiles = creatorProfiles,
+                                                    onSwitchProfile = { profileId ->
+                                                        viewModel.switchCreatorProfile(profileId)
+                                                    },
+                                                    onOpenManageProfiles = { navigateTo(AppDestination.ManageProfiles) },
+                                                    onSwitchGoogleAccount = {
+                                                        signOutWithCleanup(
+                                                            credentialManager = credentialManager,
+                                                            scope = scope,
+                                                            onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                                        ) {
+                                                            onSignedOutOrSwitchedAccount()
+                                                        }
+                                                    }
                                                 )
                                             }
                                         }
@@ -1351,14 +1414,20 @@ private fun AuthenticatedFameGramApp(
                                                 viewModel.updateLiveAndStorySettings(cap, topCount)
                                             },
                                             onSwitchGoogleAccount = {
-                                                viewModel.deactivateFcmTokenOnLogout(context)
-                                                signOutWithCleanup(credentialManager, scope) {
+                                                signOutWithCleanup(
+                                                    credentialManager = credentialManager,
+                                                    scope = scope,
+                                                    onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                                ) {
                                                     onSignedOutOrSwitchedAccount()
                                                 }
                                             },
                                             onSignOut = {
-                                                viewModel.deactivateFcmTokenOnLogout(context)
-                                                signOutWithCleanup(credentialManager, scope) {
+                                                signOutWithCleanup(
+                                                    credentialManager = credentialManager,
+                                                    scope = scope,
+                                                    onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                                ) {
                                                     onSignedOutOrSwitchedAccount()
                                                 }
                                             },
@@ -1448,6 +1517,9 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onRevokeTeamMember = { memberId, email ->
                                                         adminVm.revokeTeamMember(memberId, email)
+                                                    },
+                                                    onReactivateTeamMember = { memberId, email ->
+                                                        adminVm.reactivateTeamMember(memberId, email)
                                                     },
                                                     onSendAnnouncement = { title, body, cat, prio, aud, targetVal, link, expHrs ->
                                                         adminVm.sendAdminAnnouncement(title, body, cat, prio, aud, targetVal, link, expHrs)
@@ -1874,6 +1946,9 @@ private fun AuthenticatedFameGramApp(
                                         .fillMaxWidth()
                                         .clickable {
                                             activeInAppBanner = null
+                                            if (banner.notificationId.isNotBlank()) {
+                                                viewModel.markNotificationOpened(banner.notificationId)
+                                            }
                                             handleDeepLink(banner.destination)
                                         }
                                         .testTag("foreground_notif_banner")

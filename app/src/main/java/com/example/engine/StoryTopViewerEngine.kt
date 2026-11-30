@@ -70,34 +70,51 @@ object StoryTopViewerEngine {
             }
         }
 
-        // Gather all known viewer handles; for high-follower accounts with >= 1M followers,
-        // supplement the ranked candidate pool with engaged directory/chat contacts if raw list is short
-        val rawHandles = LinkedHashSet<String>()
-        story.viewers.forEach { entry ->
-            val clean = entry.trim().removePrefix("@").substringBefore(" ")
-            if (clean.isNotBlank()) rawHandles.add(clean)
-        }
-        replyByHandle.keys.forEach { rawHandles.add(it) }
-        if (isTopMode && rawHandles.size < effectiveLimit) {
-            chatThreads.sortedByDescending { it.relationshipLevel }.forEach {
-                if (rawHandles.size < effectiveLimit) rawHandles.add(it.contactHandle.removePrefix("@"))
+        // Gather all genuine tracked viewer handles (deduplicated case-insensitively, never fabricating celebrity views)
+        val seenLower = LinkedHashSet<String>()
+        val rawViewerEntries = mutableListOf<StoryViewerEntry>()
+        story.viewers.forEach { raw ->
+            val parsed = QuotaAndLoyaltyEngine.parseStoryViewer(raw)
+            val cleanHandle = parsed.handle.trim().removePrefix("@").substringBefore(" ")
+            val lower = cleanHandle.lowercase()
+            if (cleanHandle.isNotBlank() &&
+                !DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanHandle) &&
+                !DemoCommunityAccounts.isBlockedCelebrityIdentity(parsed.displayName) &&
+                seenLower.add(lower)
+            ) {
+                rawViewerEntries.add(parsed.copy(handle = cleanHandle))
             }
-            CelebrityCatalog.DIRECTORY.forEach {
-                if (rawHandles.size < effectiveLimit) rawHandles.add(it.handle.removePrefix("@"))
+        }
+        replyByHandle.keys.forEach { replyHandle ->
+            if (!DemoCommunityAccounts.isBlockedCelebrityIdentity(replyHandle) && seenLower.add(replyHandle)) {
+                rawViewerEntries.add(
+                    StoryViewerEntry(
+                        handle = replyHandle,
+                        displayName = replyHandle.replace('.', ' ').replace('_', ' ')
+                            .split(" ")
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                            .ifBlank { replyHandle }
+                    )
+                )
             }
         }
 
-        val reactionsCycle = listOf("❤️", "🔥", "😍", "👏", "😮")
-        val rankedAll = rawHandles.mapIndexed { idx, handle ->
+        val demoByHandle = DemoCommunityAccounts.ACCOUNTS.associateBy { it.handle.lowercase() }
+        val rankedAll = rawViewerEntries.mapIndexed { idx, viewer ->
+            val handle = viewer.handle
             val lower = handle.lowercase()
-            val persona: DirectoryPersona? = directoryByHandle[lower]
+            val demoAcct = demoByHandle[lower]
+            val persona: DirectoryPersona? = directoryByHandle[lower]?.takeUnless {
+                DemoCommunityAccounts.isBlockedCelebrityIdentity(it.handle) || DemoCommunityAccounts.isBlockedCelebrityIdentity(it.name)
+            }
             val thread: ChatThread? = threadByHandle[lower]
             val reply = replyByHandle[lower].orEmpty()
 
             val relationship = thread?.relationshipLevel ?: if (persona != null && persona.id in profile.followingIds) 28L else 8L
-            val hasReaction = story.reactionsCount > 0L && (reply.isNotBlank() || relationship >= 20L || idx < story.reactionsCount.coerceAtMost(18L))
-            val reactionEmoji = if (hasReaction) reactionsCycle[idx % reactionsCycle.size] else ""
-            val repeatViews = (1 + (relationship / 25L).toInt() + if (reply.isNotBlank()) 1 else 0).coerceIn(1, 6)
+            val reactionEmoji = viewer.reactionEmoji
+            val hasReaction = reactionEmoji.isNotBlank() || viewer.liked
+            val repeatViews = (1 + (relationship / 30L).toInt() + if (reply.isNotBlank()) 1 else 0).coerceIn(1, 5)
 
             // Transparent deterministic engagement score
             val score = (repeatViews * 12L) +
@@ -107,24 +124,27 @@ object StoryTopViewerEngine {
 
             val parts = buildList {
                 if (reply.isNotBlank()) add("Replied")
-                if (hasReaction) add("Reacted $reactionEmoji")
+                if (reactionEmoji.isNotBlank()) add("Reacted $reactionEmoji")
+                else if (viewer.liked) add("Liked ❤️")
                 if (repeatViews > 1) add("${repeatViews}x views")
-                if (relationship >= 25L) add("Loyalty Lv.$relationship")
+                if (demoAcct != null) add("Demo Account")
             }
 
             RankedStoryViewer(
                 handle = handle,
-                displayName = persona?.name ?: thread?.contactName ?: handle.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                displayName = demoAcct?.displayName ?: viewer.displayName.ifBlank {
+                    persona?.name ?: thread?.contactName ?: handle.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                },
                 personaId = persona?.id ?: thread?.contactId,
-                avatarColorHex = persona?.avatarColorHex ?: "#D9733F",
-                initials = persona?.initials ?: handle.take(2).uppercase(),
+                avatarColorHex = demoAcct?.avatarColorHex ?: viewer.avatarColorHex.ifBlank { "#DF2C83" },
+                initials = demoAcct?.initials ?: viewer.displayName.take(2).uppercase().ifBlank { handle.take(2).uppercase() },
                 reactionEmoji = reactionEmoji,
                 replyPreview = reply,
                 repeatViewsEstimate = repeatViews,
                 relationshipLevel = relationship,
                 engagementScore = score,
                 scoreBreakdown = parts.ifEmpty { listOf("Viewed story") }.joinToString(" • "),
-                isSimulated = true
+                isSimulated = demoAcct != null
             )
         }.sortedWith(
             compareByDescending<RankedStoryViewer> { it.engagementScore }

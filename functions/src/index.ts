@@ -1,21 +1,21 @@
 import * as crypto from "crypto";
 import * as admin from "firebase-admin";
-import { getFirestore } from "firebase-admin/firestore";
+import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { google } from "googleapis";
 
 /**
- * CRITICAL FIX (Phase 12.1):
- * FameGram's Android client connects to the named Firestore database
- * `ai-studio-android-famegram-0d272072-ff4f-4a0f-baa0-f0c5ff9fe0a5`
- * (configured in `res/values/firebase_applet_config.xml`).
- * Previously `admin.firestore()` and `onDocumentCreated("users/...")` defaulted to `(default)`,
- * so Firestore triggers NEVER fired and Admin SDK queries read an empty database.
+ * FameGram connects to the named Firestore database configured in
+ * `app/src/main/res/values/firebase_applet_config.xml`.
  */
 const FAMEGRAM_DATABASE_ID =
   process.env.FAMEGRAM_FIRESTORE_DATABASE_ID ||
   "ai-studio-android-famegram-0d272072-ff4f-4a0f-baa0-f0c5ff9fe0a5";
+
+const FAMEGRAM_PACKAGE_NAME =
+  process.env.FAMEGRAM_PACKAGE_NAME || "com.aistudio.famegram.vkqmxz";
 
 const app = admin.initializeApp();
 const db = getFirestore(app, FAMEGRAM_DATABASE_ID);
@@ -32,6 +32,17 @@ const ALLOWED_SUBSCRIPTION_IDS = new Set([
 ]);
 const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const DEFAULT_TIMEZONE_ID = "Asia/Kolkata";
+
+const ALREADY_HANDLED_DELIVERY_STATUSES = new Set([
+  "LOCAL_DISPLAYED",
+  "DELIVERED",
+  "DISPLAYED",
+  "OPENED",
+  "SUPPRESSED",
+  "EXPIRED",
+  "FCM_ACCEPTED",
+]);
 
 function tierForProductId(productId: string): "BASIC" | "PRO" | "MAX" | null {
   switch (productId) {
@@ -46,27 +57,83 @@ function tierForProductId(productId: string): "BASIC" | "PRO" | "MAX" | null {
   }
 }
 
+function sha256Hex(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+function redactTokenPrefix(token: string): string {
+  return sha256Hex(token).slice(0, 12);
+}
+
+/**
+ * Resolves the user's current local hour (0..23) in their configured IANA timezone
+ * (falling back safely to Asia/Kolkata if invalid or omitted).
+ */
+function resolveLocalHourForTimezone(nowMs: number, timezoneId?: string): { hour: number; timezone: string } {
+  const candidate = (timezoneId || "").trim() || DEFAULT_TIMEZONE_ID;
+  const tryZone = (tz: string): number | null => {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        hour: "numeric",
+        hourCycle: "h23",
+      }).formatToParts(new Date(nowMs));
+      const hourPart = parts.find((p) => p.type === "hour")?.value;
+      const parsed = Number(hourPart);
+      return Number.isFinite(parsed) ? parsed % 24 : null;
+    } catch {
+      return null;
+    }
+  };
+  const resolved = tryZone(candidate);
+  if (resolved !== null) {
+    return { hour: resolved, timezone: candidate };
+  }
+  const fallback = tryZone(DEFAULT_TIMEZONE_ID);
+  return {
+    hour: fallback !== null ? fallback : new Date(nowMs).getUTCHours(),
+    timezone: fallback !== null ? DEFAULT_TIMEZONE_ID : "UTC",
+  };
+}
+
 /**
  * Maps notification type + priority -> Android Notification Channel ID
- * (must exactly match NotificationChannels.kt).
+ * (synchronized 1:1 with NotificationChannels.kt).
  */
 function channelForType(type: string, priority: string = "NORMAL"): string {
   const upperPriority = (priority || "NORMAL").toUpperCase();
-  if (upperPriority === "IMPORTANT" || upperPriority === "URGENT") {
+  const upperType = (type || "").toUpperCase();
+  if (
+    upperPriority === "IMPORTANT" ||
+    upperPriority === "URGENT" ||
+    upperPriority === "CRITICAL" ||
+    upperType === "SECURITY" ||
+    upperType === "ACCOUNT_UPDATE" ||
+    upperType === "ACCOUNT_STATUS" ||
+    upperType === "BILLING" ||
+    upperType === "SUBSCRIPTION" ||
+    upperType === "UPDATE" ||
+    upperType === "IMPORTANT_UPDATE" ||
+    upperType === "IMPORTANT"
+  ) {
     return "famegram_important_updates";
   }
-  switch ((type || "").toUpperCase()) {
+  switch (upperType) {
     case "CALL":
+    case "MISSED_CALL":
       return "famegram_calls";
     case "LIVE":
+    case "LIVE_INVITE":
       return "famegram_live_activity";
     case "DM":
     case "CELEB":
     case "AI_DM":
+    case "GROUP_DM":
       return "famegram_messages";
     case "FOLLOW":
     case "LIKE":
     case "COMMENT":
+    case "MENTION":
     case "SHARE":
     case "SAVE":
     case "COMMUNITY":
@@ -82,15 +149,14 @@ function channelForType(type: string, priority: string = "NORMAL"): string {
     case "DAILY":
     case "EVENT":
       return "famegram_creator_opportunities";
+    case "ANNOUNCEMENT":
     case "ADMIN_ANNOUNCEMENT":
+    case "ADMIN":
     case "NEW_FEATURE":
     case "MAINTENANCE":
+    case "COMMUNITY_GUIDELINE":
+    case "SYSTEM":
       return "famegram_admin_announcements";
-    case "ACCOUNT_UPDATE":
-    case "BILLING":
-    case "SECURITY":
-    case "IMPORTANT":
-      return "famegram_important_updates";
     default:
       return "famegram_admin_announcements";
   }
@@ -98,14 +164,20 @@ function channelForType(type: string, priority: string = "NORMAL"): string {
 
 function isPreferenceEnabled(prefs: FirebaseFirestore.DocumentData, type: string, priority: string): boolean {
   const upperPriority = (priority || "NORMAL").toUpperCase();
+  const upperType = (type || "").toUpperCase();
+  const isUrgentSecurity =
+    upperPriority === "URGENT" ||
+    upperPriority === "CRITICAL" ||
+    upperType === "SECURITY";
+  if (isUrgentSecurity) return true;
   if (prefs.pushMasterEnabled === false) return false;
-  if (upperPriority === "URGENT") return prefs.importantAccountUpdates !== false;
-  switch ((type || "").toUpperCase()) {
+  switch (upperType) {
     case "FOLLOW":
       return prefs.newFollowers !== false;
     case "LIKE":
       return prefs.postLikes !== false;
     case "COMMENT":
+    case "MENTION":
       return prefs.comments !== false;
     case "SHARE":
       return prefs.postShares !== false;
@@ -117,13 +189,16 @@ function isPreferenceEnabled(prefs: FirebaseFirestore.DocumentData, type: string
     case "STORY":
       return prefs.storyActivity !== false;
     case "DM":
+    case "GROUP_DM":
       return prefs.directMessages !== false;
     case "CELEB":
     case "AI_DM":
       return prefs.aiMessages !== false;
     case "CALL":
+    case "MISSED_CALL":
       return prefs.callsEnabled !== false;
     case "LIVE":
+    case "LIVE_INVITE":
       return prefs.liveStreamsEnabled !== false;
     case "COLLAB":
       return prefs.collaborations !== false;
@@ -136,14 +211,21 @@ function isPreferenceEnabled(prefs: FirebaseFirestore.DocumentData, type: string
       return prefs.dailyRewards !== false;
     case "EVENT":
     case "COMMUNITY":
+    case "SYSTEM":
       return prefs.events !== false;
+    case "ANNOUNCEMENT":
     case "ADMIN_ANNOUNCEMENT":
+    case "ADMIN":
     case "NEW_FEATURE":
     case "MAINTENANCE":
+    case "COMMUNITY_GUIDELINE":
       return prefs.adminAnnouncements !== false;
     case "ACCOUNT_UPDATE":
+    case "ACCOUNT_STATUS":
     case "BILLING":
-    case "SECURITY":
+    case "SUBSCRIPTION":
+    case "UPDATE":
+    case "IMPORTANT_UPDATE":
     case "IMPORTANT":
       return prefs.importantAccountUpdates !== false;
     default:
@@ -151,21 +233,19 @@ function isPreferenceEnabled(prefs: FirebaseFirestore.DocumentData, type: string
   }
 }
 
-function isWithinQuietHours(prefs: FirebaseFirestore.DocumentData, nowUtcHour: number): boolean {
+function isWithinQuietHours(prefs: FirebaseFirestore.DocumentData, localHour: number): boolean {
   if (!prefs.quietHoursEnabled) return false;
   const start = Number(prefs.quietHoursStartHour ?? 23);
   const end = Number(prefs.quietHoursEndHour ?? 7);
   if (start === end) return false;
-  if (start < end) return nowUtcHour >= start && nowUtcHour < end;
-  return nowUtcHour >= start || nowUtcHour < end;
+  if (start < end) return localHour >= start && localHour < end;
+  return localHour >= start || localHour < end;
 }
 
 /**
- * 1. Real-Time Push Notification Dispatcher (Named Firestore DB Fixed!)
+ * 1. Real-Time Push Notification Dispatcher (Named Firestore DB + Duplicate Guard + Timezone Quiet Hours)
  * Triggered whenever a notification document is created under `users/{userId}/notifications/{notifId}`.
- * Respects all 18 NotificationPreferences, quiet hours, expiration, priority, sends via FCM Admin SDK,
- * records honest delivery status (`FCM_ACCEPTED` / `FCM_FAILED` / `SUPPRESSED` / `NO_ACTIVE_TOKENS`),
- * writes a diagnostic trace to `notificationDiagnostics`, and prunes invalid tokens automatically.
+ * Skips notifications already rendered locally by WorldSyncWorker (`LOCAL_DISPLAYED`) to prevent duplicates.
  */
 export const dispatchFcmOnNotificationCreated = onDocumentCreated(
   {
@@ -180,8 +260,16 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
     const notifId = event.params.notifId;
     const nowMs = Date.now();
 
+    const initialStatus = String(data.deliveryStatus || "BACKEND_CREATED").toUpperCase();
+    if (ALREADY_HANDLED_DELIVERY_STATUSES.has(initialStatus)) {
+      return;
+    }
+
     const type = String(data.type || "SYSTEM").toUpperCase();
     const priority = String(data.priority || "NORMAL").toUpperCase();
+    const isUrgentSecurity =
+      priority === "URGENT" || priority === "CRITICAL" || type === "SECURITY";
+
     const expiresAt = Number(data.expiresAtEpochMs || 0);
     if (expiresAt > 0 && nowMs > expiresAt) {
       await snap.ref.update({ deliveryStatus: "EXPIRED" });
@@ -189,7 +277,7 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
     }
 
     const globalSnap = await db.collection("adminConfig").doc("global").get();
-    if (globalSnap.exists && globalSnap.data()?.notificationsEnabledGlobally === false && priority !== "URGENT") {
+    if (globalSnap.exists && globalSnap.data()?.notificationsEnabledGlobally === false && !isUrgentSecurity) {
       await snap.ref.update({ deliveryStatus: "SUPPRESSED", fcmErrorSummary: "Global push paused by admin." });
       return;
     }
@@ -205,11 +293,6 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
       await snap.ref.update({ deliveryStatus: "SUPPRESSED", fcmErrorSummary: "Disabled in user notification preferences." });
       return;
     }
-    const utcHour = new Date(nowMs).getUTCHours();
-    if (priority === "NORMAL" && isWithinQuietHours(prefs, utcHour)) {
-      await snap.ref.update({ deliveryStatus: "SUPPRESSED", fcmErrorSummary: "Held due to quiet hours." });
-      return;
-    }
 
     const tokensSnap = await db
       .collection("users")
@@ -219,8 +302,26 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
       .get();
 
     const tokens = tokensSnap.docs
-      .map((d) => ({ ref: d.ref, token: String(d.data().token || "") }))
+      .map((d) => ({
+        ref: d.ref,
+        token: String(d.data().token || ""),
+        timezoneId: String(d.data().timezoneId || ""),
+      }))
       .filter((t) => t.token.length > 0);
+
+    const effectiveTimezone =
+      String(prefs.timezoneId || "").trim() ||
+      tokens.find((t) => t.timezoneId.trim().length > 0)?.timezoneId ||
+      DEFAULT_TIMEZONE_ID;
+    const { hour: localHour, timezone: resolvedTz } = resolveLocalHourForTimezone(nowMs, effectiveTimezone);
+
+    if (!isUrgentSecurity && priority === "NORMAL" && isWithinQuietHours(prefs, localHour)) {
+      await snap.ref.update({
+        deliveryStatus: "SUPPRESSED",
+        fcmErrorSummary: `Held due to quiet hours (${resolvedTz}).`,
+      });
+      return;
+    }
 
     const channelId = channelForType(type, priority);
     const title = String(data.title || `@${data.actorHandle || "famegram"}`).slice(0, 100);
@@ -239,6 +340,7 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
         type,
         priority,
         channelId,
+        timezone: resolvedTz,
         backendCreated: true,
         fcmAccepted: false,
         fcmFailureReason: "NO_ACTIVE_TOKENS",
@@ -250,12 +352,18 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
     }
 
     const highPriority =
+      isUrgentSecurity ||
       priority === "IMPORTANT" ||
-      priority === "URGENT" ||
+      priority === "HIGH" ||
       type === "DM" ||
+      type === "GROUP_DM" ||
+      type === "AI_DM" ||
+      type === "CELEB" ||
       type === "COLLAB" ||
       type === "CALL" ||
-      type === "LIVE";
+      type === "MISSED_CALL" ||
+      type === "LIVE" ||
+      type === "LIVE_INVITE";
 
     const response = await admin.messaging().sendEachForMulticast({
       tokens: tokens.map((t) => t.token),
@@ -292,7 +400,9 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
     const cleanupBatch = db.batch();
     let hasRemovals = false;
     const errorCodes: string[] = [];
+    const tokenPrefixes: string[] = [];
     response.responses.forEach((res, idx) => {
+      tokenPrefixes.push(redactTokenPrefix(tokens[idx].token));
       if (!res.success) {
         const code = res.error?.code || "messaging/unknown";
         errorCodes.push(code);
@@ -325,6 +435,8 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
       type,
       priority,
       channelId,
+      timezone: resolvedTz,
+      tokenHashPrefixes: tokenPrefixes.slice(0, 10),
       backendCreated: true,
       fcmAccepted,
       fcmSuccessCount: response.successCount,
@@ -338,10 +450,10 @@ export const dispatchFcmOnNotificationCreated = onDocumentCreated(
 );
 
 /**
- * 1B. Targeted Admin Announcement Fan-Out Dispatcher (Phase 12.6)
- * Fans out an admin announcement document created in `adminAnnouncements/{announcementId}`
- * to the selected audience (`ALL`, `ACTIVE`, `BASIC`, `PRO`, `MAX`, `COMMUNITY`, `SPECIFIC_USER`)
- * by writing user notifications (which trigger FCM delivery cleanly with per-user preferences).
+ * 1B. Paginated Targeted Admin Announcement Fan-Out Dispatcher
+ * Fans out an admin announcement document across ALL matching users using cursor pagination
+ * (page size 400 + chunked WriteBatch) and skips already-created notification documents so
+ * direct preview records are never overwritten or duplicated.
  */
 export const dispatchAdminAnnouncement = onDocumentCreated(
   {
@@ -357,57 +469,96 @@ export const dispatchAdminAnnouncement = onDocumentCreated(
     const targetValue = String(ann.targetValue || "").trim();
     const title = String(ann.title || "FameGram Update").slice(0, 100);
     const body = String(ann.body || "").slice(0, 240);
-    const category = String(ann.category || "ADMIN_ANNOUNCEMENT").toUpperCase();
+    const category = String(ann.category || "ANNOUNCEMENT").toUpperCase();
     const priority = String(ann.priority || "NORMAL").toUpperCase();
     const deepLink = String(ann.deepLinkDestination || "notifications");
     const expiresAtEpochMs = Number(ann.expiresAtEpochMs || 0);
     const nowMs = Date.now();
+    const notifDocId = `ann_${announcementId}`;
 
-    let recipientUids: string[] = [];
-    if (audienceTarget === "SPECIFIC_USER" && targetValue) {
-      recipientUids = [targetValue];
-    } else {
-      let query: FirebaseFirestore.Query = db.collection("users").limit(250);
-      if (audienceTarget === "BASIC" || audienceTarget === "PRO" || audienceTarget === "MAX") {
-        query = db.collection("users").where("subscriptionTier", "==", audienceTarget).limit(250);
-      } else if (audienceTarget === "ACTIVE") {
-        const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
-        query = db.collection("users").where("lastWorldSyncEpochMs", ">=", sevenDaysAgo).limit(250);
-      } else if (audienceTarget === "COMMUNITY" && targetValue) {
-        query = db.collection("users").where("joinedCommunityIds", "array-contains", targetValue).limit(250);
+    const writeRecipients = async (uids: string[]): Promise<number> => {
+      let createdCount = 0;
+      const CHUNK_SIZE = 200;
+      for (let i = 0; i < uids.length; i += CHUNK_SIZE) {
+        const chunk = uids.slice(i, i + CHUNK_SIZE);
+        const refs = chunk.map((uid) =>
+          db.collection("users").doc(uid).collection("notifications").doc(notifDocId)
+        );
+        const existingSnaps = refs.length > 0 ? await db.getAll(...refs) : [];
+        const batch = db.batch();
+        let batchWrites = 0;
+        existingSnaps.forEach((existingSnap, idx) => {
+          if (existingSnap.exists) return; // Never overwrite existing doc / deliveryStatus
+          const uid = chunk[idx];
+          batch.set(refs[idx], {
+            userId: uid,
+            eventId: notifDocId,
+            type: category,
+            priority,
+            title,
+            actorHandle: "famegram_official",
+            senderId: String(ann.createdByUid || "admin"),
+            message: body,
+            relatedPostId: "",
+            relatedConversationId: "",
+            relatedProfileId: "",
+            deepLinkDestination: deepLink,
+            deliveryStatus: "BACKEND_CREATED",
+            expiresAtEpochMs,
+            fcmErrorSummary: "",
+            groupedCount: 1,
+            readFlag: false,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          batchWrites++;
+          createdCount++;
+        });
+        if (batchWrites > 0) {
+          await batch.commit();
+        }
       }
-      const usersSnap = await query.get();
-      recipientUids = usersSnap.docs.map((d) => d.id);
-    }
+      return createdCount;
+    };
 
     let queued = 0;
-    for (const uid of recipientUids) {
-      const notifRef = db
-        .collection("users")
-        .doc(uid)
-        .collection("notifications")
-        .doc(`ann_${announcementId}`);
-      await notifRef.set({
-        userId: uid,
-        eventId: `ann_${announcementId}`,
-        type: category,
-        priority,
-        title,
-        actorHandle: "famegram_official",
-        senderId: String(ann.createdByUid || "admin"),
-        message: body,
-        relatedPostId: "",
-        relatedConversationId: "",
-        relatedProfileId: "",
-        deepLinkDestination: deepLink,
-        deliveryStatus: "BACKEND_CREATED",
-        expiresAtEpochMs,
-        fcmErrorSummary: "",
-        groupedCount: 1,
-        readFlag: false,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      queued++;
+    if (audienceTarget === "SPECIFIC_USER" && targetValue) {
+      queued = await writeRecipients([targetValue]);
+    } else {
+      const PAGE_SIZE = 400;
+      let baseQuery: FirebaseFirestore.Query = db.collection("users");
+      if (audienceTarget === "BASIC" || audienceTarget === "PRO" || audienceTarget === "MAX") {
+        baseQuery = baseQuery.where("subscriptionTier", "==", audienceTarget);
+      } else if (audienceTarget === "PREMIUM_USERS") {
+        baseQuery = baseQuery.where("isPremium", "==", true);
+      } else if (audienceTarget === "FREE_USERS") {
+        baseQuery = baseQuery.where("isPremium", "==", false);
+      } else if (audienceTarget === "SANDBOX_USERS") {
+        baseQuery = baseQuery.where("sandboxUnlimited", "==", true);
+      } else if (audienceTarget === "ACTIVE") {
+        const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+        baseQuery = baseQuery.where("lastWorldSyncEpochMs", ">=", sevenDaysAgo);
+      } else if (audienceTarget === "COMMUNITY" && targetValue) {
+        baseQuery = baseQuery.where("joinedCommunityIds", "array-contains", targetValue);
+      } else if (audienceTarget === "REGION" && targetValue) {
+        baseQuery = baseQuery.where("countryRegion", "==", targetValue);
+      }
+
+      let lastDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
+      let pageCount = 0;
+      const MAX_PAGES = 50; // Up to 20,000 users per announcement fan-out
+      while (pageCount < MAX_PAGES) {
+        let pageQuery = baseQuery.orderBy(FieldPath.documentId()).limit(PAGE_SIZE);
+        if (lastDoc) {
+          pageQuery = pageQuery.startAfter(lastDoc);
+        }
+        const pageSnap = await pageQuery.get();
+        if (pageSnap.empty) break;
+        const pageUids = pageSnap.docs.map((d) => d.id);
+        queued += await writeRecipients(pageUids);
+        lastDoc = pageSnap.docs[pageSnap.docs.length - 1];
+        pageCount++;
+        if (pageSnap.size < PAGE_SIZE) break;
+      }
     }
 
     await snap.ref.update({
@@ -420,45 +571,90 @@ export const dispatchAdminAnnouncement = onDocumentCreated(
 );
 
 /**
- * 2. Scheduled Real-World Timeline Tick (runs every 30 minutes)
- * Generates persistent real-world activity notifications for active creators while offline.
+ * 2. Paginated Scheduled Real-World Timeline Tick (runs every 30 minutes)
+ * Uses a persisted cursor in `systemJobs/worldSyncCursor` so large user bases are scanned fairly
+ * without starving users beyond the first page.
  */
 export const scheduledRealWorldSimulationTick = onSchedule("every 30 minutes", async () => {
-  const cutoff = Date.now() - 3 * 60 * 60 * 1000;
-  const usersSnap = await db
+  const nowMs = Date.now();
+  const cutoff = nowMs - 3 * 60 * 60 * 1000;
+  const cursorRef = db.collection("systemJobs").doc("worldSyncCursor");
+  const cursorSnap = await cursorRef.get();
+  const lastProcessedUid = String(cursorSnap.data()?.lastUid || "").trim();
+
+  const PAGE_SIZE = 200;
+  let query: FirebaseFirestore.Query = db
     .collection("users")
-    .where("lastWorldSyncEpochMs", "<=", cutoff)
-    .limit(50)
-    .get();
-
-  for (const userDoc of usersSnap.docs) {
-    const uid = userDoc.id;
-    const eventBucket = `world_${Math.floor(Date.now() / (6 * 60 * 60 * 1000))}`;
-    const notifRef = userDoc.ref.collection("notifications").doc(eventBucket);
-    const existing = await notifRef.get();
-    if (existing.exists) continue;
-
-    await notifRef.set({
-      userId: uid,
-      eventId: eventBucket,
-      type: "FOLLOW",
-      priority: "NORMAL",
-      title: "Your FameGram world kept growing!",
-      actorHandle: "famegram",
-      senderId: "",
-      message: "New likes, comments, and followers arrived while you were away. Open FameGram to catch up!",
-      relatedPostId: "",
-      relatedConversationId: "",
-      relatedProfileId: "",
-      deepLinkDestination: "notifications",
-      deliveryStatus: "BACKEND_CREATED",
-      expiresAtEpochMs: Date.now() + 24 * 60 * 60 * 1000,
-      fcmErrorSummary: "",
-      groupedCount: 1,
-      readFlag: false,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    .orderBy(FieldPath.documentId())
+    .limit(PAGE_SIZE);
+  if (lastProcessedUid.length > 0) {
+    query = query.startAfter(lastProcessedUid);
   }
+
+  let usersSnap = await query.get();
+  if (usersSnap.empty && lastProcessedUid.length > 0) {
+    // Reached end of users collection; wrap around from the start
+    usersSnap = await db.collection("users").orderBy(FieldPath.documentId()).limit(PAGE_SIZE).get();
+  }
+  if (usersSnap.empty) {
+    await cursorRef.set({ lastUid: "", updatedAtEpochMs: nowMs }, { merge: true });
+    return;
+  }
+
+  const eventBucket = `world_${Math.floor(nowMs / (6 * 60 * 60 * 1000))}`;
+  const eligibleDocs = usersSnap.docs.filter((d) => {
+    const syncMs = Number(d.data()?.lastWorldSyncEpochMs || 0);
+    return syncMs > 0 && syncMs <= cutoff && d.data()?.accountSuspended !== true;
+  });
+
+  if (eligibleDocs.length > 0) {
+    const notifRefs = eligibleDocs.map((d) => d.ref.collection("notifications").doc(eventBucket));
+    const existingSnaps = await db.getAll(...notifRefs);
+    const batch = db.batch();
+    let batchCount = 0;
+
+    existingSnaps.forEach((existingSnap, idx) => {
+      if (existingSnap.exists) return;
+      const uid = eligibleDocs[idx].id;
+      batch.set(notifRefs[idx], {
+        userId: uid,
+        eventId: eventBucket,
+        type: "FOLLOW",
+        priority: "NORMAL",
+        title: "Your FameGram world kept growing!",
+        actorHandle: "famegram",
+        senderId: "",
+        message: "New likes, comments, and followers arrived while you were away. Open FameGram to catch up!",
+        relatedPostId: "",
+        relatedConversationId: "",
+        relatedProfileId: "",
+        deepLinkDestination: "notifications",
+        deliveryStatus: "BACKEND_CREATED",
+        expiresAtEpochMs: nowMs + 24 * 60 * 60 * 1000,
+        fcmErrorSummary: "",
+        groupedCount: 1,
+        readFlag: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      batchCount++;
+    });
+
+    if (batchCount > 0) {
+      await batch.commit();
+    }
+  }
+
+  const nextCursorUid =
+    usersSnap.size < PAGE_SIZE ? "" : usersSnap.docs[usersSnap.docs.length - 1].id;
+  await cursorRef.set(
+    {
+      lastUid: nextCursorUid,
+      lastScannedCount: usersSnap.size,
+      lastEligibleCount: eligibleDocs.length,
+      updatedAtEpochMs: nowMs,
+    },
+    { merge: true }
+  );
 });
 
 const ADMIN_ALLOWLIST_EMAILS = new Set(["ishwer1920@gmail.com"]);
@@ -484,7 +680,7 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-async function isAuthorizedTeamMember(email: string, requiredPermission?: string): Promise<boolean> {
+async function isAuthorizedTeamMember(email: string, requiredPermissions?: string[]): Promise<boolean> {
   const cleanEmail = email.trim().toLowerCase();
   if (ADMIN_ALLOWLIST_EMAILS.has(cleanEmail)) return true;
   const teamSnap = await db
@@ -495,9 +691,13 @@ async function isAuthorizedTeamMember(email: string, requiredPermission?: string
     .get();
   if (teamSnap.empty) return false;
   const member = teamSnap.docs[0].data();
-  if (!requiredPermission) return true;
-  const perms: string[] = Array.isArray(member.permissions) ? member.permissions : [];
-  return perms.includes(requiredPermission) || member.rolePreset === "CEO";
+  if (!requiredPermissions || requiredPermissions.length === 0) return true;
+  if (member.rolePreset === "CEO" || member.rolePreset === "SUPER_ADMIN") return true;
+  const perms: string[] = Array.isArray(member.permissions)
+    ? member.permissions.map((p: unknown) => String(p).toUpperCase())
+    : [];
+  if (perms.includes("ALL")) return true;
+  return requiredPermissions.some((req) => perms.includes(req.toUpperCase()));
 }
 
 /**
@@ -647,11 +847,12 @@ export const verifyAdminAccess = onCall(async (request) => {
 
 /**
  * 3C. Audited Server-Side Admin Global Config Update
+ * Accepts canonical `"FEATURES"` permission (matching Android AdminRolePreset) plus `"MANAGE_FEATURES"`.
  */
 export const updateGlobalAdminConfig = onCall(async (request) => {
   const uid = request.auth?.uid;
   const email = String(request.auth?.token?.email || "").trim().toLowerCase();
-  if (!uid || !(await isAuthorizedTeamMember(email, "MANAGE_FEATURES"))) {
+  if (!uid || !(await isAuthorizedTeamMember(email, ["FEATURES", "MANAGE_FEATURES"]))) {
     throw new HttpsError("permission-denied", "Admin privileges required.");
   }
   const sessionSnap = await db.collection("adminSessions").doc(uid).get();
@@ -685,10 +886,10 @@ export const updateGlobalAdminConfig = onCall(async (request) => {
 });
 
 /**
- * 3D. Atomic Promotion Campaign Creation Callable (Phase 2)
- * Validates owner-only post/reel ownership, idempotency key, active duplicate check,
- * atomic coin deduction (Small=150, Medium=200, Large=250 or admin-configured override),
- * and creates a time-based organic discovery boost campaign (NEVER instant fake likes/followers).
+ * 3D. Atomic Promotion Campaign Creation Callable
+ * Validates owner-only post/reel ownership, idempotency key, atomic coin deduction
+ * (Small=150, Medium=200, Large=250 or admin-configured override), and creates a
+ * time-based organic discovery boost campaign.
  */
 export const createPromotionAtomic = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -786,15 +987,63 @@ export const createPromotionAtomic = onCall(async (request) => {
 });
 
 /**
- * 4. Google Play Billing Server-Side Verification & Restoration Blueprint
+ * Builds an authenticated Google Play Developer API v3 client using either
+ * `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` (inline JSON or file path) or ADC if configured.
+ */
+function buildAndroidPublisherClient() {
+  const rawJson = (process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || "").trim();
+  if (!rawJson && !process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+    return null;
+  }
+  const scopes = ["https://www.googleapis.com/auth/androidpublisher"];
+  const auth = rawJson.startsWith("{")
+    ? new google.auth.GoogleAuth({
+        credentials: JSON.parse(rawJson),
+        scopes,
+      })
+    : new google.auth.GoogleAuth({
+        keyFile: rawJson || process.env.GOOGLE_APPLICATION_CREDENTIALS,
+        scopes,
+      });
+  return google.androidpublisher({ version: "v3", auth });
+}
+
+function mapPlaySubscriptionState(playState: string): {
+  entitled: boolean;
+  status: "ACTIVE" | "GRACE_PERIOD" | "CANCELLED" | "EXPIRED";
+} {
+  switch (playState) {
+    case "SUBSCRIPTION_STATE_ACTIVE":
+      return { entitled: true, status: "ACTIVE" };
+    case "SUBSCRIPTION_STATE_IN_GRACE_PERIOD":
+      return { entitled: true, status: "GRACE_PERIOD" };
+    case "SUBSCRIPTION_STATE_CANCELED":
+      return { entitled: true, status: "CANCELLED" }; // Active until expiryTime
+    case "SUBSCRIPTION_STATE_ON_HOLD":
+    case "SUBSCRIPTION_STATE_PAUSED":
+    case "SUBSCRIPTION_STATE_EXPIRED":
+    default:
+      return { entitled: false, status: "EXPIRED" };
+  }
+}
+
+/**
+ * 4. Google Play Billing Server-Side Verification & Anti-Fraud Token Binding
+ * Verifies Google Play monthly subscriptions (`famegram_basic_monthly`, `famegram_pro_monthly`,
+ * `famegram_max_monthly`, `famegram_sandbox_monthly`) directly against Google Play Developer API
+ * `purchases.subscriptionsv2.get`, binds each purchase token to a single UID in `purchaseTokens/{sha256}`,
+ * acknowledges unacknowledged active subscriptions, and transactionally writes verified entitlements.
  */
 export const verifyGooglePlayPurchase = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
-  const productId = String(request.data?.productId || "");
-  const purchaseToken = String(request.data?.purchaseToken || "");
+
+  const productId = String(request.data?.productId || "").trim();
+  const rawToken = String(request.data?.purchaseToken || "").trim();
+  // Support both raw purchaseToken and legacy "TIER|token" formatting cleanly
+  const purchaseToken = rawToken.includes("|") ? rawToken.split("|").slice(1).join("|").trim() : rawToken;
 
   if (!purchaseToken || !ALLOWED_SUBSCRIPTION_IDS.has(productId)) {
     throw new HttpsError("invalid-argument", "Invalid productId or purchaseToken.");
@@ -802,17 +1051,143 @@ export const verifyGooglePlayPurchase = onCall(async (request) => {
 
   const mappedTier = tierForProductId(productId);
   const isSandboxProduct = productId === SANDBOX_MONTHLY_PRODUCT_ID;
+  const tokenHash = sha256Hex(purchaseToken);
+  const nowMs = Date.now();
 
-  await db.collection("users").doc(uid).collection("billingAudit").add({
-    productId,
-    mappedTier: mappedTier || "SANDBOX",
-    isSandboxProduct,
-    status: "AWAITING_PLAY_API_CREDENTIALS",
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  const androidPublisher = buildAndroidPublisherClient();
+  if (!androidPublisher) {
+    await db.collection("users").doc(uid).collection("billingAudit").add({
+      productId,
+      mappedTier: mappedTier || "SANDBOX",
+      isSandboxProduct,
+      tokenHashPrefix: tokenHash.slice(0, 12),
+      status: "AWAITING_PLAY_API_CREDENTIALS",
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    throw new HttpsError(
+      "failed-precondition",
+      "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is not configured in the Cloud Functions environment."
+    );
+  }
+
+  let subResponse;
+  try {
+    const res = await androidPublisher.purchases.subscriptionsv2.get({
+      packageName: FAMEGRAM_PACKAGE_NAME,
+      token: purchaseToken,
+    });
+    subResponse = res.data;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Play Developer API verification failed";
+    await db.collection("users").doc(uid).collection("billingAudit").add({
+      productId,
+      mappedTier: mappedTier || "SANDBOX",
+      isSandboxProduct,
+      tokenHashPrefix: tokenHash.slice(0, 12),
+      status: "PLAY_API_ERROR",
+      errorSummary: msg.slice(0, 200),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    throw new HttpsError("unavailable", "Unable to verify subscription with Google Play right now.");
+  }
+
+  const lineItems = Array.isArray(subResponse?.lineItems) ? subResponse.lineItems : [];
+  const matchedItem = lineItems.find((item) => item.productId === productId) || lineItems[0];
+  if (!matchedItem || matchedItem.productId !== productId) {
+    throw new HttpsError("permission-denied", "Purchase token does not match the requested FameGram subscription.");
+  }
+
+  const playState = String(subResponse?.subscriptionState || "SUBSCRIPTION_STATE_UNSPECIFIED");
+  const expiryIso = String(matchedItem.expiryTime || "");
+  const expiresAtEpochMs = expiryIso ? Date.parse(expiryIso) : 0;
+  const autoRenewing = Boolean(matchedItem.autoRenewingPlan?.autoRenewEnabled);
+  const { entitled: stateEntitled, status: mappedStatus } = mapPlaySubscriptionState(playState);
+  const isCurrentlyActive = stateEntitled && expiresAtEpochMs > nowMs;
+
+  // Acknowledge active unacknowledged purchases on the server so Google Play doesn't auto-refund after 3 days
+  if (isCurrentlyActive && subResponse?.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING") {
+    try {
+      await androidPublisher.purchases.subscriptions.acknowledge({
+        packageName: FAMEGRAM_PACKAGE_NAME,
+        subscriptionId: productId,
+        token: purchaseToken,
+        requestBody: {},
+      });
+    } catch {
+      // Non-fatal; client also acknowledges after purchase
+    }
+  }
+
+  const tokenRef = db.collection("purchaseTokens").doc(tokenHash);
+  const userRef = db.collection("users").doc(uid);
+  const auditRef = userRef.collection("billingAudit").doc();
+
+  await db.runTransaction(async (tx) => {
+    const tokenSnap = await tx.get(tokenRef);
+    const existingOwnerUid = String(tokenSnap.data()?.ownerUid || "");
+    if (tokenSnap.exists && existingOwnerUid && existingOwnerUid !== uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "This Google Play purchase token is already bound to another FameGram account."
+      );
+    }
+
+    tx.set(
+      tokenRef,
+      {
+        ownerUid: uid,
+        productId,
+        playState,
+        expiresAtEpochMs,
+        autoRenewing,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    if (isSandboxProduct) {
+      tx.update(userRef, {
+        sandboxUnlimited: isCurrentlyActive,
+        sandboxPurchaseState: isCurrentlyActive ? "VERIFIED" : "NONE",
+        sandboxSubscriptionStatus: isCurrentlyActive ? mappedStatus : "EXPIRED",
+        sandboxSource: "PLAY_SUBSCRIPTION",
+        sandboxExpiresAtEpochMs: expiresAtEpochMs,
+        sandboxAutoRenewing: autoRenewing,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } else if (mappedTier) {
+      tx.update(userRef, {
+        isPremium: isCurrentlyActive,
+        subscriptionTier: isCurrentlyActive ? mappedTier : "FREE",
+        premiumPurchaseState: isCurrentlyActive ? "VERIFIED" : "NONE",
+        premiumSubscriptionStatus: isCurrentlyActive ? mappedStatus : "EXPIRED",
+        premiumSource: "PLAY_SUBSCRIPTION",
+        premiumExpiresAtEpochMs: expiresAtEpochMs,
+        premiumAutoRenewing: autoRenewing,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    tx.set(auditRef, {
+      productId,
+      mappedTier: mappedTier || "SANDBOX",
+      isSandboxProduct,
+      playState,
+      status: isCurrentlyActive ? "VERIFIED_ACTIVE" : "VERIFIED_EXPIRED",
+      expiresAtEpochMs,
+      autoRenewing,
+      tokenHashPrefix: tokenHash.slice(0, 12),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   });
 
-  throw new HttpsError(
-    "failed-precondition",
-    "Configure Play Console Service Account credentials in functions/src/index.ts to enable live Google Play subscriptionsv2 verification."
-  );
+  return {
+    verified: true,
+    active: isCurrentlyActive,
+    productId,
+    tier: isSandboxProduct ? "SANDBOX" : mappedTier || "FREE",
+    status: isCurrentlyActive ? mappedStatus : "EXPIRED",
+    expiresAtEpochMs,
+    autoRenewing,
+  };
 });

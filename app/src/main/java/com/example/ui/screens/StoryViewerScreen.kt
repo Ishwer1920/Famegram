@@ -98,17 +98,22 @@ import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
+import com.example.engine.DemoCommunityAccounts
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.engine.StoryCanvasCodec
 import com.example.engine.StoryDeckNavigator
+import com.example.engine.StoryPollEngine
 import com.example.engine.StoryTopViewerEngine
 import com.example.engine.StoryViewerEntry
 import com.example.model.ChatThread
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
+import com.example.ui.components.AnimatedExactCounterText
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.ExoReelPlayer
 import com.example.ui.components.MediaArtwork
+import com.example.ui.components.StoryCanvasReadOnlyOverlayLayer
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
@@ -131,6 +136,16 @@ data class StorySegmentItem(
     val overlayText: String = "",
     val sticker: String = "",
     val musicTrack: String = "",
+    val location: String = "",
+    val pollQuestion: String = "",
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: List<Long> = emptyList(),
+    val pollVoterHandles: List<String> = emptyList(),
+    val countdownTitle: String = "",
+    val countdownEpochMs: Long = 0L,
+    val countdownTimezone: String = "",
+    val audience: String = "PUBLIC",
+    val canvasElementsJson: String = "",
     val timeLabel: String = "Just now",
     val viewsCount: Long = 0L,
     val reactionsCount: Long = 0L,
@@ -188,7 +203,9 @@ fun InteractiveStoryViewerScreen(
     onSendStoryReply: (persona: DirectoryPersona, storySummary: String, replyOrEmoji: String) -> Unit,
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
     onOpenPersonaChat: (DirectoryPersona) -> Unit,
-    onReportStory: (storyId: String, reason: String) -> Unit
+    onReportStory: (storyId: String, reason: String) -> Unit,
+    onVoteStoryPoll: (storyId: String, optionIndex: Int) -> Unit = { _, _ -> },
+    onCountdownExpired: (storyId: String, countdownTitle: String) -> Unit = { _, _ -> }
 ) {
     if (decks.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -347,9 +364,10 @@ fun InteractiveStoryViewerScreen(
                     },
                     onDoubleTap = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val wasAlreadyLiked = currentSegment.id in likedSegments
                         likedSegments = likedSegments + currentSegment.id
                         showHeartBurst = true
-                        if (!currentDeck.isOwner) {
+                        if (!currentDeck.isOwner && !wasAlreadyLiked) {
                             currentDeck.persona?.let { p ->
                                 onSendStoryReply(p, currentSegment.overlayText.ifBlank { p.sampleStoryText }, "❤️")
                             }
@@ -553,37 +571,33 @@ fun InteractiveStoryViewerScreen(
             }
         }
 
-        // Center Sticker & Overlay Text
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (currentSegment.sticker.isNotBlank()) {
-                Surface(color = BrandCoral, shape = RoundedCornerShape(50)) {
-                    Text(
-                        text = currentSegment.sticker,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-            }
-            if (currentSegment.overlayText.isNotBlank()) {
-                Surface(color = Color(0xAA000000), shape = RoundedCornerShape(16.dp)) {
-                    Text(
-                        text = currentSegment.overlayText,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                    )
-                }
-            }
+        // Canvas Overlay Layer (draggable text overlays, location, badge sticker, interactive poll & live countdown)
+        val decodedCanvasLayout = remember(currentSegment.canvasElementsJson) {
+            StoryCanvasCodec.decode(currentSegment.canvasElementsJson)
         }
+        StoryCanvasReadOnlyOverlayLayer(
+            layout = decodedCanvasLayout,
+            fallbackOverlayText = currentSegment.overlayText,
+            sticker = currentSegment.sticker,
+            location = currentSegment.location,
+            pollQuestion = currentSegment.pollQuestion,
+            pollOptions = currentSegment.pollOptions,
+            pollVotes = currentSegment.pollVotes,
+            pollVoterHandles = currentSegment.pollVoterHandles,
+            currentViewerHandle = ownerProfile.username,
+            countdownTitle = currentSegment.countdownTitle,
+            countdownEpochMs = currentSegment.countdownEpochMs,
+            countdownTimezone = currentSegment.countdownTimezone,
+            interactivePoll = currentSegment.pollQuestion.isNotBlank() && currentSegment.pollOptions.size >= 2,
+            onVotePoll = { optionIdx ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onVoteStoryPoll(currentSegment.id, optionIdx)
+            },
+            onCountdownExpired = {
+                onCountdownExpired(currentSegment.id, currentSegment.countdownTitle)
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Double-Tap Heart Burst Animation
         androidx.compose.animation.AnimatedVisibility(
@@ -623,7 +637,7 @@ fun InteractiveStoryViewerScreen(
                 if (currentSegment.viewsCount == 0L) {
                     Surface(color = Color(0x9914141F), shape = RoundedCornerShape(50)) {
                         Text(
-                            text = "Just posted • Views & reactions rolling in...",
+                            text = "0 views • Updates live as viewers watch",
                             color = BrandAmber,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -632,7 +646,7 @@ fun InteractiveStoryViewerScreen(
                     }
                 }
 
-                // Own Story Bottom Bar (Overlapping mini viewer avatars + "N views" + Highlight + Delete)
+                // Own Story Bottom Bar (Overlapping mini viewer avatars + AnimatedExactCounterText + Highlight + Delete)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -677,11 +691,13 @@ fun InteractiveStoryViewerScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                             }
-                            Text(
-                                text = "${formatCompactCount(currentSegment.viewsCount)} views",
+                            AnimatedExactCounterText(
+                                value = currentSegment.viewsCount,
+                                suffix = if (currentSegment.viewsCount == 1L) " view" else " views",
                                 color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                showLiveDelta = true
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
@@ -966,18 +982,21 @@ fun InteractiveStoryViewerScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(Icons.Default.Visibility, contentDescription = "Total views", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "${formatCompactCount(currentSegment.viewsCount)} views",
+                            AnimatedExactCounterText(
+                                value = currentSegment.viewsCount,
+                                suffix = if (currentSegment.viewsCount == 1L) " view" else " views",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
+                                showLiveDelta = true
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(Icons.Filled.Favorite, contentDescription = "Total likes", tint = BrandCoral, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = formatCompactCount(likesCount),
+                            AnimatedExactCounterText(
+                                value = likesCount,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                showLiveDelta = true
                             )
                         }
                     }
@@ -986,6 +1005,44 @@ fun InteractiveStoryViewerScreen(
                         showDeleteConfirm = true
                     }) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = "Delete story", tint = BrandCoral)
+                    }
+                }
+
+                // Owner Poll Results Breakdown (Phase 9)
+                if (currentSegment.pollQuestion.isNotBlank() && currentSegment.pollOptions.size >= 2) {
+                    val alignedVotes = List(currentSegment.pollOptions.size) { i -> currentSegment.pollVotes.getOrElse(i) { 0L } }
+                    val pcts = StoryPollEngine.computePercentages(alignedVotes)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Poll Results • ${currentSegment.pollQuestion}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            currentSegment.pollOptions.forEachIndexed { idx, opt ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(opt, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "${alignedVotes[idx]} votes (${pcts[idx]}%)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BrandAmber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1140,7 +1197,7 @@ fun InteractiveStoryViewerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No viewers yet — your story is live and people will start watching shortly!",
+                                text = "No viewers yet — views start at 0 and update live as people watch your story.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1169,9 +1226,10 @@ fun InteractiveStoryViewerScreen(
                                         }
                                     },
                                     onMessage = {
-                                        val target = matchingPersona ?: CelebrityCatalog.DIRECTORY.first()
-                                        showViewersSheet = false
-                                        onOpenPersonaChat(target)
+                                        matchingPersona?.let { target ->
+                                            showViewersSheet = false
+                                            onOpenPersonaChat(target)
+                                        }
                                     }
                                 )
                             }
@@ -1318,13 +1376,32 @@ private fun StoryViewerRow(
         Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = viewer.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            val isDemoViewer = remember(viewer.handle) {
+                DemoCommunityAccounts.ACCOUNTS.any { it.handle.equals(viewer.handle, ignoreCase = true) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = viewer.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isDemoViewer) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "Demo",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -1334,15 +1411,16 @@ private fun StoryViewerRow(
             )
         }
 
-        Spacer(Modifier.width(8.dp))
-
-        OutlinedButton(
-            onClick = onMessage,
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-            modifier = Modifier.height(34.dp)
-        ) {
-            Text("Message", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        if (hasDirectoryPersona) {
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onMessage,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(34.dp)
+            ) {
+                Text("Message", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

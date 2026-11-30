@@ -971,6 +971,63 @@ fun SettingsAndSandboxScreen(
                     }
                 }
             }
+
+            // EVOKIN STUDIOS Organization Brand Card (Phase 2)
+            item(key = "evokin_studios_brand_card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(
+                                com.example.ui.theme.BrandApertureMagenta.copy(alpha = 0.45f),
+                                com.example.ui.theme.BrandStarGold.copy(alpha = 0.45f)
+                            )
+                        )
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_evokin_studios_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(com.example.ui.theme.StoryRingGradient)
+                                .padding(2.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(com.example.ui.theme.BrandObsidianInk)
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.img_launcher_mark),
+                                contentDescription = "FameGram Logo",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "FameGram • EVOKIN STUDIOS",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Version ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Next-generation creator social experience crafted by EVOKIN STUDIOS.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -10,14 +10,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val FameDarkColorScheme = darkColorScheme(
-    primary = BrandCopper,
-    onPrimary = Color(0xFFFFFBF7),
-    primaryContainer = Color(0xFF422214),
-    onPrimaryContainer = Color(0xFFFFDFC9),
-    secondary = BrandAmber,
-    onSecondary = Color(0xFF211509),
-    secondaryContainer = Color(0xFF3A2817),
-    onSecondaryContainer = Color(0xFFFFE4C4),
+    primary = BrandSunsetCoral,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFF3E1930),
+    onPrimaryContainer = Color(0xFFFFD8E4),
+    secondary = BrandStarGold,
+    onSecondary = Color(0xFF211604),
+    secondaryContainer = Color(0xFF362714),
+    onSecondaryContainer = Color(0xFFFFEAB8),
     tertiary = BrandViolet,
     onTertiary = Color.White,
     background = DarkBackground,
@@ -28,18 +28,18 @@ private val FameDarkColorScheme = darkColorScheme(
     onSurfaceVariant = DarkOnSurfaceMuted,
     surfaceContainerHigh = DarkSurfaceHigh,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF242128)
+    outlineVariant = Color(0xFF252338)
 )
 
 private val FameLightColorScheme = lightColorScheme(
-    primary = BrandCopperDark,
+    primary = BrandApertureMagenta,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE5D4),
-    onPrimaryContainer = Color(0xFF401908),
-    secondary = Color(0xFFB9772B),
+    primaryContainer = Color(0xFFFFD9EC),
+    onPrimaryContainer = Color(0xFF3E0023),
+    secondary = Color(0xFFD66A2B),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFECD6),
-    onSecondaryContainer = Color(0xFF382005),
+    secondaryContainer = Color(0xFFFFE8D6),
+    onSecondaryContainer = Color(0xFF381A05),
     tertiary = BrandRoyalPurple,
     onTertiary = Color.White,
     background = LightBackground,
@@ -50,7 +50,7 @@ private val FameLightColorScheme = lightColorScheme(
     onSurfaceVariant = LightOnSurfaceMuted,
     surfaceContainerHigh = LightSurfaceHigh,
     outline = LightOutline,
-    outlineVariant = Color(0xFFEAE1D7)
+    outlineVariant = Color(0xFFE7E0F0)
 )
 
 val FameShapes = Shapes(

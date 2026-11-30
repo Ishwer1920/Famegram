@@ -444,7 +444,19 @@
     },
     "/users/{userId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
-      "description": "In-app social activity notifications and FCM delivery status."
+      "description": "In-app social activity notifications and FCM delivery status (includes LOCAL_DISPLAYED and EXPIRED)."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "type": "object" },
+      "description": "Per-device Android FCM registration tokens with active flag and IANA timezoneId."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "type": "object" },
+      "description": "Owner-only notification preferences including 18 categories, quiet hours, and timezoneId."
+    },
+    "/users/{userId}/billingAudit/{auditId}": {
+      "schema": { "type": "object" },
+      "description": "Server-written Google Play Billing verification audit records readable by owner or admin."
     },
     "/communities/{communityId}": {
       "schema": { "$ref": "#/entities/Community" },
@@ -468,11 +480,19 @@
     },
     "/adminAnnouncements/{announcementId}": {
       "schema": { "$ref": "#/entities/AdminAnnouncementRecord" },
-      "description": "Targeted admin announcements dispatched via Cloud Functions."
+      "description": "Targeted admin announcements dispatched via paginated Cloud Functions."
     },
     "/notificationDiagnostics/{diagId}": {
       "schema": { "type": "object" },
       "description": "Server-written FCM push delivery diagnostics readable by admins only."
+    },
+    "/purchaseTokens/{tokenHash}": {
+      "schema": { "type": "object" },
+      "description": "Server-only anti-fraud Google Play purchase token ownership index."
+    },
+    "/systemJobs/{jobId}": {
+      "schema": { "type": "object" },
+      "description": "Server-only scheduled Cloud Functions pagination cursors."
     }
   }
 }

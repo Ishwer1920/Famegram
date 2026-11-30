@@ -141,12 +141,20 @@ class PlayBillingManager(
             queryAllMonthlySubscriptions()
             return
         }
+        startConnectionInternal(retryCount = 0)
+    }
+
+    private fun startConnectionInternal(
+        retryCount: Int,
+        onConnectedCallback: (() -> Unit)? = null
+    ) {
         _state.value = BillingUiState.Connecting
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     queryAllMonthlySubscriptions()
                     restoreSubscriptions(silent = true)
+                    onConnectedCallback?.invoke()
                 } else {
                     Log.w(BILLING_TAG, "Billing setup unavailable: ${result.responseCode} ${result.debugMessage}")
                     _state.value = BillingUiState.PlayStoreProductPendingSetup(
@@ -156,7 +164,21 @@ class PlayBillingManager(
             }
 
             override fun onBillingServiceDisconnected() {
-                Log.w(BILLING_TAG, "Billing service disconnected")
+                Log.w(BILLING_TAG, "Billing service disconnected (attempt=${retryCount + 1})")
+                if (retryCount < 2) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        {
+                            if (!billingClient.isReady) {
+                                startConnectionInternal(retryCount = retryCount + 1)
+                            }
+                        },
+                        1_500L * (retryCount + 1)
+                    )
+                } else {
+                    _state.value = BillingUiState.PlayStoreProductPendingSetup(
+                        notice = "Google Play Billing service disconnected. Tap Restore or retry to reconnect."
+                    )
+                }
             }
         })
     }
@@ -229,9 +251,17 @@ class PlayBillingManager(
     }
 
     private fun launchMonthlySubProduct(activity: Activity, productId: String, label: String) {
+        if (!billingClient.isReady) {
+            startConnectionInternal(retryCount = 0)
+            _state.value = BillingUiState.PlayStoreProductPendingSetup(
+                notice = "Reconnecting to Google Play Billing for $label. If products are configured in Play Console, tap again in a moment."
+            )
+            return
+        }
         val details = cachedProducts[productId]
         val offerToken = cachedOfferTokens[productId]
-        if (!billingClient.isReady || details == null || offerToken.isNullOrBlank()) {
+        if (details == null || offerToken.isNullOrBlank()) {
+            queryAllMonthlySubscriptions()
             _state.value = BillingUiState.PlayStoreProductPendingSetup(
                 notice = "Google Play checkout for $label requires uploading a signed AAB to Play Console and activating monthly subscription '$productId'."
             )
@@ -256,9 +286,9 @@ class PlayBillingManager(
     fun restoreSubscriptions(silent: Boolean = false) {
         if (!billingClient.isReady) {
             if (!silent) {
-                _state.value = BillingUiState.PlayStoreProductPendingSetup(
-                    notice = "Google Play Billing is not connected. Sign in to Play Store on a test track build to restore subscriptions."
-                )
+                startConnectionInternal(retryCount = 0) {
+                    restoreSubscriptions(silent = false)
+                }
             }
             return
         }

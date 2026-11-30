@@ -66,17 +66,33 @@ import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Visibility
+import com.example.ui.components.AnimatedCompactCounterText
+import com.example.ui.components.AnimatedHorizontalMetricBar
+import com.example.ui.components.AnimatedMiniCompletionRing
+import com.example.ui.components.AnimatedStackedDonutChart
+import com.example.ui.components.AnimatedStatKpiCard
+import com.example.ui.components.AnimatedVerticalBarChart
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.CreatorCredCircularGauge
-import com.example.ui.components.EngagementBarChart
-import com.example.ui.components.FollowerGrowthChart
+import com.example.ui.components.DonutChartSegment
+import com.example.ui.components.InteractiveGrowthAreaChart
 import com.example.ui.components.MediaArtwork
+import com.example.ui.components.StatisticsMath
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoinGold
+import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
+import com.example.ui.theme.BrandVerifiedBlue
 import com.example.ui.theme.BrandViolet
 import java.util.Locale
 
@@ -243,17 +259,30 @@ fun CreatorDashboardScreen(
                         )
                     }
 
-                    // Growth Line Chart Card
+                    // Interactive Cubic-Bezier Growth Area Chart Card
                     item(key = "growth_chart") {
+                        val points = remember(profile.growthHistory, weeklyPeriod) {
+                            if (weeklyPeriod) profile.growthHistory.takeLast(7) else profile.growthHistory
+                        }
+                        val periodDeltaPct = remember(points) {
+                            if (points.size >= 2) StatisticsMath.computePercentDelta(points.first(), points.last())
+                            else if (profile.followerCount > 0L) 100.0 else 0.0
+                        }
+                        val pointLabels = remember(points.size, weeklyPeriod) {
+                            points.indices.map { idx ->
+                                if (weeklyPeriod) "Day ${idx + 1}" else "Pt ${idx + 1}"
+                            }
+                        }
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
                                 ) {
                                     Column {
                                         Text(
@@ -261,85 +290,176 @@ fun CreatorDashboardScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Text(
-                                            text = formatCompactCount(profile.followerCount),
+                                        AnimatedCompactCounterText(
+                                            targetValue = profile.followerCount,
                                             style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
-                                    Surface(color = BrandEmerald.copy(alpha = 0.18f), shape = RoundedCornerShape(50)) {
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Surface(color = BrandEmerald.copy(alpha = 0.18f), shape = RoundedCornerShape(50)) {
+                                            Text(
+                                                text = "+${formatCompactCount(followerGrowth)} (${StatisticsMath.formatPercentDelta(periodDeltaPct)})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandEmerald,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = "+${formatCompactCount(followerGrowth)} growth",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = BrandEmerald,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            text = if (weeklyPeriod) "Last 7 checkpoints" else "Full history",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(12.dp))
-                                val points = if (weeklyPeriod) {
-                                    profile.growthHistory.takeLast(7)
-                                } else {
-                                    profile.growthHistory
-                                }
-                                FollowerGrowthChart(
+                                InteractiveGrowthAreaChart(
                                     points = points,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(150.dp)
+                                    pointLabels = pointLabels,
+                                    unitLabel = "followers",
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
                     }
 
-                    // Expanded KPI Grid (Impressions, Saves, Watch Time, Completion Rate)
+                    // Expanded Animated KPI Grid (Impressions, Engagement, Likes, Comments, Saves, Reels, Watch, Completion, Stories, Shares)
                     item(key = "kpi_grid") {
+                        val reachSparkline = remember(profile.growthHistory, profile.totalReach) {
+                            if (profile.growthHistory.size >= 2) {
+                                profile.growthHistory.takeLast(7).map { (it * 2L).coerceAtLeast(0L) }
+                            } else {
+                                listOf(0L, profile.totalReach)
+                            }
+                        }
+                        val postLikesSparkline = remember(posts, profile.totalLikes) {
+                            val recent = posts.take(7).reversed().map { it.likesCount }
+                            if (recent.size >= 2) recent else listOf(0L, profile.totalLikes)
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AnalyticsKpiCard("Impressions", formatCompactCount(profile.totalReach), Modifier.weight(1f))
-                                AnalyticsKpiCard("Engagement", String.format(Locale.US, "%.1f%%", engagementRate), Modifier.weight(1f))
+                                AnimatedStatKpiCard(
+                                    label = "Impressions",
+                                    numericValue = profile.totalReach,
+                                    icon = Icons.Default.Visibility,
+                                    accentColor = BrandCopper,
+                                    sparklinePoints = reachSparkline,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Engagement",
+                                    valueText = String.format(Locale.US, "%.1f%%", engagementRate),
+                                    icon = Icons.Default.TrendingUp,
+                                    accentColor = BrandEmerald,
+                                    deltaBadge = if (engagementRate >= 4.0) "Strong" else "Growing",
+                                    deltaPositive = true,
+                                    sparklinePoints = postLikesSparkline,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AnalyticsKpiCard("Total Likes", formatCompactCount(profile.totalLikes), Modifier.weight(1f))
-                                AnalyticsKpiCard("Comments", formatCompactCount(profile.totalComments), Modifier.weight(1f))
-                                AnalyticsKpiCard("Saves", formatCompactCount(totalSaves), Modifier.weight(1f))
+                                AnimatedStatKpiCard(
+                                    label = "Total Likes",
+                                    numericValue = profile.totalLikes,
+                                    icon = Icons.Default.Favorite,
+                                    accentColor = BrandCoral,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Comments",
+                                    numericValue = profile.totalComments,
+                                    icon = Icons.Default.ChatBubble,
+                                    accentColor = BrandAmber,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Saves",
+                                    numericValue = totalSaves,
+                                    icon = Icons.Default.Bookmark,
+                                    accentColor = BrandViolet,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AnalyticsKpiCard("Reel Views", formatCompactCount(profile.totalReelViews), Modifier.weight(1f))
-                                AnalyticsKpiCard("Avg Watch", "${avgWatchSec}s", Modifier.weight(1f))
-                                AnalyticsKpiCard("Completion", "${avgCompletion}%", Modifier.weight(1f))
+                                AnimatedStatKpiCard(
+                                    label = "Reel Views",
+                                    numericValue = profile.totalReelViews,
+                                    icon = Icons.Default.Movie,
+                                    accentColor = BrandGold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Avg Watch",
+                                    valueText = "${avgWatchSec}s",
+                                    icon = Icons.Default.PlayCircle,
+                                    accentColor = BrandVerifiedBlue,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Completion",
+                                    valueText = "${avgCompletion}%",
+                                    icon = Icons.Default.CheckCircle,
+                                    accentColor = BrandEmerald,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AnalyticsKpiCard("Story Views", formatCompactCount(profile.totalStoryViews), Modifier.weight(1f))
-                                AnalyticsKpiCard("Shares", formatCompactCount(profile.totalShares), Modifier.weight(1f))
+                                AnimatedStatKpiCard(
+                                    label = "Story Views",
+                                    numericValue = profile.totalStoryViews,
+                                    icon = Icons.Default.Insights,
+                                    accentColor = BrandViolet,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AnimatedStatKpiCard(
+                                    label = "Shares",
+                                    numericValue = profile.totalShares,
+                                    icon = Icons.Default.Share,
+                                    accentColor = BrandCopper,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
 
-                    // Views vs Reach vs Impressions Educational Insights Card (Phase 13)
+                    // Views vs Reach vs Impressions Animated Donut Breakdown Card (Phase 13)
                     item(key = "views_reach_impressions_card") {
                         val totalViews = posts.sumOf { it.viewsCount }
                         val uniqueReach = profile.totalReach.coerceAtLeast((totalViews * 0.72).toLong())
                         val totalImpressions = (uniqueReach * 1.38).toLong().coerceAtLeast(totalViews)
+                        val funnelSegments = remember(totalViews, uniqueReach, totalImpressions) {
+                            listOf(
+                                DonutChartSegment("Impressions", totalImpressions, BrandCopper),
+                                DonutChartSegment("Unique Reach", uniqueReach, BrandEmerald),
+                                DonutChartSegment("Content Views", totalViews, BrandGold)
+                            )
+                        }
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(Icons.Default.Insights, contentDescription = null, tint = BrandEmerald, modifier = Modifier.size(20.dp))
-                                    Text("Views vs. Reach vs. Impressions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Views vs. Reach vs. Impressions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 }
+                                AnimatedStackedDonutChart(
+                                    segments = funnelSegments,
+                                    centerValueText = formatCompactCount(totalImpressions),
+                                    centerLabel = "Impressions",
+                                    ringSize = 136.dp,
+                                    strokeWidth = 16.dp
+                                )
                                 Text(
-                                    text = "• Views (${formatCompactCount(totalViews)}): Total plays & full opens across your Posts and Reels.\n• Reach (${formatCompactCount(uniqueReach)}): Estimated unique viewers who saw your content.\n• Impressions (${formatCompactCount(totalImpressions)}): Total times your posts appeared in feeds, including repeat views.",
+                                    text = "Tap any slice to inspect. Views count full opens & plays, Reach estimates unique viewers, and Impressions include repeat feed deliveries.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -466,7 +586,7 @@ fun CreatorDashboardScreen(
                         }
                     }
 
-                    // Engagement Breakdown Bar Chart
+                    // Animated Spring Vertical Engagement Breakdown Bar Chart
                     item(key = "engagement_bar_chart") {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
@@ -479,16 +599,21 @@ fun CreatorDashboardScreen(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
+                                Text(
+                                    text = "Tap any bar to highlight exact interaction volume",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 val multiplier = if (weeklyPeriod) 1L else 4L
-                                EngagementBarChart(
+                                AnimatedVerticalBarChart(
                                     labels = listOf("Likes", "Comments", "Shares", "Reels", "Stories"),
                                     values = listOf(
-                                        (profile.totalLikes * multiplier).coerceAtLeast(1L),
-                                        (profile.totalComments * multiplier).coerceAtLeast(1L),
-                                        (profile.totalShares * multiplier).coerceAtLeast(1L),
-                                        (profile.totalReelViews * multiplier).coerceAtLeast(1L),
-                                        (profile.totalStoryViews * multiplier).coerceAtLeast(1L)
+                                        (profile.totalLikes * multiplier).coerceAtLeast(0L),
+                                        (profile.totalComments * multiplier).coerceAtLeast(0L),
+                                        (profile.totalShares * multiplier).coerceAtLeast(0L),
+                                        (profile.totalReelViews * multiplier).coerceAtLeast(0L),
+                                        (profile.totalStoryViews * multiplier).coerceAtLeast(0L)
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -654,13 +779,13 @@ fun CreatorDashboardScreen(
                                             }
                                         }
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        color = if (thread.relationshipLevel >= 70) BrandGold else BrandAmber,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(50))
+                                    AnimatedHorizontalMetricBar(
+                                        label = "Relationship Depth",
+                                        progress = frac,
+                                        valueText = "${thread.relationshipLevel}/100",
+                                        barColor = if (thread.relationshipLevel >= 70) BrandGold else BrandCopper,
+                                        secondaryColor = BrandAmber,
+                                        barHeight = 7.dp
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -779,11 +904,41 @@ fun CreatorDashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item(key = "zero_to_star_header") {
-                        Text(
-                            text = "Creator Journey: Starting From Zero",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        val unlockedMilestones = MilestoneAndTaskCatalog.MILESTONES.count { profile.followerCount >= it.requiredFollowers }
+                        val unlockedAchievements = zeroToStarAchievements.count { it.achieved }
+                        val totalItems = MilestoneAndTaskCatalog.MILESTONES.size + zeroToStarAchievements.size
+                        val totalUnlocked = unlockedMilestones + unlockedAchievements
+                        val overallPct = StatisticsMath.computeMilestoneRatio(totalUnlocked.toLong(), totalItems.toLong())
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                AnimatedMiniCompletionRing(
+                                    progress = overallPct,
+                                    centerText = "${(overallPct * 100).toInt()}%",
+                                    accentColor = BrandGold,
+                                    ringSize = 62.dp
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "Creator Journey: Starting From Zero",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "$unlockedAchievements/${zeroToStarAchievements.size} Career Achievements • $unlockedMilestones/${MilestoneAndTaskCatalog.MILESTONES.size} Follower Tiers unlocked",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                     items(zeroToStarAchievements, key = { it.id }) { ach ->
                         Surface(
@@ -886,31 +1041,14 @@ private fun DemographicBarRow(
     pct: Int,
     barColor: Color
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(86.dp)
-        )
-        LinearProgressIndicator(
-            progress = { (pct / 100f).coerceIn(0f, 1f) },
-            color = barColor,
-            modifier = Modifier
-                .weight(1f)
-                .height(7.dp)
-                .clip(RoundedCornerShape(50))
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "$pct%",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(38.dp)
-        )
-    }
+    AnimatedHorizontalMetricBar(
+        label = label,
+        progress = (pct / 100f).coerceIn(0f, 1f),
+        valueText = "$pct%",
+        barColor = barColor,
+        secondaryColor = BrandGold,
+        barHeight = 7.dp
+    )
 }
 
 @Composable
@@ -1007,18 +1145,13 @@ private fun SponsorshipCard(
 
             if (deal.status == "ACTIVE" || deal.status == "COMPLETED") {
                 val frac = (deal.completedPosts.toFloat() / deal.requiredPosts.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { frac },
-                    color = if (deal.status == "COMPLETED") BrandEmerald else BrandAmber,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(50))
-                )
-                Text(
-                    text = "Progress: ${deal.completedPosts} / ${deal.requiredPosts} deliverables published",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                AnimatedHorizontalMetricBar(
+                    label = "Deliverables published",
+                    progress = frac,
+                    valueText = "${deal.completedPosts} / ${deal.requiredPosts}",
+                    barColor = if (deal.status == "COMPLETED") BrandEmerald else BrandCopper,
+                    secondaryColor = BrandGold,
+                    barHeight = 7.dp
                 )
             }
 

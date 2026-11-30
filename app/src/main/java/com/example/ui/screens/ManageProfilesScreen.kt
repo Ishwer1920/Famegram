@@ -52,16 +52,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import com.example.core.formatCompactCount
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.SubscriptionTier
 import com.example.model.CreatorProfileSlot
 import com.example.model.PlayerProfile
+import com.example.ui.components.AnimatedHorizontalMetricBar
+import com.example.ui.components.CreatorAvatar
+import com.example.ui.components.StatisticsMath
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandApertureMagenta
 import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
+import com.example.ui.theme.BrandStarGold
+import com.example.ui.theme.BrandSunsetCoral
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,6 +156,14 @@ fun ManageProfilesScreen(
                                 )
                             }
                         }
+                        AnimatedHorizontalMetricBar(
+                            label = "Profile Slot Capacity",
+                            progress = StatisticsMath.computeMilestoneRatio(effectiveList.size.toLong(), maxProfiles.toLong()),
+                            valueText = "${effectiveList.size} / $maxProfiles used",
+                            barColor = BrandApertureMagenta,
+                            secondaryColor = BrandStarGold,
+                            barHeight = 9.dp
+                        )
                         Text(
                             text = "Profile limits by plan: Free = 1 • Basic = 2 • Pro = 3 • Max = 6. All profiles stay securely under your single Google account.",
                             style = MaterialTheme.typography.bodySmall,
@@ -212,19 +229,12 @@ fun ManageProfilesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isActive) BrandEmerald.copy(alpha = 0.2f) else BrandCopper.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = if (isActive) BrandEmerald else BrandCopper
-                                )
-                            }
+                            CreatorAvatar(
+                                initials = slot.displayName.take(2).ifBlank { "FG" },
+                                mediaKey = slot.avatarPreset.ifBlank { "preset_studio" },
+                                size = 50.dp,
+                                showStoryRing = isActive
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(slot.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -321,6 +331,19 @@ fun ManageProfilesScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Digital Creator", "Gaming", "Music", "Fashion", "Travel", "Tech").forEach { niche ->
+                            FilterChip(
+                                selected = category.equals(niche, ignoreCase = true),
+                                onClick = { category = niche },
+                                label = { Text(niche, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = bio,
                         onValueChange = { bio = it.take(200) },

@@ -781,4 +781,90 @@ test("Communities, Admin RBAC team, Announcements, and Diagnostics enforce acces
   );
 });
 
+test("Master Audit: timezoneId prefs/tokens, LOCAL_DISPLAYED status, TEAM_ADMIN role, and server-only billing/job collections", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminUid = "ceo_admin_uid";
+  const adminDb = testEnv
+    .authenticatedContext(adminUid, { email: "ishwer1920@gmail.com", email_verified: true })
+    .firestore();
+  const ts = new Date(Date.now() - 2000);
+
+  // Notification preferences with timezoneId succeed for owner; overly long timezoneId denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("notifications").set({
+      userId: ALICE_UID,
+      pushMasterEnabled: true,
+      inAppBannersEnabled: true,
+      quietHoursEnabled: true,
+      quietHoursStartHour: 23,
+      quietHoursEndHour: 7,
+      timezoneId: "Asia/Kolkata",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("preferences").doc("notifications").set({
+      userId: ALICE_UID,
+      pushMasterEnabled: true,
+      inAppBannersEnabled: true,
+      quietHoursStartHour: 23,
+      quietHoursEndHour: 7,
+      timezoneId: "X".repeat(80),
+      updatedAt: ts,
+    })
+  );
+
+  // FCM token with unsigned hex ID & timezoneId succeeds for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_80000000").set({
+      userId: ALICE_UID,
+      token: "fcm_valid_sample_token_1234567890",
+      platform: "ANDROID",
+      timezoneId: "Asia/Kolkata",
+      active: true,
+      updatedAt: ts,
+    })
+  );
+
+  // WorldSyncWorker LOCAL_DISPLAYED notification status allowed for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("notifications").doc("bg_12345").set({
+      userId: ALICE_UID,
+      eventId: "bg_12345",
+      type: "FOLLOW",
+      actorHandle: "famegram",
+      message: "New followers arrived while away.",
+      deliveryStatus: "LOCAL_DISPLAYED",
+      readFlag: false,
+      createdAt: ts,
+    })
+  );
+
+  // TEAM_ADMIN role allowed in adminSessions for authorized admin
+  await assertSucceeds(
+    adminDb.collection("adminSessions").doc(adminUid).set({
+      uid: adminUid,
+      role: "TEAM_ADMIN",
+      active: true,
+    })
+  );
+
+  // billingAudit readable by owner, strictly server-only for writes
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("billingAudit").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("billingAudit").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("billingAudit").doc("fake_audit").set({
+      status: "VERIFIED_ACTIVE",
+    })
+  );
+
+  // purchaseTokens & systemJobs are strictly server-only (denied even to CEO admin)
+  await assertFails(aliceDb.collection("purchaseTokens").doc("abc123").get());
+  await assertFails(adminDb.collection("purchaseTokens").doc("abc123").set({ ownerUid: ALICE_UID }));
+  await assertFails(adminDb.collection("systemJobs").doc("worldSyncCursor").get());
+  await assertFails(adminDb.collection("systemJobs").doc("worldSyncCursor").set({ lastUid: "" }));
+});
+
+
 

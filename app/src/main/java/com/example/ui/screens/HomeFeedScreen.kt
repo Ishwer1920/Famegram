@@ -109,13 +109,33 @@ import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.FictionalSimulationBadge
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.VerifiedBadgeIcon
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandApertureMagenta
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
+import com.example.ui.theme.BrandObsidianInk
 import com.example.ui.theme.BrandRoyalPurple
+import com.example.ui.theme.BrandStarGold
+import com.example.ui.theme.BrandSunsetCoral
+import com.example.ui.theme.FameLogoGradient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+data class OfficialAnnouncementBannerItem(
+    val id: String,
+    val title: String,
+    val message: String,
+    val category: String = "ADMIN_ANNOUNCEMENT",
+    val priority: String = "NORMAL", // NORMAL, IMPORTANT, URGENT
+    val deepLinkDestination: String = "notifications",
+    val timestampEpochMs: Long = 0L
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -157,7 +177,10 @@ fun HomeFeedScreen(
     onPromoteOwnPost: (CreatorPost) -> Unit = {},
     onNotInterested: (String) -> Unit = {},
     onOpenCoinWallet: () -> Unit = {},
-    onOpenCommunities: () -> Unit = {}
+    onOpenCommunities: () -> Unit = {},
+    globalAnnouncementText: String = "",
+    officialAnnouncements: List<OfficialAnnouncementBannerItem> = emptyList(),
+    onOpenAnnouncementDeepLink: (String) -> Unit = {}
 ) {
     var feedSegment by remember { mutableIntStateOf(0) } // 0 = For You, 1 = Following, 2 = Communities
     var commentTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -170,7 +193,30 @@ fun HomeFeedScreen(
     var refreshSeed by remember { mutableIntStateOf(0) }
     var seenPersonaIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var visibleDirectoryLimit by remember { mutableIntStateOf(8) }
+    var dismissedAnnouncementKey by remember { mutableStateOf<String?>(null) }
+    var showAnnouncementsSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    val combinedAnnouncements = remember(globalAnnouncementText, officialAnnouncements) {
+        buildList {
+            if (globalAnnouncementText.isNotBlank()) {
+                add(
+                    OfficialAnnouncementBannerItem(
+                        id = "global_notice",
+                        title = "EVOKIN STUDIOS Broadcast",
+                        message = globalAnnouncementText.trim(),
+                        category = "OFFICIAL_BROADCAST",
+                        priority = "IMPORTANT",
+                        deepLinkDestination = "notifications",
+                        timestampEpochMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            addAll(officialAnnouncements)
+        }.distinctBy { it.id }
+    }
+    val topAnnouncement = combinedAnnouncements.firstOrNull()
+    val topAnnouncementKey = topAnnouncement?.let { "${it.id}:${it.message}" }
 
     val activeStories = remember(stories) {
         val now = System.currentTimeMillis()
@@ -311,12 +357,37 @@ fun HomeFeedScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "FameGram",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Black,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(BrandObsidianInk)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_launcher_mark),
+                        contentDescription = "FameGram Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Fame",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Gram",
+                        style = MaterialTheme.typography.titleLarge.copy(brush = FameLogoGradient),
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -367,6 +438,93 @@ fun HomeFeedScreen(
                             color = BrandGold,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Live Official EVOKIN STUDIOS / Admin Announcement Broadcast Banner (Phase 6)
+        if (topAnnouncement != null && dismissedAnnouncementKey != topAnnouncementKey) {
+            val priorityAccent = when (topAnnouncement.priority.uppercase()) {
+                "URGENT" -> BrandLiveRed
+                "IMPORTANT" -> BrandStarGold
+                else -> BrandApertureMagenta
+            }
+            Surface(
+                onClick = { showAnnouncementsSheet = true },
+                shape = RoundedCornerShape(16.dp),
+                color = priorityAccent.copy(alpha = 0.13f),
+                border = BorderStroke(1.dp, priorityAccent.copy(alpha = 0.48f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("home_official_announcement_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = priorityAccent.copy(alpha = 0.22f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = "Official Announcement",
+                                tint = priorityAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = topAnnouncement.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = priorityAccent.copy(alpha = 0.24f)
+                            ) {
+                                Text(
+                                    text = if (combinedAnnouncements.size > 1) "${combinedAnnouncements.size} UPDATES" else topAnnouncement.priority.uppercase(),
+                                    color = priorityAccent,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = topAnnouncement.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { dismissedAnnouncementKey = topAnnouncementKey },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss Announcement",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -922,6 +1080,14 @@ fun HomeFeedScreen(
             dismissButton = {
                 TextButton(onClick = { editTargetPost = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showAnnouncementsSheet && combinedAnnouncements.isNotEmpty()) {
+        OfficialAnnouncementsFeedSheet(
+            announcements = combinedAnnouncements,
+            onDismiss = { showAnnouncementsSheet = false },
+            onOpenDeepLink = onOpenAnnouncementDeepLink
         )
     }
 }
@@ -1572,5 +1738,130 @@ private fun FloatingPostAction(
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OfficialAnnouncementsFeedSheet(
+    announcements: List<OfficialAnnouncementBannerItem>,
+    onDismiss: () -> Unit,
+    onOpenDeepLink: (String) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("home_announcements_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = BrandApertureMagenta.copy(alpha = 0.16f),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = null,
+                            tint = BrandSunsetCoral,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = "Official Announcements",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Broadcasts from EVOKIN STUDIOS & FameGram Team",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            announcements.take(8).forEach { ann ->
+                val accent = when (ann.priority.uppercase()) {
+                    "URGENT" -> BrandLiveRed
+                    "IMPORTANT" -> BrandStarGold
+                    else -> BrandApertureMagenta
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "${ann.priority.uppercase()} • ${ann.category.replace('_', ' ')}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (ann.timestampEpochMs > 0L) {
+                                Text(
+                                    text = formatRelativeTime(com.google.firebase.Timestamp(java.util.Date(ann.timestampEpochMs))),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = ann.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = ann.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (ann.deepLinkDestination.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDeepLink(ann.deepLinkDestination)
+                                },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text(
+                                    text = "Open Related Section →",
+                                    color = BrandSunsetCoral,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 }

@@ -77,7 +77,15 @@ import com.example.model.GlobalAdminConfig
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
 import com.example.model.PromotionPlan
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Visibility
+import com.example.ui.components.AnimatedCompactCounterText
+import com.example.ui.components.AnimatedHorizontalMetricBar
+import com.example.ui.components.AnimatedStackedDonutChart
+import com.example.ui.components.AnimatedStatKpiCard
+import com.example.ui.components.DonutChartSegment
 import com.example.ui.components.MediaArtwork
+import com.example.ui.theme.BrandViolet
 import com.example.ui.theme.FameAmber
 import com.example.ui.theme.FameAmberSoft
 import com.example.ui.theme.FameEmerald
@@ -202,8 +210,9 @@ fun CoinWalletAndPromotionsScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Text(
-                                    text = "${formatCompactCount(walletSummary.currentBalance)} Coins",
+                                AnimatedCompactCounterText(
+                                    targetValue = walletSummary.currentBalance,
+                                    suffix = " Coins",
                                     style = MaterialTheme.typography.headlineLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White
@@ -236,6 +245,40 @@ fun CoinWalletAndPromotionsScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Animated Coin Economy Flow Donut Breakdown
+                    item {
+                        val flowSegments = remember(walletSummary) {
+                            listOf(
+                                DonutChartSegment("Earned", walletSummary.earnedCoins, FameEmerald),
+                                DonutChartSegment("Spent", walletSummary.spentCoins, FameRose),
+                                DonutChartSegment("Purchased", walletSummary.purchasedCoins, FameGold)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "Coin Economy Breakdown",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                AnimatedStackedDonutChart(
+                                    segments = flowSegments,
+                                    centerValueText = formatCompactCount(walletSummary.currentBalance),
+                                    centerLabel = "Balance",
+                                    ringSize = 128.dp,
+                                    strokeWidth = 15.dp
+                                )
                             }
                         }
                     }
@@ -380,6 +423,17 @@ fun CoinWalletAndPromotionsScreen(
                 }
             } else {
                 // Tab 1: Promotion Analytics & Quick Promote Your Own Content
+                val revivalCandidate = remember(ownPosts, promotions) {
+                    val activeIds = promotions.filter { it.status == "ACTIVE" }.map { it.contentId }.toSet()
+                    val cutoffMs = System.currentTimeMillis() - 6L * 3600_000L
+                    ownPosts
+                        .filter { it.id !in activeIds }
+                        .sortedWith(
+                            compareByDescending<CreatorPost> { (it.createdAt?.toDate()?.time ?: Long.MAX_VALUE) < cutoffMs }
+                                .thenBy { it.viewsCount }
+                        )
+                        .firstOrNull()
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -479,6 +533,117 @@ fun CoinWalletAndPromotionsScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Phase 7: Content Revival Spotlight for dormant / older published posts
+                    if (revivalCandidate != null) {
+                        item(key = "content_revival_spotlight") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = BrandViolet.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, BrandViolet.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(58.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                    ) {
+                                        MediaArtwork(
+                                            mediaKey = revivalCandidate.mediaKey,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            "CONTENT REVIVAL READY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandViolet,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Text(
+                                            revivalCandidate.caption.ifBlank { "${revivalCandidate.mediaType} Release" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "${formatCompactCount(revivalCandidate.viewsCount)} views • Re-introduce to fresh Explore & Reels audiences organically",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { onOpenPromotePicker(revivalCandidate) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandViolet),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.testTag("wallet_content_revival_btn")
+                                    ) {
+                                        Text("Revive", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (promotions.isNotEmpty()) {
+                        item {
+                            val totalPromoImpressions = remember(promotions) { promotions.sumOf { it.impressions } }
+                            val totalPromoReach = remember(promotions) { promotions.sumOf { it.reach } }
+                            val totalPromoFollows = remember(promotions) { promotions.sumOf { it.followsAttributed } }
+                            val totalPromoVisits = remember(promotions) { promotions.sumOf { it.profileVisits } }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Aggregate Discovery Performance",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    AnimatedStatKpiCard(
+                                        label = "Impressions",
+                                        numericValue = totalPromoImpressions,
+                                        icon = Icons.Default.Visibility,
+                                        accentColor = FameAmber,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AnimatedStatKpiCard(
+                                        label = "Unique Reach",
+                                        numericValue = totalPromoReach,
+                                        icon = Icons.AutoMirrored.Filled.TrendingUp,
+                                        accentColor = FameEmerald,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    AnimatedStatKpiCard(
+                                        label = "New Follows",
+                                        numericValue = totalPromoFollows,
+                                        numericPrefix = "+",
+                                        icon = Icons.Default.Groups,
+                                        accentColor = BrandViolet,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AnimatedStatKpiCard(
+                                        label = "Profile Visits",
+                                        numericValue = totalPromoVisits,
+                                        icon = Icons.Default.Campaign,
+                                        accentColor = FameGold,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -625,13 +790,13 @@ private fun PromotionCampaignAnalyticsCard(campaign: PromotionCampaign) {
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = if (campaign.status == "ACTIVE") FameAmber else FameEmerald
+            AnimatedHorizontalMetricBar(
+                label = if (campaign.status == "ACTIVE") "Campaign delivery progress" else "Campaign complete",
+                progress = progress,
+                valueText = "${(progress * 100).toInt()}%",
+                barColor = if (campaign.status == "ACTIVE") FameAmber else FameEmerald,
+                secondaryColor = FameGold,
+                barHeight = 7.dp
             )
 
             // 8-metric organic analytics breakdown

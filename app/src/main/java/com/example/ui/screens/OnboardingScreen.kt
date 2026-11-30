@@ -298,37 +298,63 @@ fun OnboardingScreen(
                     when (currentStep) {
                         // STEP 1: Welcome
                         0 -> {
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = com.example.ui.theme.BrandApertureMagenta.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, com.example.ui.theme.BrandStarGold.copy(alpha = 0.42f)),
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text(
+                                    text = "EVOKIN STUDIOS  •  CREATOR ONBOARDING",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandGold,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(175.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                // Layered circular visual collage matching Final UI Direction
+                                // Layered circular visual collage anchored by the new FameGram aperture logo
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy((-18).dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CreatorAvatar(
                                         initials = "AR",
-                                        colorHex = "#D9733F",
+                                        colorHex = "#DF2B8F",
                                         mediaKey = "preset_fashion",
-                                        size = 86.dp,
+                                        size = 82.dp,
                                         showStoryRing = true
                                     )
-                                    CreatorAvatar(
-                                        initials = displayName.take(2).ifBlank { "FG" },
-                                        colorHex = "#C9683A",
-                                        mediaKey = "preset_studio",
-                                        size = 114.dp,
-                                        showStoryRing = true
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(116.dp)
+                                            .clip(CircleShape)
+                                            .background(com.example.ui.theme.StoryRingGradient)
+                                            .padding(3.dp)
+                                            .clip(CircleShape)
+                                            .background(com.example.ui.theme.BrandObsidianInk),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        androidx.compose.foundation.Image(
+                                            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.img_launcher_mark),
+                                            contentDescription = "FameGram logo",
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                        )
+                                    }
                                     CreatorAvatar(
                                         initials = "MY",
-                                        colorHex = "#9C7CF4",
+                                        colorHex = "#9E7BFF",
                                         mediaKey = "preset_travel",
-                                        size = 86.dp,
+                                        size = 82.dp,
                                         showStoryRing = true
                                     )
                                 }
@@ -365,7 +391,7 @@ fun OnboardingScreen(
                                     )
                                     Text("• Your creator profile, handle & privacy settings", style = MaterialTheme.typography.bodySmall)
                                     Text("• Interests & content topics for your For You feed", style = MaterialTheme.typography.bodySmall)
-                                    Text("• Personalized discovery & simulated AI creator world", style = MaterialTheme.typography.bodySmall)
+                                    Text("• Multi-profile creator studio crafted by EVOKIN STUDIOS", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }

@@ -248,7 +248,12 @@ fun CreatorCredCircularGauge(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    val clampedProgress = progress.coerceIn(0.05f, 1f)
+    val targetProgress = progress.coerceIn(0.05f, 1f)
+    val clampedProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "creator_cred_ring_progress"
+    )
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -650,17 +655,13 @@ fun FloatingEditorialBottomDock(
             ) {
                 items.forEachIndexed { idx, (route, icon, selected) ->
                     if (idx == 2) {
-                        // Central luminous Create '+' circular button opening the Modern Create Menu
+                        // Central luminous Create '+' circular button styled with the FameGram logo sunset gradient
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
-                                .shadow(12.dp, CircleShape, ambientColor = BrandAmber, spotColor = BrandGold)
+                                .size(52.dp)
+                                .shadow(14.dp, CircleShape, ambientColor = BrandCoral, spotColor = BrandGold)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFFFFE5A3), BrandAmber, Color(0xFFE58C5A))
-                                    )
-                                )
+                                .background(com.example.ui.theme.CreateOrbGradient)
                                 .clickable(onClick = onOpenCreateMenu)
                                 .testTag("nav_create_orb"),
                             contentAlignment = Alignment.Center
@@ -668,8 +669,8 @@ fun FloatingEditorialBottomDock(
                             Icon(
                                 imageVector = Icons.Filled.Add,
                                 contentDescription = "Open Create Studio Menu",
-                                tint = Color(0xFF141008),
-                                modifier = Modifier.size(26.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(27.dp)
                             )
                         }
                     }
@@ -679,10 +680,10 @@ fun FloatingEditorialBottomDock(
                         onClick = { onSelectRoute(route) },
                         size = 48.dp,
                         active = selected,
-                        activeBackground = Color(0xFFF5F4F0),
-                        activeTint = Color(0xFF101014),
-                        inactiveBackground = Color(0x40FFFFFF).copy(alpha = 0.08f),
-                        inactiveTint = Color(0xFFD6D4DC),
+                        activeBackground = Color(0xFFF8F6FC),
+                        activeTint = Color(0xFF12111D),
+                        inactiveBackground = Color(0x16FFFFFF),
+                        inactiveTint = Color(0xFFC9C5DD),
                         modifier = Modifier.testTag("nav_$route")
                     )
                 }

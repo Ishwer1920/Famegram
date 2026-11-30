@@ -27,7 +27,15 @@ private const val FCM_TAG = "FameGramFCM"
  * and logout cleanup work reliably.
  */
 object FcmTokenManager {
-    fun tokenDocIdFor(token: String): String = "tok_${kotlin.math.abs(token.hashCode())}"
+    /**
+     * Deterministic, collision-resistant Firestore document ID for an FCM token.
+     * Uses unsigned 32-bit hex so `Int.MIN_VALUE` can never produce a negative sign
+     * that violates Firestore `isValidId` regex (`^[a-zA-Z0-9_\-]+$`).
+     */
+    fun tokenDocIdFor(token: String): String {
+        val unsignedHash = token.trim().hashCode().toLong() and 0xffffffffL
+        return "tok_${unsignedHash.toString(16)}"
+    }
 
     suspend fun persistDeviceToken(
         context: Context,
@@ -40,6 +48,7 @@ object FcmTokenManager {
         val docId = tokenDocIdFor(token)
         val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80)
         val osVersion = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+        val timezoneId = java.util.TimeZone.getDefault().id.take(64)
         db.collection("users").document(uid)
             .collection("fcmTokens").document(docId)
             .set(
@@ -51,12 +60,14 @@ object FcmTokenManager {
                     "deviceModel" to deviceModel,
                     "appVersion" to BuildConfig.VERSION_NAME,
                     "osVersion" to osVersion,
+                    "timezoneId" to timezoneId,
                     "active" to true,
                     "lastRefreshedEpochMs" to System.currentTimeMillis(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             .await()
+        Log.d(FCM_TAG, "Persisted FCM token doc=$docId tz=$timezoneId profile=$activeProfileId")
     }
 
     suspend fun deactivateCurrentDeviceToken(
@@ -155,6 +166,11 @@ class FameGramMessagingService : FirebaseMessagingService() {
                 payload = payload,
                 preferences = prefs
             )
+            val channelId = NotificationChannels.channelForType(type, priority)
+            Log.d(
+                FCM_TAG,
+                "Processed FCM eventId=$eventId type=$type channel=$channelId displayed=$displayed foreground=${AppVisibilityTracker.isInForeground}"
+            )
             if (displayed && notificationDocId.isNotBlank()) {
                 markNotificationDisplayed(notificationDocId)
             }
@@ -166,7 +182,7 @@ class FameGramMessagingService : FirebaseMessagingService() {
         val profileId = data["relatedProfileId"].orEmpty()
         val postId = data["relatedPostId"].orEmpty()
         return when (type) {
-            "DM", "CELEB", "AI_DM" -> if (conversationId.isNotBlank()) "chat:$conversationId" else "dm_inbox"
+            "DM", "CELEB", "AI_DM", "GROUP_DM" -> if (conversationId.isNotBlank()) "chat:$conversationId" else "dm_inbox"
             "CALL", "MISSED_CALL" -> "call_history"
             "LIVE", "LIVE_INVITE" -> "live"
             "COLLAB" -> "collaborations"
@@ -178,6 +194,7 @@ class FameGramMessagingService : FirebaseMessagingService() {
             "FOLLOW" -> if (profileId.isNotBlank()) "profile:$profileId" else "followers"
             "COMMUNITY" -> "communities"
             "DAILY" -> "tasks"
+            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "ADMIN", "SECURITY", "ACCOUNT_UPDATE", "ACCOUNT_STATUS", "BILLING", "SUBSCRIPTION", "IMPORTANT_UPDATE" -> "notifications"
             else -> "notifications"
         }
     }

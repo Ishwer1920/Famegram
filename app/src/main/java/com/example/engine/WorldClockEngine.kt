@@ -286,9 +286,23 @@ object WorldClockEngine {
             )
         }
 
-        val targetViews = if (story.targetViews > 0L) story.targetViews else max(story.viewsCount + 20L, 45L)
-        val targetReactions = if (story.targetReactions > 0L) story.targetReactions else max(story.reactionsCount + 3L, (targetViews * 0.14).roundToLong())
-        val targetFollowers = if (story.targetFollowers > 0L) story.targetFollowers else max(1L, (targetViews * 0.025).roundToLong())
+        // New accounts with zero targetViews stay at 0 genuine views (never fabricate fake celebrity views!)
+        if (story.targetViews <= 0L) {
+            return StoryProgressDelta(
+                storyId = story.id,
+                viewsDelta = 0L,
+                reactionsDelta = 0L,
+                followersDelta = 0L,
+                newViewers = emptyList(),
+                newReplies = emptyList(),
+                isExpired = isExpired,
+                newLastSimulatedEpochMs = clampedNow
+            )
+        }
+
+        val targetViews = story.targetViews
+        val targetReactions = if (story.targetReactions > 0L) story.targetReactions else max(story.reactionsCount, (targetViews * 0.14).roundToLong())
+        val targetFollowers = if (story.targetFollowers > 0L) story.targetFollowers else max(0L, (targetViews * 0.025).roundToLong())
 
         val prevFrac = storyCumulativeFraction((prevMs - publishedMs).coerceAtLeast(0L))
         val currFrac = storyCumulativeFraction((clampedNow - publishedMs).coerceAtLeast(0L))
@@ -297,33 +311,67 @@ object WorldClockEngine {
         val reactionsDelta = max(0L, min((targetReactions * currFrac).roundToLong() - (targetReactions * prevFrac).roundToLong(), (targetReactions - story.reactionsCount).coerceAtLeast(0L)))
         val followersDelta = max(0L, (targetFollowers * currFrac).roundToLong() - (targetFollowers * prevFrac).roundToLong())
 
-        val existingHandles = story.viewers.map { QuotaAndLoyaltyEngine.parseStoryViewer(it).handle }.toSet()
+        // Strictly deduplicate viewers by lowercase handle and NEVER inject real celebrities
+        val existingHandles = story.viewers
+            .map { QuotaAndLoyaltyEngine.parseStoryViewer(it).handle.trim().removePrefix("@").lowercase() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
         val newViewers = mutableListOf<StoryViewerEntry>()
         if (viewsDelta > 0L) {
-            val reactionPalette = listOf("", "🔥", "😍", "😂", "👏", "")
+            val reactionPalette = listOf("", "🔥", "😍", "👏", "❤️", "")
             val seed = kotlin.math.abs((story.id.hashCode() + (clampedNow / ONE_MINUTE_MS).toInt()))
-            val candidates = CelebrityCatalog.DIRECTORY.filter { it.handle !in existingHandles }
-            val toAdd = min(3, min(viewsDelta.toInt(), candidates.size))
-            for (i in 0 until toAdd) {
-                val p = candidates[(seed + i) % candidates.size]
-                newViewers.add(
-                    StoryViewerEntry(
-                        handle = p.handle,
-                        displayName = p.name,
-                        reactionEmoji = if ((seed + i) % 2 == 0) reactionPalette[(seed + i) % reactionPalette.size] else "",
-                        liked = (seed + i) % 3 == 0,
-                        viewedAtEpochMs = clampedNow,
-                        avatarColorHex = p.avatarColorHex,
-                        isOnline = (seed + i) % 2 == 0
+
+            // Prefer actual follower handles first, then clearly-marked fictional demo accounts
+            val followerCandidates = knownFollowerHandles
+                .map { it.trim().removePrefix("@") }
+                .filter { it.isNotBlank() && it.lowercase() !in existingHandles && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+                .distinctBy { it.lowercase() }
+                .map { handle ->
+                    val pretty = handle.replace('.', ' ').replace('_', ' ')
+                        .split(" ")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        .ifBlank { handle }
+                    DemoCommunityAccount(
+                        id = "follower_$handle",
+                        displayName = pretty,
+                        handle = handle,
+                        bio = "Follower",
+                        avatarColorHex = "#DF2C83",
+                        initials = pretty.take(2).uppercase(),
+                        isDemoAccount = false
                     )
-                )
+                }
+
+            val demoCandidates = DemoCommunityAccounts.ACCOUNTS
+                .filter { it.handle.lowercase() !in existingHandles }
+
+            val candidatePool = if (followerCandidates.isNotEmpty()) followerCandidates else demoCandidates
+            val toAdd = min(3, min(viewsDelta.toInt(), candidatePool.size))
+            for (i in 0 until toAdd) {
+                val acct = candidatePool[(seed + i) % candidatePool.size]
+                if (existingHandles.add(acct.handle.lowercase())) {
+                    newViewers.add(
+                        StoryViewerEntry(
+                            handle = acct.handle,
+                            displayName = acct.displayName,
+                            reactionEmoji = if ((seed + i) % 2 == 0) reactionPalette[(seed + i) % reactionPalette.size] else "",
+                            liked = (seed + i) % 3 == 0,
+                            viewedAtEpochMs = clampedNow,
+                            avatarColorHex = acct.avatarColorHex,
+                            isOnline = (seed + i) % 2 == 0
+                        )
+                    )
+                }
             }
         }
 
         val newReplies = if (reactionsDelta > 0L && story.replies.size < 12) {
-            val pool = if (knownFollowerHandles.isNotEmpty()) knownFollowerHandles else listOf("maya.vibes", "its_riya", "rohan.vlogs")
+            val pool = knownFollowerHandles
+                .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+                .ifEmpty { DemoCommunityAccounts.ACCOUNTS.map { it.handle } }
             val handle = pool[kotlin.math.abs(story.id.hashCode()) % pool.size]
-            listOf("$handle|Love this story update!")
+            listOf("@$handle: Love this story update!")
         } else {
             emptyList()
         }
@@ -436,6 +484,24 @@ object WorldClockEngine {
     }
 
     /**
+     * Evaluates Quiet Hours using the user's persisted [NotificationPreferences.timezoneId]
+     * (or device default timezone if blank) at [nowEpochMs].
+     */
+    fun isInQuietHoursForTimezone(
+        prefs: NotificationPreferences,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!prefs.quietHoursEnabled) return false
+        val tz = if (prefs.timezoneId.isNotBlank()) {
+            java.util.TimeZone.getTimeZone(prefs.timezoneId)
+        } else {
+            java.util.TimeZone.getDefault()
+        }
+        val cal = java.util.Calendar.getInstance(tz).apply { timeInMillis = nowEpochMs }
+        return isInQuietHours(prefs, cal.get(java.util.Calendar.HOUR_OF_DAY))
+    }
+
+    /**
      * Evaluates whether a given notification type is enabled in the user's [NotificationPreferences].
      */
     fun isNotificationTypeEnabled(prefs: NotificationPreferences, type: String): Boolean {
@@ -455,8 +521,8 @@ object WorldClockEngine {
             "BRAND", "PROMOTION" -> prefs.brandOpportunities
             "MILESTONE" -> prefs.creatorMilestones
             "DAILY" -> prefs.dailyRewards
-            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE" -> prefs.adminAnnouncements
-            "ACCOUNT_UPDATE", "BILLING", "SECURITY", "IMPORTANT_UPDATE" -> prefs.importantAccountUpdates
+            "ANNOUNCEMENT", "ADMIN_ANNOUNCEMENT", "ADMIN", "NEW_FEATURE", "MAINTENANCE", "COMMUNITY_GUIDELINE" -> prefs.adminAnnouncements
+            "ACCOUNT_UPDATE", "ACCOUNT_STATUS", "BILLING", "SUBSCRIPTION", "SECURITY", "UPDATE", "IMPORTANT_UPDATE" -> prefs.importantAccountUpdates
             "EVENT", "SYSTEM", "COMMUNITY" -> prefs.events
             else -> true
         }

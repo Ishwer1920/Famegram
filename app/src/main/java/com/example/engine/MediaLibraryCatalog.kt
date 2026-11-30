@@ -4,236 +4,228 @@ import com.example.R
 import com.example.model.CuratedMediaAsset
 
 /**
- * Phase 5: Expanded Curated Starter Media Library covering all 10 editorial categories:
- * Nature, Architecture, Travel, Fashion, Street Photography, Food, Technology, Fitness, Lifestyle, Art.
+ * Curated EVOKIN STUDIOS Visual Preset Library (Phase 3).
  *
- * Replaces the previous 4-image preset limitation while pairing seamlessly with the zero-permission
- * Android Photo Picker (gallery images & videos) and CameraX photo/video capture.
- * All bundled presets are original in-app FameGram assets or clean procedural studio compositions
- * with clear attribution (never unverified scraped images).
+ * Removes older generic presets ("Morning Studio Coffee", "Coastal Sunset Cliffs", etc.)
+ * while preserving preferred atmospheric/editorial styles (Alpine Pine Ridge, Monsoon Valley Mist,
+ * Concrete & Glass Atrium) alongside high-resolution photographic presets across 8 cohesive categories.
  */
 object MediaLibraryCatalog {
 
+    const val DEFAULT_PRESET_KEY = "curated_cinematic_alpine_lake"
+
     val CATEGORIES = listOf(
         "All",
-        "Nature",
-        "Architecture",
-        "Travel",
-        "Fashion",
-        "Street Photography",
-        "Food",
-        "Technology",
-        "Fitness",
-        "Lifestyle",
-        "Art"
+        "Cinematic Landscapes",
+        "Minimal Architecture",
+        "Urban Photography",
+        "Nature & Travel",
+        "Lifestyle Photography",
+        "Modern Interiors",
+        "Creative Studio",
+        "Sunset & Atmosphere"
     )
 
     val ASSETS: List<CuratedMediaAsset> = listOf(
-        // Bundled high-res photographic presets
+        // 1. Cinematic Landscapes
         CuratedMediaAsset(
-            key = "preset_lifestyle",
-            title = "Morning Studio Coffee",
-            category = "Lifestyle",
-            photographerCredit = "FameGram Editorial Collection",
-            licenseNote = "Licensed In-App Starter Asset",
-            primaryHex = "#5C4033",
-            secondaryHex = "#C48A5A",
-            accentHex = "#F5D0A9",
-            drawableRes = R.drawable.img_feed_lifestyle
+            key = "curated_cinematic_alpine_lake",
+            title = "Alpine Twilight Lake",
+            category = "Cinematic Landscapes",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "Licensed In-App Editorial Photo",
+            primaryHex = "#162636",
+            secondaryHex = "#2E4D66",
+            accentHex = "#9EC5E6",
+            drawableRes = R.drawable.img_preset_cinematic_landscape
         ),
-        CuratedMediaAsset(
-            key = "preset_travel",
-            title = "Coastal Sunset Cliffs",
-            category = "Travel",
-            photographerCredit = "FameGram Editorial Collection",
-            licenseNote = "Licensed In-App Starter Asset",
-            primaryHex = "#1E3A5F",
-            secondaryHex = "#D97757",
-            accentHex = "#F5C97B",
-            drawableRes = R.drawable.img_feed_travel
-        ),
-        CuratedMediaAsset(
-            key = "preset_fashion",
-            title = "Evening Runway Edit",
-            category = "Fashion",
-            photographerCredit = "FameGram Editorial Collection",
-            licenseNote = "Licensed In-App Starter Asset",
-            primaryHex = "#241B2F",
-            secondaryHex = "#9D4EDD",
-            accentHex = "#F4A261",
-            drawableRes = R.drawable.img_feed_fashion
-        ),
-        CuratedMediaAsset(
-            key = "preset_studio",
-            title = "Minimal Creator Desk",
-            category = "Technology",
-            photographerCredit = "FameGram Editorial Collection",
-            licenseNote = "Licensed In-App Starter Asset",
-            primaryHex = "#18222F",
-            secondaryHex = "#2A4D69",
-            accentHex = "#63B3ED",
-            drawableRes = R.drawable.img_feed_studio
-        ),
-        // Curated editorial compositions across all 10 categories
         CuratedMediaAsset(
             key = "curated_nature_alpine",
             title = "Alpine Pine Ridge",
-            category = "Nature",
-            photographerCredit = "FameGram Nature Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Cinematic Landscapes",
+            photographerCredit = "EVOKIN Nature Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#1B3B2B",
             secondaryHex = "#3E6B48",
             accentHex = "#A8C69F"
         ),
+
+        // 2. Minimal Architecture (Preserving Concrete & Glass styles)
         CuratedMediaAsset(
-            key = "curated_nature_mist",
-            title = "Monsoon Valley Mist",
-            category = "Nature",
-            photographerCredit = "FameGram Nature Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#1E2D2F",
-            secondaryHex = "#486B6B",
-            accentHex = "#B7D3CE"
+            key = "curated_arch_minimal_gallery",
+            title = "Sunlit Concrete Courtyard",
+            category = "Minimal Architecture",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "Licensed In-App Editorial Photo",
+            primaryHex = "#2A2B2E",
+            secondaryHex = "#6E6A63",
+            accentHex = "#E6D3B3",
+            drawableRes = R.drawable.img_preset_minimal_architecture
         ),
         CuratedMediaAsset(
             key = "curated_arch_brutalist",
             title = "Concrete & Glass Atrium",
-            category = "Architecture",
-            photographerCredit = "FameGram Studio Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Minimal Architecture",
+            photographerCredit = "EVOKIN Architecture Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#26282A",
             secondaryHex = "#5A6066",
             accentHex = "#D8CFC4"
         ),
         CuratedMediaAsset(
-            key = "curated_arch_courtyard",
-            title = "Terracotta Courtyard Arches",
-            category = "Architecture",
-            photographerCredit = "FameGram Studio Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#6B3A2C",
-            secondaryHex = "#B5654B",
-            accentHex = "#F2D5B8"
+            key = "curated_arch_glass_pavilion",
+            title = "Glass Pavilion Horizon",
+            category = "Minimal Architecture",
+            photographerCredit = "EVOKIN Architecture Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#1B2834",
+            secondaryHex = "#4C6A80",
+            accentHex = "#CBE3F5"
         ),
-        CuratedMediaAsset(
-            key = "curated_travel_desert",
-            title = "Dune Horizon Trail",
-            category = "Travel",
-            photographerCredit = "FameGram Travel Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#7A4B2A",
-            secondaryHex = "#C98A4B",
-            accentHex = "#F5DFB0"
-        ),
-        CuratedMediaAsset(
-            key = "curated_fashion_linen",
-            title = "Editorial Linen Lookbook",
-            category = "Fashion",
-            photographerCredit = "FameGram Style Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#3B312B",
-            secondaryHex = "#8C7568",
-            accentHex = "#E6D9CE"
-        ),
+
+        // 3. Urban Photography
         CuratedMediaAsset(
             key = "curated_street_rain",
             title = "After-Rain Boulevard",
-            category = "Street Photography",
-            photographerCredit = "FameGram Urban Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Urban Photography",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "Licensed In-App Editorial Photo",
             primaryHex = "#151922",
             secondaryHex = "#374357",
-            accentHex = "#E08E45"
+            accentHex = "#E08E45",
+            drawableRes = R.drawable.img_preset_urban_dusk
         ),
         CuratedMediaAsset(
             key = "curated_street_metro",
             title = "Golden Hour Crosswalk",
-            category = "Street Photography",
-            photographerCredit = "FameGram Urban Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Urban Photography",
+            photographerCredit = "EVOKIN Urban Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#2B211E",
             secondaryHex = "#7C4D3B",
             accentHex = "#F2B880"
         ),
+
+        // 4. Nature & Travel (Preserving Monsoon style)
         CuratedMediaAsset(
-            key = "curated_food_espresso",
-            title = "Artisan Pour-Over Bar",
-            category = "Food",
-            photographerCredit = "FameGram Culinary Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#332018",
-            secondaryHex = "#7A4B32",
-            accentHex = "#E7C19A"
+            key = "curated_nature_mist",
+            title = "Monsoon Valley Mist",
+            category = "Nature & Travel",
+            photographerCredit = "EVOKIN Nature Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#1E2D2F",
+            secondaryHex = "#486B6B",
+            accentHex = "#B7D3CE"
         ),
         CuratedMediaAsset(
-            key = "curated_food_table",
-            title = "Sourdough & Citrus Table",
-            category = "Food",
-            photographerCredit = "FameGram Culinary Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#4C3524",
-            secondaryHex = "#B36A3C",
-            accentHex = "#F6D59D"
+            key = "curated_travel_desert",
+            title = "Dune Horizon Trail",
+            category = "Nature & Travel",
+            photographerCredit = "EVOKIN Travel Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#7A4B2A",
+            secondaryHex = "#C98A4B",
+            accentHex = "#F5DFB0"
         ),
-        CuratedMediaAsset(
-            key = "curated_tech_synth",
-            title = "Analog Audio Workstation",
-            category = "Technology",
-            photographerCredit = "FameGram Tech Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#141A24",
-            secondaryHex = "#2D3B55",
-            accentHex = "#7FA6D6"
-        ),
-        CuratedMediaAsset(
-            key = "curated_fitness_track",
-            title = "Dawn Track Sprint",
-            category = "Fitness",
-            photographerCredit = "FameGram Wellness Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#2E1E1B",
-            secondaryHex = "#A44232",
-            accentHex = "#F2B591"
-        ),
-        CuratedMediaAsset(
-            key = "curated_fitness_studio",
-            title = "Minimalist Yoga Loft",
-            category = "Fitness",
-            photographerCredit = "FameGram Wellness Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
-            primaryHex = "#2A3631",
-            secondaryHex = "#627C71",
-            accentHex = "#DAE5DF"
-        ),
+
+        // 5. Lifestyle Photography
         CuratedMediaAsset(
             key = "curated_lifestyle_books",
             title = "Sunday Reading Corner",
-            category = "Lifestyle",
-            photographerCredit = "FameGram Editorial Collection",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Lifestyle Photography",
+            photographerCredit = "EVOKIN Lifestyle Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#3E2F28",
             secondaryHex = "#8D6E5E",
             accentHex = "#EFE3D8"
         ),
         CuratedMediaAsset(
+            key = "curated_fashion_linen",
+            title = "Editorial Linen Lookbook",
+            category = "Lifestyle Photography",
+            photographerCredit = "EVOKIN Style Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#3B312B",
+            secondaryHex = "#8C7568",
+            accentHex = "#E6D9CE"
+        ),
+
+        // 6. Modern Interiors
+        CuratedMediaAsset(
+            key = "curated_interior_linen",
+            title = "Sunlit Linen Sanctuary",
+            category = "Modern Interiors",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "Licensed In-App Editorial Photo",
+            primaryHex = "#423931",
+            secondaryHex = "#9B8977",
+            accentHex = "#F3E8D9",
+            drawableRes = R.drawable.img_preset_modern_interior
+        ),
+        CuratedMediaAsset(
+            key = "curated_fitness_studio",
+            title = "Minimalist Daylight Loft",
+            category = "Modern Interiors",
+            photographerCredit = "EVOKIN Interiors Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#2A3631",
+            secondaryHex = "#627C71",
+            accentHex = "#DAE5DF"
+        ),
+
+        // 7. Creative Studio
+        CuratedMediaAsset(
             key = "curated_art_gallery",
             title = "Sculpture Gallery Light",
-            category = "Art",
-            photographerCredit = "FameGram Fine Art Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            category = "Creative Studio",
+            photographerCredit = "EVOKIN Fine Art Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#232129",
             secondaryHex = "#645C75",
             accentHex = "#E4DCEF"
         ),
         CuratedMediaAsset(
             key = "curated_art_canvas",
-            title = "Warm Ochre Abstract Canvas",
-            category = "Art",
-            photographerCredit = "FameGram Fine Art Archive",
-            licenseNote = "Original Vector/Editorial Backdrop",
+            title = "Warm Ochre Studio Canvas",
+            category = "Creative Studio",
+            photographerCredit = "EVOKIN Fine Art Archive",
+            licenseNote = "Original Editorial Backdrop",
             primaryHex = "#5A3321",
             secondaryHex = "#BA6E3E",
             accentHex = "#F2D0A4"
+        ),
+        CuratedMediaAsset(
+            key = "curated_tech_synth",
+            title = "Analog Audio Workstation",
+            category = "Creative Studio",
+            photographerCredit = "EVOKIN Studio Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#141A24",
+            secondaryHex = "#2D3B55",
+            accentHex = "#7FA6D6"
+        ),
+
+        // 8. Sunset & Atmosphere
+        CuratedMediaAsset(
+            key = "curated_sunset_dunes",
+            title = "Coastal Dune Twilight",
+            category = "Sunset & Atmosphere",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "Licensed In-App Editorial Photo",
+            primaryHex = "#2E1C28",
+            secondaryHex = "#B85C3A",
+            accentHex = "#F8CF58",
+            drawableRes = R.drawable.img_preset_sunset_atmosphere
+        ),
+        CuratedMediaAsset(
+            key = "curated_arch_courtyard",
+            title = "Terracotta Dusk Arches",
+            category = "Sunset & Atmosphere",
+            photographerCredit = "EVOKIN Atmosphere Archive",
+            licenseNote = "Original Editorial Backdrop",
+            primaryHex = "#6B3A2C",
+            secondaryHex = "#B5654B",
+            accentHex = "#F2D5B8"
         )
     )
 

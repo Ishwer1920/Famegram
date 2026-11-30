@@ -73,22 +73,37 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.SwitchAccount
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
 import com.example.engine.MilestoneAndTaskCatalog
+import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
+import com.example.ui.components.AnimatedCompactCounterText
+import com.example.ui.components.AnimatedHorizontalMetricBar
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.MediaArtwork
+import com.example.ui.components.MiniSparkline
+import com.example.ui.components.StatisticsMath
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.BrandApertureMagenta
+import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandRoyalPurple
+import com.example.ui.theme.BrandStarGold
+import com.example.ui.theme.BrandSunsetCoral
 import com.example.ui.theme.PremiumLuxuryGradient
 import com.example.ui.theme.profileThemeGradient
 
@@ -110,10 +125,15 @@ fun ProfileScreen(
     onDeletePost: (CreatorPost) -> Unit = {},
     onOpenGoLive: () -> Unit = {},
     onOpenWallet: () -> Unit = {},
-    onPromotePost: (CreatorPost) -> Unit = {}
+    onPromotePost: (CreatorPost) -> Unit = {},
+    creatorProfiles: List<CreatorProfileSlot> = emptyList(),
+    onSwitchProfile: (String) -> Unit = {},
+    onOpenManageProfiles: () -> Unit = {},
+    onSwitchGoogleAccount: () -> Unit = {}
 ) {
     var selectedGridTab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Reels, 2=Tagged, 3=Saved
     var detailPost by remember { mutableStateOf<CreatorPost?>(null) }
+    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
 
     val currentMilestone = remember(profile.followerCount) {
         MilestoneAndTaskCatalog.currentMilestoneFor(profile.followerCount)
@@ -199,9 +219,11 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Surface(
+                                onClick = { showAccountSwitcherSheet = true },
                                 shape = RoundedCornerShape(50),
-                                color = Color(0x88141218),
-                                border = BorderStroke(1.dp, Color(0x33FFFFFF))
+                                color = Color(0x9912111D),
+                                border = BorderStroke(1.dp, Color(0x42FFFFFF)),
+                                modifier = Modifier.testTag("profile_account_switcher_pill")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -216,6 +238,28 @@ fun ProfileScreen(
                                     if (profile.verifiedBadge) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 15.dp)
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Switch Profile or Account",
+                                        tint = BrandStarGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    if (creatorProfiles.size > 1) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = BrandApertureMagenta
+                                        ) {
+                                            Text(
+                                                text = "${creatorProfiles.size}",
+                                                color = Color.White,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -412,7 +456,7 @@ fun ProfileScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // 4-Column Stats Strip (Followers • Following • Posts • Likes) matching mockup
+                // 4-Column Animated Stats Strip (Followers • Following • Posts • Likes)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -420,25 +464,25 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     ProfileStatCell(
-                        count = formatCompactCount(profile.followerCount),
+                        numericValue = profile.followerCount,
                         label = "Followers",
                         onClick = { onOpenFollowers(0) },
                         tag = "profile_followers_stat"
                     )
                     ProfileStatCell(
-                        count = formatCompactCount(profile.followingCount),
+                        numericValue = profile.followingCount,
                         label = "Following",
                         onClick = { onOpenFollowers(1) },
                         tag = "profile_following_stat"
                     )
                     ProfileStatCell(
-                        count = formatCompactCount(posts.size.toLong()),
+                        numericValue = posts.size.toLong(),
                         label = "Posts",
                         onClick = { selectedGridTab = 0 },
                         tag = "profile_posts_stat"
                     )
                     ProfileStatCell(
-                        count = formatCompactCount(profile.totalLikes),
+                        numericValue = profile.totalLikes,
                         label = "Likes",
                         onClick = onOpenDashboard,
                         tag = "profile_likes_stat"
@@ -514,31 +558,94 @@ fun ProfileScreen(
                     }
                 }
 
-                // Next Milestone Progress Strip
+                // Quick Interactive Creator Insights Sparkline Card (Phase 4)
+                Spacer(modifier = Modifier.height(12.dp))
+                val engRate = remember(profile.totalLikes, profile.followerCount, posts) {
+                    val interactions = profile.totalLikes + posts.sumOf { it.commentsCount + it.sharesCount }
+                    StatisticsMath.computeEngagementRatePct(interactions, profile.followerCount.coerceAtLeast(1L))
+                }
+                val sparkSamples = remember(profile.followerCount, posts) {
+                    val base = profile.followerCount.coerceAtLeast(10L)
+                    val fromPosts = posts.takeLast(6).map { (it.likesCount + it.viewsCount / 10L).coerceAtLeast(1L) }
+                    if (fromPosts.size >= 3) fromPosts else listOf(base / 4L, base / 3L, base / 2L, (base * 3L) / 4L, base)
+                }
+                Surface(
+                    onClick = onOpenDashboard,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, BrandSunsetCoral.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("profile_quick_insights_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Creator Pulse • Analytics",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandSunsetCoral,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${"%.1f".format(engRate)}% engagement • ${formatCompactCount(posts.sumOf { it.viewsCount })} views",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        MiniSparkline(
+                            points = sparkSamples,
+                            lineColor = BrandStarGold,
+                            modifier = Modifier
+                                .width(78.dp)
+                                .height(30.dp)
+                        )
+                    }
+                }
+
+                // Animated Next Milestone Progress Card
                 if (nextMilestone != null) {
+                    val milestoneRatio = StatisticsMath.computeMilestoneRatio(
+                        current = profile.followerCount,
+                        target = nextMilestone.requiredFollowers
+                    )
+                    val remainingFollowers = (nextMilestone.requiredFollowers - profile.followerCount).coerceAtLeast(0L)
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, BrandCopper.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenDashboard)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Next Milestone: ${nextMilestone.title}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                            AnimatedHorizontalMetricBar(
+                                label = "Next Milestone: ${nextMilestone.title}",
+                                progress = milestoneRatio,
+                                valueText = "${(milestoneRatio * 100).toInt()}%",
+                                barColor = BrandCopper,
+                                secondaryColor = BrandGold,
+                                barHeight = 7.dp
                             )
                             Text(
-                                text = "${formatCompactCount(profile.followerCount)} / ${formatCompactCount(nextMilestone.requiredFollowers)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = BrandAmber,
-                                fontWeight = FontWeight.Bold
+                                text = "${formatCompactCount(profile.followerCount)} / ${formatCompactCount(nextMilestone.requiredFollowers)} followers • ${formatCompactCount(remainingFollowers)} to go (+${formatCompactCount(nextMilestone.rewardCoins)} coins)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -873,6 +980,193 @@ fun ProfileScreen(
             }
         }
     }
+
+    // Instagram-Style Quick Account & Multi-Profile Switcher Bottom Sheet (Phase 3)
+    if (showAccountSwitcherSheet) {
+        val activeTier = remember(profile) { QuotaAndLoyaltyEngine.resolveActiveTier(profile) }
+        val maxProfiles = remember(activeTier) { QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier) }
+        val effectiveSlots = remember(creatorProfiles, profile) {
+            if (creatorProfiles.isEmpty()) {
+                listOf(
+                    CreatorProfileSlot(
+                        id = profile.activeProfileId.ifBlank { "primary" },
+                        userId = profile.userId,
+                        username = profile.username,
+                        displayName = profile.displayName,
+                        bio = profile.bio,
+                        category = profile.category,
+                        avatarPreset = profile.avatarPreset,
+                        followerCount = profile.followerCount,
+                        coins = profile.coins,
+                        isPrimary = true
+                    )
+                )
+            } else {
+                creatorProfiles
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showAccountSwitcherSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .testTag("profile_quick_switcher_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Switch Creator Profile",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "${effectiveSlots.size} of $maxProfiles profiles • ${activeTier.displayName} Plan",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = BrandApertureMagenta.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = activeTier.badgeLabel,
+                            color = BrandStarGold,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                effectiveSlots.forEach { slot ->
+                    val isActive = slot.id == profile.activeProfileId.ifBlank { "primary" }
+                    Surface(
+                        onClick = {
+                            showAccountSwitcherSheet = false
+                            if (!isActive) onSwitchProfile(slot.id)
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isActive) BrandApertureMagenta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) BrandSunsetCoral else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_switch_slot_${slot.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CreatorAvatar(
+                                initials = slot.displayName.take(2).ifBlank { "FG" },
+                                mediaKey = slot.avatarPreset.ifBlank { "preset_studio" },
+                                size = 46.dp,
+                                showStoryRing = isActive
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = slot.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "@${slot.username} • ${formatCompactCount(slot.followerCount)} followers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isActive) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Active Profile",
+                                    tint = BrandEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = "Switch",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = BrandSunsetCoral,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            showAccountSwitcherSheet = false
+                            onOpenManageProfiles()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandSunsetCoral),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("quick_switcher_manage_profiles_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (effectiveSlots.size < maxProfiles) Icons.Default.Add else Icons.Default.ManageAccounts,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (effectiveSlots.size < maxProfiles) "Add / Manage" else "Manage Profiles",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showAccountSwitcherSheet = false
+                            onSwitchGoogleAccount()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("quick_switcher_google_account_btn")
+                    ) {
+                        Icon(Icons.Default.SwitchAccount, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Switch Gmail", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -907,7 +1201,7 @@ private fun PostMiniMetric(label: String, value: String) {
 
 @Composable
 private fun ProfileStatCell(
-    count: String,
+    numericValue: Long,
     label: String,
     onClick: () -> Unit,
     tag: String
@@ -920,8 +1214,8 @@ private fun ProfileStatCell(
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag(tag)
     ) {
-        Text(
-            text = count,
+        AnimatedCompactCounterText(
+            targetValue = numericValue,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.ExtraBold
         )

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.famegram.vkqmxz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "5.0.0"
+    versionCode = 7
+    versionName = "5.3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -1,21 +1,25 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# FameGram Production ProGuard / R8 Keep Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve Firestore data models used by DocumentSnapshot.toObject() / Firestore serialization
+-keep class com.example.model.** { *; }
+-keepclassmembers class com.example.model.** { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Kotlin metadata and annotations for reflection-based Firestore & serialization consumers
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Firebase & Google Play Services / Play Billing / Credential Manager
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**
+-keep class com.android.billingclient.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# AndroidX WorkManager workers instantiated by reflection
+-keep class com.example.notifications.WorldSyncWorker { *; }
+-keep class com.example.notifications.FameGramMessagingService { *; }
+
+# AndroidX Media3 / CameraX
+-keep class androidx.media3.** { *; }
+-keep class androidx.camera.** { *; }

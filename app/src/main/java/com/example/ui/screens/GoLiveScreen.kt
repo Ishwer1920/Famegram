@@ -87,6 +87,7 @@ import com.example.engine.LiveQuickReaction
 import com.example.model.DirectoryPersona
 import com.example.model.LiveChatMessage
 import com.example.model.PlayerProfile
+import com.example.ui.components.AnimatedCompactCounterText
 import com.example.ui.components.CameraOffAvatarCanvas
 import com.example.ui.components.CameraXLivePreview
 import com.example.ui.components.GlassCircleButton
@@ -94,6 +95,7 @@ import com.example.ui.components.GlassMetricPill
 import com.example.ui.components.GlassPillSurface
 import com.example.ui.components.LiveBadgePill
 import com.example.ui.components.MediaArtwork
+import com.example.ui.components.MiniSparkline
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCopperSoft
@@ -192,6 +194,7 @@ fun GoLiveScreen(
         ActiveLiveStudioScreen(
             profile = profile,
             liveState = liveState,
+            hasCameraPerm = hasCameraPerm,
             chatMessages = chatMessages,
             onToggleCamera = onToggleCamera,
             onToggleMic = onToggleMic,
@@ -441,6 +444,7 @@ private fun PreLiveSetupScreen(
 private fun ActiveLiveStudioScreen(
     profile: PlayerProfile,
     liveState: ActiveLiveUiState,
+    hasCameraPerm: Boolean,
     chatMessages: List<LiveChatMessage>,
     onToggleCamera: () -> Unit,
     onToggleMic: () -> Unit,
@@ -459,12 +463,18 @@ private fun ActiveLiveStudioScreen(
     var showGuestSheet by remember { mutableStateOf(false) }
     var showTransportInfo by remember { mutableStateOf(false) }
     var moderationTarget by remember { mutableStateOf<LiveChatMessage?>(null) }
+    var viewerHistory by remember(liveState.sessionId) { mutableStateOf(listOf(liveState.simulatedViewerCount)) }
+    LaunchedEffect(liveState.simulatedViewerCount) {
+        if (viewerHistory.lastOrNull() != liveState.simulatedViewerCount) {
+            viewerHistory = (viewerHistory + liveState.simulatedViewerCount).takeLast(24)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0D))) {
         // Main stage: either single full-screen host CameraX OR 2x3 multi-guest stage matching reference UI
         if (liveState.activeGuests.isEmpty()) {
             CameraXLivePreview(
-                cameraEnabled = liveState.cameraEnabled,
+                cameraEnabled = liveState.cameraEnabled && hasCameraPerm,
                 useFrontCamera = liveState.useFrontCamera,
                 avatarMediaKey = profile.avatarPreset,
                 displayName = profile.displayName,
@@ -491,7 +501,7 @@ private fun ActiveLiveStudioScreen(
                                 .background(Color(0xFF181820))
                         ) {
                             CameraXLivePreview(
-                                cameraEnabled = liveState.cameraEnabled,
+                                cameraEnabled = liveState.cameraEnabled && hasCameraPerm,
                                 useFrontCamera = liveState.useFrontCamera,
                                 avatarMediaKey = profile.avatarPreset,
                                 displayName = profile.displayName,
@@ -597,10 +607,12 @@ private fun ActiveLiveStudioScreen(
                             color = Color(0xFF9EE7B8),
                             fontSize = 11.sp
                         )
-                        Text(
-                            text = "• ${formatCompactCount(liveState.simulatedViewerCount)} sim",
+                        AnimatedCompactCounterText(
+                            targetValue = liveState.simulatedViewerCount,
+                            prefix = "• ",
+                            suffix = " sim",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = BrandAmber,
-                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.testTag("live_simulated_viewer_count")
                         )
@@ -673,6 +685,15 @@ private fun ActiveLiveStudioScreen(
                         color = Color.White,
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (viewerHistory.size >= 2) {
+                        MiniSparkline(
+                            points = viewerHistory,
+                            lineColor = BrandAmber,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                        )
+                    }
                     Text(
                         text = liveState.transportNotice,
                         color = Color(0xFFDAD7E3),

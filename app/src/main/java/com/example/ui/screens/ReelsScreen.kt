@@ -67,7 +67,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import android.content.Intent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +122,7 @@ fun ReelsScreen(
     onNotInterested: (String) -> Unit = {},
     activePromotedPostIds: Set<String> = emptySet()
 ) {
+    val context = LocalContext.current
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentOwnReelId by remember { mutableStateOf<String?>(null) }
     var activeCommentCuratedReel by remember { mutableStateOf<CuratedVideoReel?>(null) }
@@ -254,7 +257,18 @@ fun ReelsScreen(
                                 activeCommentCuratedReel = curated
                                 commentDraft = ""
                             },
-                            onShare = { onReportContent("share_${curated.id}", "Shared") },
+                            onShare = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Watch @${curated.creatorHandle}'s Reel on FameGram: \"${curated.caption}\""
+                                    )
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Reel"))
+                                }
+                            },
                             onSave = { onToggleSaveDirectory(curated.id) },
                             onReport = { onReportContent(curated.id, "Inappropriate Reel") },
                             onCreatorClick = { persona?.let(onOpenPersonaProfile) },

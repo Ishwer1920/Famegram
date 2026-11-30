@@ -5,15 +5,19 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="sharedpref" path="famegram_guest_session_v1.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.auth.api.Store.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.appcheck.store.xml" />
+        <exclude domain="sharedpref" path="com.google.android.gms.appid.xml" />
+        <exclude domain="sharedpref" path="FirebaseAppHeartBeat.xml" />
+        <exclude domain="sharedpref" path="FirebaseAppHeartBeatGlobal.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="famegram_guest_session_v1.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.auth.api.Store.xml" />
+        <exclude domain="sharedpref" path="com.google.firebase.appcheck.store.xml" />
+        <exclude domain="sharedpref" path="com.google.android.gms.appid.xml" />
+        <exclude domain="sharedpref" path="FirebaseAppHeartBeat.xml" />
+        <exclude domain="sharedpref" path="FirebaseAppHeartBeatGlobal.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

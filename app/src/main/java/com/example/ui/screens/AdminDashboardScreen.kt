@@ -87,10 +87,16 @@ import com.example.model.FeatureAvailabilityState
 import com.example.model.GlobalAdminConfig
 import com.example.model.NotificationDeliveryDiagnostic
 import com.example.model.NotificationPriorityLevel
+import com.example.ui.components.AnimatedHorizontalMetricBar
+import com.example.ui.components.AnimatedStackedDonutChart
+import com.example.ui.components.AnimatedStatKpiCard
+import com.example.ui.components.DonutChartSegment
+import com.example.ui.components.StatisticsMath
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandViolet
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -124,6 +130,7 @@ fun AdminDashboardScreen(
     onUpdateEconomyConfig: (Long, Long, Long, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onInviteTeamMember: (String, String, AdminRolePreset, String, List<String>) -> Unit = { _, _, _, _, _ -> },
     onRevokeTeamMember: (String, String) -> Unit = { _, _ -> },
+    onReactivateTeamMember: (String, String) -> Unit = { _, _ -> },
     onSendAnnouncement: (String, String, String, NotificationPriorityLevel, AnnouncementAudienceTarget, String, String, Long) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onToggleSuspendUser: (String, Boolean, String) -> Unit,
     onOverrideSubscription: (String, String, Boolean, String) -> Unit
@@ -132,6 +139,7 @@ fun AdminDashboardScreen(
     var userSearchQuery by remember { mutableStateOf("") }
     var editingFeature by remember { mutableStateOf<AppFeatureKey?>(null) }
     var overrideUser by remember { mutableStateOf<AdminUserSummary?>(null) }
+    var editingTeamMember by remember { mutableStateOf<AdminTeamMember?>(null) }
 
     LaunchedEffect(Unit) {
         onRefreshUsers()
@@ -146,12 +154,19 @@ fun AdminDashboardScreen(
         TopAppBar(
             title = {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(20.dp))
-                        Text("FameGram Admin", fontWeight = FontWeight.ExtraBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.img_launcher_mark),
+                            contentDescription = "FameGram Admin",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .background(com.example.ui.theme.BrandObsidianInk, androidx.compose.foundation.shape.CircleShape)
+                        )
+                        Text("EVOKIN • Admin", fontWeight = FontWeight.ExtraBold)
                     }
                     Text(
-                        text = "Session expires $sessionExpiryText • Zero-Trust Audited",
+                        text = "CEO Command Center • Expires $sessionExpiryText",
                         style = MaterialTheme.typography.labelSmall,
                         color = BrandEmerald
                     )
@@ -246,8 +261,21 @@ fun AdminDashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AdminStatTile("Tracked Users", users.size.toString(), BrandAmber, Modifier.weight(1f))
-                            AdminStatTile("Paid Plans", paidCount.toString(), BrandEmerald, Modifier.weight(1f))
+                            AnimatedStatKpiCard(
+                                label = "Tracked Users",
+                                numericValue = users.size.toLong(),
+                                icon = Icons.Default.Groups,
+                                accentColor = BrandAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AnimatedStatKpiCard(
+                                label = "Paid Plans",
+                                numericValue = paidCount.toLong(),
+                                icon = Icons.Default.MonetizationOn,
+                                accentColor = BrandEmerald,
+                                deltaBadge = if (users.isNotEmpty()) "${((paidCount * 100) / users.size)}%" else "0%",
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                     item {
@@ -255,8 +283,21 @@ fun AdminDashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AdminStatTile("Gated Features", "$disabledFeatures / ${AppFeatureKey.entries.size}", BrandViolet, Modifier.weight(1f))
-                            AdminStatTile("Suspended", suspendedCount.toString(), BrandCoral, Modifier.weight(1f))
+                            AnimatedStatKpiCard(
+                                label = "Gated Features",
+                                valueText = "$disabledFeatures / ${AppFeatureKey.entries.size}",
+                                icon = Icons.Default.Construction,
+                                accentColor = BrandViolet,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AnimatedStatKpiCard(
+                                label = "Suspended",
+                                numericValue = suspendedCount.toLong(),
+                                icon = Icons.Default.Block,
+                                accentColor = BrandCoral,
+                                deltaPositive = suspendedCount == 0,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                     item {
@@ -264,8 +305,100 @@ fun AdminDashboardScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AdminStatTile("Live Viewer Cap", formatCompactCount(config.defaultLiveViewerCap), BrandCopper, Modifier.weight(1f))
-                            AdminStatTile("Audit Logs", auditLogs.size.toString(), BrandEmerald, Modifier.weight(1f))
+                            AnimatedStatKpiCard(
+                                label = "Live Viewer Cap",
+                                numericValue = config.defaultLiveViewerCap,
+                                icon = Icons.Default.Campaign,
+                                accentColor = BrandCopper,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AnimatedStatKpiCard(
+                                label = "Audit Logs",
+                                numericValue = auditLogs.size.toLong(),
+                                icon = Icons.Default.NotificationsActive,
+                                accentColor = BrandEmerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    item {
+                        val freeActiveCount = users.count { !it.isPremium && !it.suspended }.toLong()
+                        val premiumActiveCount = users.count { it.isPremium && !it.suspended }.toLong()
+                        val suspendedUsersCount = suspendedCount.toLong()
+                        val accountSegments = remember(freeActiveCount, premiumActiveCount, suspendedUsersCount) {
+                            listOf(
+                                DonutChartSegment("Free Active", freeActiveCount, BrandCopper),
+                                DonutChartSegment("Premium Active", premiumActiveCount, BrandEmerald),
+                                DonutChartSegment("Suspended", suspendedUsersCount, BrandCoral)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Account & Subscription Distribution",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                AnimatedStackedDonutChart(
+                                    segments = accountSegments,
+                                    centerValueText = users.size.toString(),
+                                    centerLabel = "Users",
+                                    ringSize = 132.dp,
+                                    strokeWidth = 15.dp
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        val totalFeatures = AppFeatureKey.entries.size.coerceAtLeast(1)
+                        val enabledFeatures = (totalFeatures - disabledFeatures).coerceAtLeast(0)
+                        val featureHealthRatio = enabledFeatures.toFloat() / totalFeatures.toFloat()
+                        val sentDiagnostics = notificationDiagnostics.count {
+                            it.stage.equals("FCM_ACCEPTED", ignoreCase = true) ||
+                                it.stage.equals("DISPLAYED", ignoreCase = true) ||
+                                it.stage.equals("OPENED", ignoreCase = true) ||
+                                it.fcmSuccessCount > 0L
+                        }
+                        val deliveryRate = StatisticsMath.computeDeliverySuccessRatePct(
+                            sentCount = sentDiagnostics,
+                            totalCount = notificationDiagnostics.size
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Platform Operations & Delivery Health",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                AnimatedHorizontalMetricBar(
+                                    label = "Active Features ($enabledFeatures/$totalFeatures)",
+                                    progress = featureHealthRatio,
+                                    valueText = "${(featureHealthRatio * 100).toInt()}%",
+                                    barColor = BrandEmerald,
+                                    secondaryColor = BrandGold
+                                )
+                                AnimatedHorizontalMetricBar(
+                                    label = if (notificationDiagnostics.isEmpty()) "Notification Delivery (No samples yet)" else "Notification Delivery ($sentDiagnostics/${notificationDiagnostics.size})",
+                                    progress = deliveryRate,
+                                    valueText = "${(deliveryRate * 100).toInt()}%",
+                                    barColor = BrandCopper,
+                                    secondaryColor = BrandAmber
+                                )
+                            }
                         }
                     }
                 }
@@ -705,23 +838,52 @@ fun AdminDashboardScreen(
                 var selectedPreset by remember { mutableStateOf(AdminRolePreset.CONTENT_MANAGER) }
                 var customRoleName by remember { mutableStateOf("") }
                 var selectedPerms by remember(selectedPreset) { mutableStateOf(selectedPreset.defaultPermissions) }
+                var teamFilter by remember { mutableStateOf("ALL") } // ALL, ACTIVE, REVOKED
+
+                val activeStaffCount = remember(teamMembers) { teamMembers.count { it.status != "REVOKED" } }
+                val revokedStaffCount = remember(teamMembers) { teamMembers.count { it.status == "REVOKED" } }
+                val filteredTeam = remember(teamMembers, teamFilter) {
+                    when (teamFilter) {
+                        "ACTIVE" -> teamMembers.filter { it.status != "REVOKED" }
+                        "REVOKED" -> teamMembers.filter { it.status == "REVOKED" }
+                        else -> teamMembers
+                    }
+                }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Team RBAC Summary KPI Row
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AdminStatTile("Total Staff", "${teamMembers.size}", BrandGold, Modifier.weight(1f))
+                            AdminStatTile("Active", "$activeStaffCount", BrandEmerald, Modifier.weight(1f))
+                            AdminStatTile("Revoked", "$revokedStaffCount", BrandCoral, Modifier.weight(1f))
+                        }
+                    }
+
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.25f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Default.PersonAdd, contentDescription = null, tint = BrandAmber)
-                                    Text("Invite & Manage Admin Team (RBAC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("Invite & Assign Admin Team (RBAC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 }
+                                Text(
+                                    text = selectedPreset.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 OutlinedTextField(
                                     value = emailInput,
                                     onValueChange = { emailInput = it.take(120) },
@@ -794,36 +956,108 @@ fun AdminDashboardScreen(
                     }
 
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.Groups, contentDescription = null, tint = BrandEmerald)
-                            Text("Active Team Directory (${teamMembers.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = BrandEmerald)
+                                Text("Team Directory (${filteredTeam.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("ALL", "ACTIVE", "REVOKED").forEach { statusOpt ->
+                                    FilterChip(
+                                        selected = teamFilter == statusOpt,
+                                        onClick = { teamFilter = statusOpt },
+                                        label = { Text(statusOpt, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    items(teamMembers, key = { it.id.ifBlank { it.email } }) { member ->
+                    items(filteredTeam, key = { it.id.ifBlank { it.email } }) { member ->
+                        val isRevoked = member.status == "REVOKED"
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = if (member.status == "REVOKED") BorderStroke(1.dp, BrandCoral.copy(alpha = 0.5f)) else null,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isRevoked) BrandCoral.copy(alpha = 0.5f) else BrandEmerald.copy(alpha = 0.25f)
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("${member.displayName} • ${member.roleTitle}", fontWeight = FontWeight.Bold)
-                                    Text(member.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(
-                                        "${member.status} • ${member.permissions.size} permissions",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (member.status == "ACTIVE") BrandEmerald else BrandCoral
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${member.displayName} • ${member.roleTitle}", fontWeight = FontWeight.Bold)
+                                        Text(member.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "${member.status} • ${member.permissions.size} permissions",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (!isRevoked) BrandEmerald else BrandCoral,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            onClick = { editingTeamMember = member },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Edit")
+                                        }
+                                        if (!isRevoked) {
+                                            OutlinedButton(
+                                                onClick = { onRevokeTeamMember(member.id, member.email) },
+                                                border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.6f)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Revoke", color = BrandCoral)
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { onReactivateTeamMember(member.id, member.email) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Restore", color = Color.White)
+                                            }
+                                        }
+                                    }
                                 }
-                                if (member.status != "REVOKED") {
-                                    OutlinedButton(onClick = { onRevokeTeamMember(member.id, member.email) }) {
-                                        Text("Revoke", color = BrandCoral)
+                                if (member.permissions.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        member.permissions.take(6).forEach { perm ->
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = BrandViolet.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = perm,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = BrandViolet,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (member.permissions.size > 6) {
+                                            Text(
+                                                text = "+${member.permissions.size - 6} more",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -863,6 +1097,42 @@ fun AdminDashboardScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Text("Quick Broadcast Templates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            titleInput = "New Creator Studio Drop"
+                                            bodyInput = "EVOKIN STUDIOS just shipped upgraded analytics, quick profile switching, and fresh visual polish!"
+                                            selectedCategory = "NEW_FEATURE"
+                                            selectedPriority = NotificationPriorityLevel.IMPORTANT
+                                            deepLink = "dashboard"
+                                        },
+                                        label = { Text("Feature Drop", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            titleInput = "Creator Spotlight Weekend"
+                                            bodyInput = "Double coin rewards on Reels & Live streams this weekend across all FameGram communities!"
+                                            selectedCategory = "ADMIN_ANNOUNCEMENT"
+                                            selectedPriority = NotificationPriorityLevel.NORMAL
+                                            deepLink = "communities"
+                                        },
+                                        label = { Text("Creator Event", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            titleInput = "Scheduled Maintenance Notice"
+                                            bodyInput = "Brief cloud optimization underway. Your creator profile and coins remain 100% safe."
+                                            selectedCategory = "MAINTENANCE"
+                                            selectedPriority = NotificationPriorityLevel.URGENT
+                                            deepLink = "notifications"
+                                        },
+                                        label = { Text("Maintenance", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = titleInput,
                                     onValueChange = { titleInput = it.take(100) },
@@ -872,11 +1142,43 @@ fun AdminDashboardScreen(
                                 )
                                 OutlinedTextField(
                                     value = bodyInput,
-                                    onValueChange = { bodyInput = it.take(300) },
+                                    onValueChange = { bodyInput = it.take(240) },
                                     label = { Text("Message Body") },
                                     maxLines = 4,
                                     modifier = Modifier.fillMaxWidth().testTag("admin_ann_body_input")
                                 )
+                                if (titleInput.isNotBlank() || bodyInput.isNotBlank()) {
+                                    val previewAccent = when (selectedPriority) {
+                                        NotificationPriorityLevel.URGENT -> BrandCoral
+                                        NotificationPriorityLevel.IMPORTANT -> BrandGold
+                                        NotificationPriorityLevel.NORMAL -> BrandViolet
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = previewAccent.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, previewAccent.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = "LIVE IN-APP BANNER PREVIEW • ${selectedPriority.label.uppercase()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = previewAccent,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                            Text(
+                                                text = titleInput.ifBlank { "Announcement Title" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = bodyInput.ifBlank { "Your announcement message preview appears here." },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                                 Text("Priority Level", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     NotificationPriorityLevel.entries.forEach { lvl ->
@@ -1227,6 +1529,78 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { overrideUser = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Edit Existing Team Member Role & Granular Permissions Dialog (Phase 5)
+    editingTeamMember?.let { member ->
+        var editPreset by remember(member.id) { mutableStateOf(AdminRolePreset.fromId(member.roleId)) }
+        var editCustomRole by remember(member.id) {
+            mutableStateOf(if (member.customRole) member.roleTitle else "")
+        }
+        var editPerms by remember(member.id) {
+            mutableStateOf(member.permissions.toSet().ifEmpty { editPreset.defaultPermissions })
+        }
+
+        AlertDialog(
+            onDismissRequest = { editingTeamMember = null },
+            title = { Text("Edit Role • ${member.displayName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(member.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AdminRolePreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = editPreset == preset,
+                                onClick = {
+                                    editPreset = preset
+                                    editPerms = preset.defaultPermissions
+                                },
+                                label = { Text(preset.title, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = editCustomRole,
+                        onValueChange = { editCustomRole = it.take(40) },
+                        label = { Text("Custom Role Title (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Permissions (${editPerms.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        AdminRolePreset.ALL_PERMISSIONS.forEach { (permKey, permLabel) ->
+                            val enabled = permKey in editPerms
+                            FilterChip(
+                                selected = enabled,
+                                onClick = {
+                                    editPerms = if (enabled) editPerms - permKey else editPerms + permKey
+                                },
+                                label = { Text(permLabel, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onInviteTeamMember(
+                            member.email,
+                            member.displayName,
+                            editPreset,
+                            editCustomRole,
+                            editPerms.toList()
+                        )
+                        editingTeamMember = null
+                    }
+                ) {
+                    Text("Save Role")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTeamMember = null }) { Text("Cancel") }
             }
         )
     }

@@ -323,11 +323,12 @@ fun NotificationSettingsScreen(
                                 Icon(Icons.Default.Bedtime, contentDescription = null, tint = BrandViolet)
                                 Column {
                                     Text("Quiet Hours", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    val activeTz = preferences.timezoneId.ifBlank { java.util.TimeZone.getDefault().id }
                                     Text(
                                         text = if (preferences.quietHoursEnabled) {
-                                            "Muted ${formatHourLabel(preferences.quietHoursStartHour)} – ${formatHourLabel(preferences.quietHoursEndHour)}"
+                                            "Muted ${formatHourLabel(preferences.quietHoursStartHour)} – ${formatHourLabel(preferences.quietHoursEndHour)} ($activeTz)"
                                         } else {
-                                            "Pause non-urgent alerts overnight while you sleep"
+                                            "Pause non-urgent alerts overnight while you sleep ($activeTz)"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant

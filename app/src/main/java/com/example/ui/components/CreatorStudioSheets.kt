@@ -80,15 +80,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.core.parseColorHex
 import com.example.engine.DemoCommunityAccount
 import com.example.engine.DemoCommunityAccounts
-import com.example.engine.MediaAssetItem
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.StoryCanvasLayout
 import com.example.engine.StoryCountdownEngine
 import com.example.engine.StoryPollEngine
 import com.example.engine.StoryTextOverlayItem
+import com.example.model.CuratedMediaAsset
 import com.example.model.SimulatedFollower
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
@@ -96,6 +95,7 @@ import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandViolet
+import com.example.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -106,14 +106,14 @@ import kotlin.math.roundToInt
 @Composable
 fun CuratedMediaPickerSheet(
     currentMediaKey: String,
-    onSelectAsset: (MediaAssetItem) -> Unit,
+    onSelectAsset: (CuratedMediaAsset) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("All") }
-    var previewAsset by remember { mutableStateOf<MediaAssetItem?>(null) }
+    var previewAsset by remember { mutableStateOf<CuratedMediaAsset?>(null) }
 
     val filteredAssets = remember(selectedCategory) {
-        MediaLibraryCatalog.filterByCategory(selectedCategory)
+        MediaLibraryCatalog.byCategory(selectedCategory)
     }
 
     ModalBottomSheet(
@@ -173,8 +173,8 @@ fun CuratedMediaPickerSheet(
                     .fillMaxWidth()
                     .height(380.dp)
             ) {
-                items(filteredAssets, key = { it.id }) { asset ->
-                    val isApplied = asset.id == currentMediaKey
+                items(filteredAssets, key = { it.key }) { asset ->
+                    val isApplied = asset.key == currentMediaKey
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(
@@ -186,11 +186,11 @@ fun CuratedMediaPickerSheet(
                             .aspectRatio(0.88f)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { previewAsset = asset }
-                            .testTag("preset_tile_${asset.id}")
+                            .testTag("preset_tile_${asset.key}")
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             MediaArtwork(
-                                mediaKey = asset.id,
+                                mediaKey = asset.key,
                                 contentDescription = asset.title,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -298,7 +298,7 @@ fun CuratedMediaPickerSheet(
                             .clip(RoundedCornerShape(18.dp))
                     ) {
                         MediaArtwork(
-                            mediaKey = asset.id,
+                            mediaKey = asset.key,
                             contentDescription = asset.title,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1118,7 +1118,7 @@ fun StoryTextOverlayChip(
     isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val textColor = remember(item.colorHex) { parseColorHex(item.colorHex) }
+    val textColor = remember(item.colorHex) { parseHexColor(item.colorHex, Color.White) }
     val bgColor = when (item.bgStyle.uppercase()) {
         "NONE" -> Color.Transparent
         "SOLID" -> Color(0xEE111118)

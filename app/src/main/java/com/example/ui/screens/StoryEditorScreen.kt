@@ -94,7 +94,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.core.parseColorHex
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.StoryCanvasCodec
@@ -115,6 +114,7 @@ import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
+import com.example.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.TimeZone
@@ -179,6 +179,8 @@ fun StoryEditorScreen(
     var musicTrack by remember { mutableStateOf("") }
     var showTrendingMusicSuggestions by remember { mutableStateOf(false) }
     var keepOriginalAudio by remember { mutableStateOf(true) }
+    var previewVideoMuted by remember { mutableStateOf(false) }
+    var previewVideoVolume by remember { mutableFloatStateOf(1f) }
     var previewMusicPlaying by remember { mutableStateOf(false) }
     var previewMusicMuted by remember { mutableStateOf(false) }
 
@@ -295,7 +297,10 @@ fun StoryEditorScreen(
                     StudioVideoPreviewPlayer(
                         videoUrl = videoUrl,
                         thumbnailMediaKey = resolvedMediaKey,
-                        defaultMuted = !keepOriginalAudio,
+                        isMuted = previewVideoMuted || !keepOriginalAudio,
+                        volume = previewVideoVolume,
+                        onToggleMute = { previewVideoMuted = !previewVideoMuted },
+                        onVolumeChange = { previewVideoVolume = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -884,7 +889,7 @@ fun StoryEditorScreen(
                                 val isSel = activeText.colorHex.equals(hex, ignoreCase = true)
                                 Surface(
                                     shape = CircleShape,
-                                    color = parseColorHex(hex),
+                                    color = parseHexColor(hex, Color.White),
                                     border = BorderStroke(if (isSel) 3.dp else 1.dp, if (isSel) BrandMagenta else MaterialTheme.colorScheme.outline),
                                     modifier = Modifier
                                         .size(34.dp)
@@ -1340,7 +1345,7 @@ fun StoryEditorScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(track.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text("${track.artist} • ${track.mood}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("${track.artist} • ${track.tag}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         if (isChosen) Icon(Icons.Default.Check, contentDescription = "Selected", tint = BrandMagenta)
                                     }
@@ -1420,7 +1425,7 @@ fun StoryEditorScreen(
     if (showPresetsSheet) {
         CuratedMediaPickerSheet(
             currentMediaKey = resolvedMediaKey,
-            onSelectAsset = { asset -> onSelectCuratedMedia(asset.id) },
+            onSelectAsset = { asset -> onSelectCuratedMedia(asset.key) },
             onDismiss = { showPresetsSheet = false }
         )
     }
@@ -1451,7 +1456,10 @@ fun StoryEditorScreen(
                     StudioVideoPreviewPlayer(
                         videoUrl = videoUrl,
                         thumbnailMediaKey = resolvedMediaKey,
-                        defaultMuted = !keepOriginalAudio,
+                        isMuted = previewVideoMuted || !keepOriginalAudio,
+                        volume = previewVideoVolume,
+                        onToggleMute = { previewVideoMuted = !previewVideoMuted },
+                        onVolumeChange = { previewVideoVolume = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

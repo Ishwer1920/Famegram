@@ -692,7 +692,7 @@ fun InteractiveStoryViewerScreen(
                                 Spacer(Modifier.width(6.dp))
                             }
                             AnimatedExactCounterText(
-                                value = currentSegment.viewsCount,
+                                targetValue = currentSegment.viewsCount,
                                 suffix = if (currentSegment.viewsCount == 1L) " view" else " views",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelLarge,
@@ -983,7 +983,7 @@ fun InteractiveStoryViewerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(Icons.Default.Visibility, contentDescription = "Total views", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                             AnimatedExactCounterText(
-                                value = currentSegment.viewsCount,
+                                targetValue = currentSegment.viewsCount,
                                 suffix = if (currentSegment.viewsCount == 1L) " view" else " views",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
@@ -993,7 +993,7 @@ fun InteractiveStoryViewerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(Icons.Filled.Favorite, contentDescription = "Total likes", tint = BrandCoral, modifier = Modifier.size(18.dp))
                             AnimatedExactCounterText(
-                                value = likesCount,
+                                targetValue = likesCount,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 showLiveDelta = true

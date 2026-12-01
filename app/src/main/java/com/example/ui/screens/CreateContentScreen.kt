@@ -217,6 +217,8 @@ fun CreateContentScreen(
     var selectedAudio by remember { mutableStateOf("") }
     var showTrendingAudio by remember { mutableStateOf(false) }
     var keepOriginalAudio by remember { mutableStateOf(true) }
+    var previewVideoMuted by remember { mutableStateOf(false) }
+    var previewVideoVolume by remember { mutableFloatStateOf(1f) }
     var previewAudioPlaying by remember { mutableStateOf(false) }
     var previewAudioMuted by remember { mutableStateOf(false) }
 
@@ -467,7 +469,10 @@ fun CreateContentScreen(
                                 StudioVideoPreviewPlayer(
                                     videoUrl = pickedVideoUri,
                                     thumbnailMediaKey = mediaKey,
-                                    defaultMuted = !keepOriginalAudio,
+                                    isMuted = previewVideoMuted || !keepOriginalAudio,
+                                    volume = previewVideoVolume,
+                                    onToggleMute = { previewVideoMuted = !previewVideoMuted },
+                                    onVolumeChange = { previewVideoVolume = it },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -1029,8 +1034,8 @@ fun CreateContentScreen(
         CuratedMediaPickerSheet(
             currentMediaKey = mediaKey,
             onSelectAsset = { asset ->
-                mediaKey = asset.id
-                mediaKeys = listOf(asset.id)
+                mediaKey = asset.key
+                mediaKeys = listOf(asset.key)
                 pickedVideoUri = ""
             },
             onDismiss = { showPresetsSheet = false }

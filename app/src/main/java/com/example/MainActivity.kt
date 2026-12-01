@@ -968,6 +968,7 @@ private fun AuthenticatedFameGramApp(
                                                 MainTab.CREATE -> CreateContentScreen(
                                                     initialTab = dest.createInitialTab,
                                                     profile = profile,
+                                                    followers = followers,
                                                     activeSponsorships = sponsorships,
                                                     isPublishing = isPublishing,
                                                     onPublishPostPayload = { payload ->
@@ -990,7 +991,11 @@ private fun AuthenticatedFameGramApp(
                                                             saturationAdj = payload.saturationAdj,
                                                             trimStartSec = payload.trimStartSec,
                                                             trimEndSec = payload.trimEndSec,
-                                                            scheduledForEpochMs = payload.scheduledForEpochMs
+                                                            scheduledForEpochMs = payload.scheduledForEpochMs,
+                                                            collaboratorHandle = payload.collaboratorHandle,
+                                                            collaboratorDisplayName = payload.collaboratorDisplayName,
+                                                            collaboratorAvatarHex = payload.collaboratorAvatarHex,
+                                                            keepOriginalAudio = payload.keepOriginalAudio
                                                         )
                                                     },
                                                     onPublishStoryPayload = { payload ->
@@ -1008,10 +1013,14 @@ private fun AuthenticatedFameGramApp(
                                                             questionPrompt = payload.questionPrompt,
                                                             countdownTitle = payload.countdownTitle,
                                                             countdownEpochMs = payload.countdownEpochMs,
+                                                            countdownTimezone = payload.countdownTimezone,
                                                             linkUrl = payload.linkUrl,
-                                                            audience = payload.audience
+                                                            audience = payload.audience,
+                                                            keepOriginalAudio = payload.keepOriginalAudio,
+                                                            canvasElementsJson = payload.canvasElementsJson
                                                         )
                                                     },
+                                                    onUpdateCloseFriends = { list -> viewModel.updateCloseFriends(list) },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenPremium = { navigateTo(AppDestination.Premium) },
                                                     onNavigateAfterPublish = {
@@ -1708,6 +1717,16 @@ private fun AuthenticatedFameGramApp(
                                                                         overlayText = s.overlayText,
                                                                         sticker = s.sticker,
                                                                         musicTrack = s.musicTrack,
+                                                                        location = s.location,
+                                                                        pollQuestion = s.pollQuestion,
+                                                                        pollOptions = s.pollOptions,
+                                                                        pollVotes = s.pollVotes,
+                                                                        pollVoterHandles = s.pollVoterHandles,
+                                                                        countdownTitle = s.countdownTitle,
+                                                                        countdownEpochMs = s.countdownEpochMs,
+                                                                        countdownTimezone = s.countdownTimezone,
+                                                                        audience = s.audience,
+                                                                        canvasElementsJson = s.canvasElementsJson,
                                                                         timeLabel = formatRelativeTime(s.createdAt),
                                                                         viewsCount = s.viewsCount,
                                                                         reactionsCount = s.reactionsCount,
@@ -1794,6 +1813,12 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onReportStory = { storyId, reason ->
                                                         viewModel.reportContent(storyId, reason)
+                                                    },
+                                                    onVoteStoryPoll = { storyId, optionIdx ->
+                                                        viewModel.voteOnStoryPoll(storyId, optionIdx)
+                                                    },
+                                                    onCountdownExpired = { storyId, title ->
+                                                        viewModel.notifyCountdownCompleted(storyId, title)
                                                     }
                                                 )
                                             }

@@ -337,6 +337,15 @@ object QuotaAndLoyaltyEngine {
     fun canCreateAdditionalProfile(existingProfileCount: Int, tier: SubscriptionTier): Boolean =
         existingProfileCount < maxProfilesForTier(tier)
 
+    fun maxCommunitiesForTier(tier: SubscriptionTier): Int = when (tier) {
+        SubscriptionTier.FREE -> 1
+        SubscriptionTier.BASIC -> 2
+        SubscriptionTier.PRO, SubscriptionTier.MAX -> Int.MAX_VALUE
+    }
+
+    fun canCreateAdditionalCommunity(existingOwnedCount: Int, tier: SubscriptionTier): Boolean =
+        existingOwnedCount < maxCommunitiesForTier(tier)
+
     fun discoveryBoostForProfile(profile: PlayerProfile, nowMillis: Long = System.currentTimeMillis()): Double =
         entitlementsFor(resolveActiveTier(profile, nowMillis)).discoveryBoostMultiplier
 

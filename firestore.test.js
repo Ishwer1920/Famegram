@@ -937,6 +937,66 @@ test("Stage 2 AI World: ai_characters is admin-write only with mandatory AI labe
   );
 });
 
+test("Priority 2: public_profiles search index & verificationApplications prevent spoofing", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+
+  // Alice can index her own public profile without email and without self-setting verifiedBadge=true
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(`${ALICE_UID}_primary`).set({
+      profileId: "primary",
+      ownerUserId: ALICE_UID,
+      username: "alice_creator",
+      usernameLower: "alice_creator",
+      displayName: "Alice Creator",
+      displayNameLower: "alice creator",
+      followerCount: 1500,
+      verifiedBadge: false,
+      privateAccount: false,
+    })
+  );
+
+  // Bob can search/read Alice's public_profiles record
+  await assertSucceeds(bobDb.collection("public_profiles").doc(`${ALICE_UID}_primary`).get());
+
+  // Client cannot self-grant verifiedBadge=true or leak email into public_profiles
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(`${ALICE_UID}_primary`).set({
+      profileId: "primary",
+      ownerUserId: ALICE_UID,
+      username: "alice_creator",
+      verifiedBadge: true,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(`${ALICE_UID}_secondary`).set({
+      profileId: "secondary",
+      ownerUserId: ALICE_UID,
+      username: "alice_alt",
+      email: "alice@example.com",
+    })
+  );
+
+  // Alice can submit a PENDING verification application, but cannot self-approve or update it
+  await assertSucceeds(
+    aliceDb.collection("verificationApplications").doc("app_alice_1").set({
+      userId: ALICE_UID,
+      profileId: "primary",
+      username: "alice_creator",
+      status: "PENDING",
+      isGiftGrant: false,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("verificationApplications").doc("app_alice_1").update({
+      status: "APPROVED",
+    })
+  );
+  await assertFails(
+    bobDb.collection("verificationApplications").doc("app_alice_1").get()
+  );
+});
+
 
 
 

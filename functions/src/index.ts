@@ -1191,3 +1191,132 @@ export const verifyGooglePlayPurchase = onCall(async (request) => {
     autoRenewing,
   };
 });
+
+/**
+ * 5. Server-Side Blue Tick Verification Evaluation (Follower Tiers + Rare Gift)
+ */
+interface VerificationTierRule {
+  label: string;
+  minFollowers: number;
+  maxFollowers: number | null;
+  eligible: boolean;
+  approvalChancePct: number;
+  giftChancePct: number;
+}
+
+const VERIFICATION_TIERS: VerificationTierRule[] = [
+  { label: "Under 1K Followers", minFollowers: 0, maxFollowers: 999, eligible: false, approvalChancePct: 0, giftChancePct: 0 },
+  { label: "1K – 2,999 Followers", minFollowers: 1000, maxFollowers: 2999, eligible: true, approvalChancePct: 2, giftChancePct: 0.25 },
+  { label: "3K – 99,999 Followers", minFollowers: 3000, maxFollowers: 99999, eligible: true, approvalChancePct: 5, giftChancePct: 0.5 },
+  { label: "100K – 999,999 Followers", minFollowers: 100000, maxFollowers: 999999, eligible: true, approvalChancePct: 20, giftChancePct: 1.0 },
+  { label: "1M+ Followers", minFollowers: 1000000, maxFollowers: null, eligible: true, approvalChancePct: 50, giftChancePct: 2.0 },
+];
+
+function resolveVerificationTier(followers: number): VerificationTierRule {
+  const safe = Math.max(0, followers);
+  return (
+    VERIFICATION_TIERS.find(
+      (t) => safe >= t.minFollowers && (t.maxFollowers === null || safe <= t.maxFollowers)
+    ) || VERIFICATION_TIERS[0]
+  );
+}
+
+async function processVerificationDoc(appId: string, data: FirebaseFirestore.DocumentData) {
+  if (data.status !== "PENDING") return;
+  const userId = String(data.userId || "").trim();
+  const profileId = String(data.profileId || "primary").trim() || "primary";
+  if (!userId) return;
+
+  const profileSnap = await db.collection("users").doc(userId).collection("profiles").doc(profileId).get();
+  const userSnap = await db.collection("users").doc(userId).get();
+  const serverFollowers = Number(
+    profileSnap.exists ? profileSnap.data()?.followerCount ?? 0 : userSnap.data()?.followerCount ?? 0
+  );
+  const tier = resolveVerificationTier(serverFollowers);
+
+  let status = "REJECTED";
+  let isVerified = false;
+  let isGiftGrant = false;
+  let statusReason = "Requires at least 1,000 followers to apply for Blue Tick verification.";
+
+  if (tier.eligible) {
+    const giftRoll = Math.random() * 100;
+    const roll = Math.random() * 100;
+    if (giftRoll < tier.giftChancePct) {
+      status = "GIFTED";
+      isVerified = true;
+      isGiftGrant = true;
+      statusReason = `Rare Verification Gift unlocked! FameGram Editorial awarded @${data.username || "creator"} a Blue Tick.`;
+    } else if (roll < tier.approvalChancePct) {
+      status = "APPROVED";
+      isVerified = true;
+      statusReason = `Approved under ${tier.label} (${tier.approvalChancePct}% review tier).`;
+    } else {
+      statusReason = `Not approved in this review cycle (${tier.label}: ${tier.approvalChancePct}% approval odds).`;
+    }
+  }
+
+  const nowMs = Date.now();
+  await db.collection("verificationApplications").doc(appId).set(
+    {
+      status,
+      isGiftGrant,
+      statusReason,
+      followerCountAtApply: serverFollowers,
+      tierLabel: tier.label,
+      approvalChancePercent: tier.approvalChancePct,
+      reviewedAtEpochMs: nowMs,
+    },
+    { merge: true }
+  );
+
+  if (isVerified) {
+    const batch = db.batch();
+    const slotRef = db.collection("users").doc(userId).collection("profiles").doc(profileId);
+    if (profileSnap.exists) {
+      batch.set(slotRef, { verifiedBadge: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    }
+    const activePid = String(userSnap.data()?.activeProfileId || "primary");
+    if (activePid === profileId) {
+      batch.set(
+        db.collection("users").doc(userId),
+        { verifiedBadge: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+    }
+    const pubRef = db.collection("public_profiles").doc(`${userId}_${profileId}`);
+    batch.set(pubRef, { verifiedBadge: true, updatedAtEpochMs: nowMs }, { merge: true });
+    await batch.commit();
+  }
+}
+
+export const onVerificationApplicationCreated = onDocumentCreated(
+  { document: "verificationApplications/{appId}", database: FAMEGRAM_DATABASE_ID },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    await processVerificationDoc(event.params.appId, snap.data());
+  }
+);
+
+export const evaluateVerificationApplication = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in to apply for verification.");
+  }
+  const appId = String(request.data?.applicationId || "").trim();
+  if (!appId) {
+    throw new HttpsError("invalid-argument", "Missing applicationId.");
+  }
+  const docSnap = await db.collection("verificationApplications").doc(appId).get();
+  if (!docSnap.exists) {
+    throw new HttpsError("not-found", "Application not found.");
+  }
+  const data = docSnap.data()!;
+  if (data.userId !== uid) {
+    throw new HttpsError("permission-denied", "Cannot evaluate another user's application.");
+  }
+  await processVerificationDoc(appId, data);
+  const updated = await db.collection("verificationApplications").doc(appId).get();
+  return updated.data();
+});

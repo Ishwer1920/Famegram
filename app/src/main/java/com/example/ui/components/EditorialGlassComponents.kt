@@ -8,8 +8,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,20 +25,30 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +65,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
+import com.example.model.CreatorProfileSlot
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
@@ -99,12 +114,14 @@ fun GlassPillSurface(
 /**
  * Circular translucent glass button (minimum 48.dp touch target for Android accessibility).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassCircleButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     size: Dp = 48.dp,
     active: Boolean = false,
     activeTint: Color = Color(0xFF101014),
@@ -113,9 +130,9 @@ fun GlassCircleButton(
     inactiveBackground: Color = GlassPanelElevated,
     badgeCount: Int = 0
 ) {
+    val haptic = LocalHapticFeedback.current
     Box(modifier = modifier) {
         Surface(
-            onClick = onClick,
             shape = CircleShape,
             color = if (active) activeBackground else inactiveBackground,
             border = BorderStroke(
@@ -123,7 +140,18 @@ fun GlassCircleButton(
                 color = if (active) activeBackground else GlassBorderDark
             ),
             shadowElevation = if (active) 10.dp else 4.dp,
-            modifier = Modifier.size(size)
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick?.let { longAction ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            longAction()
+                        }
+                    }
+                )
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -629,13 +657,18 @@ fun ModernCreateMenuSheet(
  * Floating translucent circular bottom navigation cluster directly inspired by the attached UI reference.
  * Respects WindowInsets.navigationBars cleanly with generous 48.dp+ touch targets.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FloatingEditorialBottomDock(
     items: List<Triple<String, ImageVector, Boolean>>, // route, icon, selected
     onSelectRoute: (String) -> Unit,
     onOpenCreateMenu: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongPressProfile: (() -> Unit)? = null,
+    profileAvatarKey: String? = null,
+    profileInitials: String = ""
 ) {
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -674,20 +707,211 @@ fun FloatingEditorialBottomDock(
                             )
                         }
                     }
-                    GlassCircleButton(
-                        icon = icon,
-                        contentDescription = route.replaceFirstChar { it.uppercase() },
-                        onClick = { onSelectRoute(route) },
-                        size = 48.dp,
-                        active = selected,
-                        activeBackground = Color(0xFFF8F6FC),
-                        activeTint = Color(0xFF12111D),
-                        inactiveBackground = Color(0x16FFFFFF),
-                        inactiveTint = Color(0xFFC9C5DD),
-                        modifier = Modifier.testTag("nav_$route")
-                    )
+                    if (route == "profile" && (profileInitials.isNotBlank() || !profileAvatarKey.isNullOrBlank())) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) Color(0xFFF8F6FC) else Color(0x16FFFFFF),
+                            border = BorderStroke(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) BrandCoral else GlassBorderDark
+                            ),
+                            shadowElevation = if (selected) 10.dp else 4.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { onSelectRoute(route) },
+                                    onLongClick = onLongPressProfile?.let { longAction ->
+                                        {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            longAction()
+                                        }
+                                    }
+                                )
+                                .testTag("nav_$route")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CreatorAvatar(
+                                    initials = profileInitials.ifBlank { "FG" },
+                                    mediaKey = profileAvatarKey,
+                                    size = 34.dp
+                                )
+                            }
+                        }
+                    } else {
+                        GlassCircleButton(
+                            icon = icon,
+                            contentDescription = route.replaceFirstChar { it.uppercase() },
+                            onClick = { onSelectRoute(route) },
+                            onLongClick = if (route == "profile") onLongPressProfile else null,
+                            size = 48.dp,
+                            active = selected,
+                            activeBackground = Color(0xFFF8F6FC),
+                            activeTint = Color(0xFF12111D),
+                            inactiveBackground = Color(0x16FFFFFF),
+                            inactiveTint = Color(0xFFC9C5DD),
+                            modifier = Modifier.testTag("nav_$route")
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Instagram-style multi-account switcher modal sheet opened by long-pressing the bottom dock Profile tab.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountSwitcherBottomSheet(
+    profiles: List<CreatorProfileSlot>,
+    activeProfileId: String,
+    onSelectProfile: (String) -> Unit,
+    onAddAccount: () -> Unit,
+    onManageAccounts: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF13131D),
+        contentColor = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Switch Creator Account",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = "Long-press the profile icon anytime to switch between accounts under your login.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFA7A3BD)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((profiles.size.coerceIn(1, 5) * 68).dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(profiles, key = { it.id }) { slot ->
+                    val isActive = slot.id == activeProfileId
+                    val initials = slot.displayName
+                        .split(" ")
+                        .filter { it.isNotBlank() }
+                        .take(2)
+                        .joinToString("") { it.first().uppercaseChar().toString() }
+                        .ifBlank { slot.username.take(2).uppercase() }
+                    Surface(
+                        onClick = {
+                            if (!isActive) {
+                                onSelectProfile(slot.id)
+                            }
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isActive) Color(0x26FF4D6D) else Color(0x14FFFFFF),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isActive) BrandCoral else GlassBorderDark
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CreatorAvatar(
+                                initials = initials,
+                                mediaKey = slot.avatarPreset.ifBlank { null },
+                                size = 42.dp,
+                                showStoryRing = isActive
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = slot.displayName.ifBlank { slot.username },
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (slot.verifiedBadge) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Verified,
+                                            contentDescription = "Verified",
+                                            tint = Color(0xFF3897F0),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "@${slot.username} • ${formatCompactCount(slot.followerCount)} followers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFB3AFC9),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isActive) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Active account",
+                                    tint = BrandCoral,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = GlassBorderDark)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onManageAccounts()
+                    },
+                    border = BorderStroke(1.dp, GlassBorderDark),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Manage", color = Color.White)
+                }
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onAddAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Account", color = Color.White)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

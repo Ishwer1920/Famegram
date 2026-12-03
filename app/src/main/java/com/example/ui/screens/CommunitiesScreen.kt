@@ -404,7 +404,12 @@ fun CommunityDetailScreen(
     onToggleLike: (postId: String, currentlyLiked: Boolean) -> Unit,
     onAddComment: (postId: String, commentText: String) -> Unit,
     onVotePoll: (post: CommunityPost, optionIndex: Int) -> Unit,
-    onReportOrHidePost: (postId: String, hideForModeration: Boolean) -> Unit
+    onReportOrHidePost: (postId: String, hideForModeration: Boolean) -> Unit,
+    onSetBioCommunity: (Community?) -> Unit = {},
+    onShareCommunity: (Community, String) -> Unit = { _, _ -> },
+    onUpdateCommunity: (String, String, String, String, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onDeleteCommunity: (String) -> Unit = {},
+    onOpenPromotions: () -> Unit = {}
 ) {
     val isJoined = community.id in profile.joinedCommunityIds || profile.userId in community.memberIds
     val isModerator = community.ownerUserId == profile.userId ||
@@ -413,8 +418,13 @@ fun CommunityDetailScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showComposer by remember { mutableStateOf(false) }
+    var showEditDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var commentTargetPostId by remember { mutableStateOf<String?>(null) }
     var commentInput by remember { mutableStateOf("") }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val communityShareUrl = "https://famegram.evokinstudios.app/community/${community.id}"
+    val isBioLinked = profile.bioCommunityId == community.id
 
     val displayedPosts = remember(posts, selectedTab) {
         val visible = posts.filterNot { it.isHidden }
@@ -542,6 +552,75 @@ fun CommunityDetailScreen(
                             }
                         }
                     }
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Promote, Bio Link & Share", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = communityShareUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FameAmber
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(communityShareUrl))
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Copy Link")
+                                    }
+                                    Button(
+                                        onClick = { onSetBioCommunity(if (isBioLinked) null else community) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isBioLinked) FameEmerald else FameAmber
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            if (isBioLinked) "In Bio ✓" else "Add to Bio",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onShareCommunity(community, "STORY") },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Story") }
+                                    OutlinedButton(
+                                        onClick = { onShareCommunity(community, "POST") },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Post") }
+                                    OutlinedButton(
+                                        onClick = { onShareCommunity(community, "REEL") },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Reel") }
+                                    OutlinedButton(
+                                        onClick = onOpenPromotions,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Ads") }
+                                }
+                                if (community.ownerUserId == profile.userId) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { showEditDialog = true },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Edit Info") }
+                                        OutlinedButton(
+                                            onClick = { showDeleteConfirm = true },
+                                            modifier = Modifier.weight(1f)
+                                        ) { Text("Delete", color = FameRose) }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -630,6 +709,79 @@ fun CommunityDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { commentTargetPostId = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showEditDialog) {
+        var editName by remember(community.id) { mutableStateOf(community.name) }
+        var editDesc by remember(community.id) { mutableStateOf(community.description) }
+        var editRules by remember(community.id) { mutableStateOf(community.rulesList.joinToString("\n")) }
+        var editPriv by remember(community.id) { mutableStateOf(community.isPrivate) }
+        AlertDialog(
+            onDismissRequest = { showEditDialog = false },
+            title = { Text("Edit Community", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Community Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editDesc,
+                        onValueChange = { editDesc = it },
+                        label = { Text("Description") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editRules,
+                        onValueChange = { editRules = it },
+                        label = { Text("Rules (one per line)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Private Community")
+                        Switch(checked = editPriv, onCheckedChange = { editPriv = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (editName.trim().length >= 3) {
+                        onUpdateCommunity(community.id, editName, editDesc, editRules, editPriv)
+                        showEditDialog = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Community?", fontWeight = FontWeight.Bold) },
+            text = { Text("This permanently removes \"${community.name}\" and its posts. This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteCommunity(community.id)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FameRose)
+                ) { Text("Delete", color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
             }
         )
     }

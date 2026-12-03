@@ -77,7 +77,8 @@ class CommunityRepository(
         visibility: String,
         rules: String,
         ownerHandle: String,
-        interestTags: List<String>
+        interestTags: List<String>,
+        ownerProfileId: String = "primary"
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val cleanName = name.trim().take(60)
@@ -93,6 +94,7 @@ class CommunityRepository(
                     "visibility" to if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC",
                     "rules" to rules.trim().ifBlank { "Be respectful and share constructive creator feedback." }.take(400),
                     "ownerUid" to uid,
+                    "ownerProfileId" to ownerProfileId.ifBlank { "primary" },
                     "ownerHandle" to ownerHandle.ifBlank { "creator" }.take(40),
                     "memberCount" to 1L,
                     "postCount" to 0L,
@@ -117,6 +119,44 @@ class CommunityRepository(
                 )
             ).await()
             docRef.id
+        }
+    }
+
+    suspend fun updateCommunityDetails(
+        communityId: String,
+        name: String,
+        description: String,
+        rules: String,
+        isPrivate: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        return runCatching {
+            communitiesCol().document(communityId).update(
+                mapOf(
+                    "name" to name.trim().take(60),
+                    "description" to description.trim().take(280),
+                    "rules" to rules.trim().take(400),
+                    "visibility" to if (isPrivate) "PRIVATE" else "PUBLIC",
+                    "isPrivate" to isPrivate,
+                    "ownerUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Unit
+        }
+    }
+
+    suspend fun deleteCommunity(communityId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        return runCatching {
+            communitiesCol().document(communityId).delete().await()
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "joinedCommunityIds" to FieldValue.arrayRemove(communityId),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Unit
         }
     }
 

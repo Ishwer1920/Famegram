@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +74,8 @@ import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.WalletSummary
 import com.example.model.CoinTransaction
 import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
+import com.example.model.CreatorStory
 import com.example.model.GlobalAdminConfig
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
@@ -107,10 +110,21 @@ fun CoinWalletAndPromotionsScreen(
     ownPosts: List<CreatorPost>,
     onBack: () -> Unit,
     onOpenTasks: () -> Unit,
-    onOpenPromotePicker: (CreatorPost) -> Unit
+    onOpenPromotePicker: (CreatorPost) -> Unit,
+    availableProfiles: List<CreatorProfileSlot> = emptyList(),
+    onSwitchProfile: (String) -> Unit = {},
+    ownStories: List<CreatorStory> = emptyList(),
+    onOpenPromoteStory: (CreatorStory) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Wallet, 1 = Promotions
     var txFilter by remember { mutableStateOf("ALL") }
+    var promoStatusFilter by remember { mutableStateOf("ALL") }
+
+    val activeProfileId = profile.activeProfileId.ifBlank { "primary" }
+    val filteredPromotions = remember(promotions, promoStatusFilter) {
+        if (promoStatusFilter == "ALL") promotions
+        else promotions.filter { it.status.equals(promoStatusFilter, ignoreCase = true) }
+    }
 
     val filteredTx = remember(transactions, txFilter) {
         when (txFilter) {
@@ -439,6 +453,32 @@ fun CoinWalletAndPromotionsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (availableProfiles.isNotEmpty()) {
+                        item(key = "promo_profile_selector") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Active Creator Profile (@${profile.username})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(availableProfiles, key = { "promo_prof_${it.id}" }) { slot ->
+                                        val isSelected = slot.id == activeProfileId
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (!isSelected) onSwitchProfile(slot.id)
+                                            },
+                                            label = {
+                                                Text("@${slot.username} (${formatCompactCount(slot.followerCount)})")
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -531,6 +571,59 @@ fun CoinWalletAndPromotionsScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = FameAmber
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (ownStories.isNotEmpty()) {
+                        item(key = "promote_stories_row") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Promote Your Stories",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(ownStories.take(8), key = { "promo_story_${it.id}" }) { story ->
+                                        val hasActive = promotions.any { it.contentId == story.id && it.status == "ACTIVE" }
+                                        Surface(
+                                            onClick = { onOpenPromoteStory(story) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (hasActive) FameEmerald else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.width(140.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                MediaArtwork(
+                                                    mediaKey = story.mediaKey,
+                                                    contentDescription = story.overlayText,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(68.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                )
+                                                Text(
+                                                    text = story.overlayText.ifBlank { "Story Highlight" },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (hasActive) "Boost running" else "Promote Story",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = FameAmber
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -650,14 +743,25 @@ fun CoinWalletAndPromotionsScreen(
                     }
 
                     item {
-                        Text(
-                            "Campaign Analytics (${promotions.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Campaign Analytics (${filteredPromotions.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf("ALL", "ACTIVE", "COMPLETED", "SCHEDULED", "PAUSED")) { status ->
+                                    FilterChip(
+                                        selected = promoStatusFilter == status,
+                                        onClick = { promoStatusFilter = status },
+                                        label = { Text(status.lowercase().replaceFirstChar { it.uppercase() }) }
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    if (promotions.isEmpty()) {
+                    if (filteredPromotions.isEmpty()) {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -668,9 +772,9 @@ fun CoinWalletAndPromotionsScreen(
                                     modifier = Modifier.padding(20.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("No promotion campaigns yet", fontWeight = FontWeight.Bold)
+                                    Text("No matching promotion campaigns", fontWeight = FontWeight.Bold)
                                     Text(
-                                        "Tap Promote on any of your own Posts or Reels to expand organic discovery reach starting from 150 coins.",
+                                        "Tap Promote on any of your own Posts, Reels, or Stories to expand organic discovery reach starting from 150 coins.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -678,7 +782,7 @@ fun CoinWalletAndPromotionsScreen(
                             }
                         }
                     } else {
-                        items(promotions, key = { it.id.ifBlank { it.idempotencyKey } }) { promo ->
+                        items(filteredPromotions, key = { it.id.ifBlank { it.idempotencyKey } }) { promo ->
                             PromotionCampaignAnalyticsCard(campaign = promo)
                         }
                     }

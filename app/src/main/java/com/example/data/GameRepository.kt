@@ -21,7 +21,9 @@ import com.example.model.CreatorStory
 import com.example.model.ModerationAppeal
 import com.example.model.NotificationPreferences
 import com.example.model.PlayerProfile
+import com.example.model.PublicProfileRecord
 import com.example.model.SimulatedFollower
+import com.example.model.VerificationApplication
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -284,6 +286,8 @@ class GameRepository(
                 "growthHistory" to slot.growthHistory.takeLast(60),
                 "joinedCommunityIds" to slot.joinedCommunityIds.take(100),
                 "recentSearches" to slot.recentSearches.take(30),
+                "bioCommunityId" to slot.bioCommunityId.take(120),
+                "bioCommunityName" to slot.bioCommunityName.take(80),
                 "createdAtEpochMs" to slot.createdAtEpochMs.coerceAtLeast(0L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -293,6 +297,7 @@ class GameRepository(
                 existingSnap.getTimestamp("createdAt")?.let { payload["createdAt"] = it }
             }
             ref.set(payload).await()
+            syncPublicProfileIndex(uid, slot.copy(id = slotId))
             Result.success(slotId)
         } catch (e: CancellationException) {
             throw e
@@ -302,16 +307,206 @@ class GameRepository(
         }
     }
 
+    /**
+     * Idempotently recovers a legacy primary profile stored on `/users/{uid}` into
+     * `/users/{uid}/profiles/primary` if the `primary` slot does not yet exist.
+     * Never overwrites an existing `primary` slot and preserves all original stats & bio.
+     */
+    suspend fun recoverLegacyPrimaryProfileIfMissing(
+        userId: String,
+        legacyProfile: PlayerProfile
+    ): Boolean {
+        return try {
+            val uid = requireUserId(userId)
+            val primaryRef = userDoc(uid).collection("profiles").document("primary")
+            val primarySnap = primaryRef.get().await()
+            if (primarySnap.exists()) {
+                return false
+            }
+            val slot = ProfileIsolationEngine.snapshotToSlot(
+                profile = legacyProfile,
+                ownerUid = uid,
+                slotId = "primary",
+                isPrimary = true
+            )
+            upsertCreatorProfileSlot(uid, slot).isSuccess
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun publicProfileDocId(userId: String, profileId: String): String {
+        val cleanProfileId = profileId.ifBlank { "primary" }
+        return "${userId}_$cleanProfileId"
+    }
+
+    suspend fun syncPublicProfileIndex(userId: String, slot: CreatorProfileSlot) {
+        try {
+            val uid = requireUserId(userId)
+            val slotId = slot.id.ifBlank { "primary" }
+            val docId = publicProfileDocId(uid, slotId)
+            val payload = mapOf(
+                "profileId" to slotId,
+                "ownerUserId" to uid,
+                "username" to slot.username.trim().take(30),
+                "usernameLower" to slot.username.trim().lowercase().take(30),
+                "displayName" to slot.displayName.trim().take(50),
+                "displayNameLower" to slot.displayName.trim().lowercase().take(50),
+                "bio" to slot.bio.take(180),
+                "category" to slot.category.take(40),
+                "avatarPreset" to slot.avatarPreset,
+                "coverBannerPreset" to slot.coverBannerPreset,
+                "followerCount" to slot.followerCount.coerceAtLeast(0L),
+                "followingCount" to slot.followingCount.coerceAtLeast(0L),
+                "verifiedBadge" to slot.verifiedBadge,
+                "creatorBadgeTier" to slot.creatorBadgeTier.ifBlank { "NONE" },
+                "privateAccount" to slot.privateAccount,
+                "bioCommunityId" to slot.bioCommunityId.take(120),
+                "bioCommunityName" to slot.bioCommunityName.take(80),
+                "updatedAtEpochMs" to System.currentTimeMillis()
+            )
+            db.collection("public_profiles").document(docId).set(payload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-fatal: search index sync should never block profile writes offline.
+        }
+    }
+
+    fun observePublicProfiles(limit: Long = 50L): Flow<List<PublicProfileRecord>> = flow {
+        val query = db.collection("public_profiles")
+            .orderBy("followerCount", Query.Direction.DESCENDING)
+            .limit(limit)
+        emitAll(
+            query.snapshots().map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(PublicProfileRecord::class.java)?.copy(
+                        profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
+                    )
+                }
+            }
+        )
+    }.catch {
+        emit(emptyList())
+    }
+
+    suspend fun searchPublicProfiles(queryText: String, limit: Long = 30L): List<PublicProfileRecord> {
+        return try {
+            val clean = queryText.trim().lowercase().removePrefix("@")
+            if (clean.isBlank()) {
+                val topSnap = db.collection("public_profiles")
+                    .orderBy("followerCount", Query.Direction.DESCENDING)
+                    .limit(limit)
+                    .get()
+                    .await()
+                return topSnap.documents.mapNotNull { doc ->
+                    doc.toObject(PublicProfileRecord::class.java)?.copy(
+                        profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
+                    )
+                }
+            }
+            val endBound = clean + "\uf8ff"
+            val byUsername = db.collection("public_profiles")
+                .orderBy("usernameLower")
+                .startAt(clean)
+                .endAt(endBound)
+                .limit(limit)
+                .get()
+                .await()
+            val byDisplayName = db.collection("public_profiles")
+                .orderBy("displayNameLower")
+                .startAt(clean)
+                .endAt(endBound)
+                .limit(limit)
+                .get()
+                .await()
+
+            val combined = LinkedHashMap<String, PublicProfileRecord>()
+            for (doc in byUsername.documents + byDisplayName.documents) {
+                val parsed = doc.toObject(PublicProfileRecord::class.java)?.copy(
+                    profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
+                ) ?: continue
+                combined[doc.id] = parsed
+            }
+            combined.values.sortedByDescending { it.followerCount }.take(limit.toInt())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun deleteCreatorProfileSlot(userId: String, profileId: String): Result<Unit> {
         val path = "users/$userId/profiles/$profileId"
         return try {
             val uid = requireUserId(userId)
             userDoc(uid).collection("profiles").document(profileId).delete().await()
+            runCatching {
+                db.collection("public_profiles").document(publicProfileDocId(uid, profileId)).delete().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeVerificationApplications(
+        userId: String,
+        profileId: String
+    ): Flow<List<VerificationApplication>> = flow {
+        val uid = requireUserId(userId)
+        val cleanPid = profileId.ifBlank { "primary" }
+        val query = db.collection("verificationApplications")
+            .whereEqualTo("userId", uid)
+            .whereEqualTo("profileId", cleanPid)
+            .limit(20)
+        emitAll(
+            query.snapshots().map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(VerificationApplication::class.java)?.copy(id = doc.id)
+                }.sortedByDescending { it.appliedAtEpochMs }
+            }
+        )
+    }.catch {
+        emit(emptyList())
+    }
+
+    suspend fun submitVerificationApplication(
+        userId: String,
+        application: VerificationApplication
+    ): Result<String> {
+        val path = "verificationApplications"
+        return try {
+            val uid = requireUserId(userId)
+            val docRef = db.collection("verificationApplications").document()
+            val payload = mapOf(
+                "userId" to uid,
+                "profileId" to application.profileId.ifBlank { "primary" },
+                "username" to application.username.trim().take(30),
+                "displayName" to application.displayName.trim().take(50),
+                "category" to application.category.trim().take(40),
+                "followerCountAtApply" to application.followerCountAtApply.coerceAtLeast(0L),
+                "tierLabel" to application.tierLabel.take(60),
+                "approvalChancePercent" to application.approvalChancePercent.coerceIn(0, 100),
+                "knownAsNote" to application.knownAsNote.trim().take(120),
+                "proofLink" to application.proofLink.trim().take(240),
+                "status" to "PENDING",
+                "statusReason" to "Queued for FameGram Verification review.",
+                "isGiftGrant" to false,
+                "appliedAtEpochMs" to System.currentTimeMillis(),
+                "reviewedAtEpochMs" to 0L
+            )
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -1134,6 +1329,8 @@ class GameRepository(
                 "collaboratorStatus" to post.collaboratorStatus.take(16).ifBlank { "NONE" },
                 "audioTrack" to post.audioTrack.take(100),
                 "keepOriginalAudio" to post.keepOriginalAudio,
+                "promotedCommunityId" to post.promotedCommunityId.take(120),
+                "promotedCommunityName" to post.promotedCommunityName.take(80),
                 "qualityScore" to post.qualityScore.coerceIn(1L, 100L),
                 "viralBoost" to post.viralBoost,
                 "likesCount" to post.likesCount.coerceAtLeast(0L),
@@ -1223,6 +1420,8 @@ class GameRepository(
                 "sticker" to story.sticker.take(60),
                 "musicTrack" to story.musicTrack.take(100),
                 "keepOriginalAudio" to story.keepOriginalAudio,
+                "promotedCommunityId" to story.promotedCommunityId.take(120),
+                "promotedCommunityName" to story.promotedCommunityName.take(80),
                 "mentions" to story.mentions.take(10),
                 "location" to story.location.take(80),
                 "pollQuestion" to story.pollQuestion.take(140),

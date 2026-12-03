@@ -30,6 +30,7 @@ import com.example.engine.ReelsCatalog
 import com.example.engine.StoryPollEngine
 import com.example.engine.StoryViewerEntry
 import com.example.engine.SubscriptionTier
+import com.example.engine.VerificationEngine
 import com.example.engine.WalletSummary
 import com.example.engine.WorldClockEngine
 import com.example.model.AiCharacter
@@ -53,9 +54,11 @@ import com.example.model.NotificationPreferences
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
 import com.example.model.PromotionPlan
+import com.example.model.PublicProfileRecord
 import com.example.model.SimulatedFollower
 import com.example.model.UiState
 import com.example.model.UserAiCharacterState
+import com.example.model.VerificationApplication
 import com.example.notifications.DeepLinkPayload
 import com.example.notifications.FcmTokenManager
 import com.example.notifications.InAppNotificationBus
@@ -76,6 +79,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -299,6 +304,32 @@ class GameViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val publicProfiles: StateFlow<List<PublicProfileRecord>> = repository.observePublicProfiles(limit = 50L)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _searchProfileResults = MutableStateFlow<List<PublicProfileRecord>>(emptyList())
+    val searchProfileResults: StateFlow<List<PublicProfileRecord>> = _searchProfileResults.asStateFlow()
+
+    private val _isSearchingProfiles = MutableStateFlow(false)
+    val isSearchingProfiles: StateFlow<Boolean> = _isSearchingProfiles.asStateFlow()
+
+    fun searchPublicProfiles(query: String) {
+        viewModelScope.launch {
+            _isSearchingProfiles.value = true
+            try {
+                val results = repository.searchPublicProfiles(queryText = query, limit = 30L)
+                val blocked = currentProfile()?.blockedAccountIds.orEmpty().toSet()
+                _searchProfileResults.value = results.filterNot { rec ->
+                    val compositeId = "${rec.ownerUserId}_${rec.profileId}"
+                    rec.profileId in blocked || compositeId in blocked
+                }
+            } finally {
+                _isSearchingProfiles.value = false
+            }
+        }
+    }
+
     val promotions: StateFlow<List<PromotionCampaign>> = combine(
         repository.observePromotions(currentUserId)
             .catch { emit(emptyList()) },
@@ -332,6 +363,51 @@ class GameViewModel(
     private val _isLaunchingPromotion = MutableStateFlow(false)
     val isLaunchingPromotion: StateFlow<Boolean> = _isLaunchingPromotion.asStateFlow()
 
+    val verificationApplications: StateFlow<List<VerificationApplication>> = activeProfileIdFlow
+        .flatMapLatest { activePid ->
+            repository.observeVerificationApplications(currentUserId, activePid)
+                .catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _isSubmittingVerification = MutableStateFlow(false)
+    val isSubmittingVerification: StateFlow<Boolean> = _isSubmittingVerification.asStateFlow()
+
+    fun submitVerificationApplication(knownAsNote: String, proofLink: String) {
+        val current = currentProfile() ?: return
+        val policy = VerificationEngine.resolveTierPolicy(current.followerCount)
+        if (!policy.eligibleToApply) {
+            _snackbarEvents.tryEmit("Reach 1,000 followers on @${current.username} to apply for Blue Tick verification.")
+            return
+        }
+        if (_isSubmittingVerification.value) return
+        viewModelScope.launch {
+            _isSubmittingVerification.value = true
+            try {
+                val activePid = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
+                val app = VerificationApplication(
+                    userId = currentUserId,
+                    profileId = activePid,
+                    username = current.username,
+                    displayName = current.displayName,
+                    category = current.category,
+                    followerCountAtApply = current.followerCount,
+                    tierLabel = policy.label,
+                    approvalChancePercent = policy.approvalChancePercent,
+                    knownAsNote = knownAsNote.trim(),
+                    proofLink = proofLink.trim()
+                )
+                repository.submitVerificationApplication(currentUserId, app).onSuccess {
+                    _snackbarEvents.tryEmit("Verification application submitted for @${current.username} (${policy.label}).")
+                }.onFailure {
+                    _snackbarEvents.tryEmit("Could not submit verification application right now.")
+                }
+            } finally {
+                _isSubmittingVerification.value = false
+            }
+        }
+    }
+
     init {
         retryProfileInit()
         startRealWorldTimelineTicker()
@@ -348,6 +424,15 @@ class GameViewModel(
             )
             initResult.onSuccess { outcome ->
                 _initError.value = null
+                val loadedProfile = repository.observeProfile(currentUserId).filterNotNull().firstOrNull()
+                if (loadedProfile != null) {
+                    repository.recoverLegacyPrimaryProfileIfMissing(currentUserId, loadedProfile)
+                    val activeId = ProfileIsolationEngine.normalizeProfileId(loadedProfile.activeProfileId)
+                    repository.syncPublicProfileIndex(
+                        currentUserId,
+                        loadedProfile.toProfileSlot(activeId, isPrimary = activeId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                    )
+                }
                 if (outcome.wasCreated) {
                     seedStarterWorld()
                     outcome.transferredSubscriptionLabel?.let { label ->
@@ -1843,6 +1928,29 @@ class GameViewModel(
         }
     }
 
+    fun toggleFollowPublicProfile(target: PublicProfileRecord) {
+        val profile = currentProfile() ?: return
+        val followKey = "pub_${target.ownerUserId}_${target.profileId}"
+        viewModelScope.launch {
+            val currentlyFollowing = followKey in profile.followingIds || target.profileId in profile.followingIds
+            val updatedList = if (currentlyFollowing) {
+                profile.followingIds - followKey - target.profileId
+            } else {
+                (profile.followingIds + followKey).distinct().take(200)
+            }
+            repository.updateGameplayStats(
+                userId = currentUserId,
+                fields = mapOf(
+                    "followingIds" to updatedList,
+                    "followingCount" to updatedList.size.toLong()
+                )
+            )
+            _snackbarEvents.tryEmit(
+                if (currentlyFollowing) "Unfollowed @${target.username}" else "Following @${target.username}"
+            )
+        }
+    }
+
     // --- FAMEGRAM AI WORLD (STAGE 2: AI CHARACTER IDENTITY & CONTROLS) ---
 
     fun toggleFollowAiCharacter(character: AiCharacter) {
@@ -2675,9 +2783,12 @@ class GameViewModel(
                         "highlights" to target.highlights,
                         "growthHistory" to target.growthHistory.ifEmpty { listOf(target.followerCount) },
                         "joinedCommunityIds" to target.joinedCommunityIds,
-                        "recentSearches" to target.recentSearches
+                        "recentSearches" to target.recentSearches,
+                        "bioCommunityId" to target.bioCommunityId,
+                        "bioCommunityName" to target.bioCommunityName
                     )
                 )
+                repository.syncPublicProfileIndex(currentUserId, target)
                 // 4. Clear transient in-memory UI caches so previous account state never leaks
                 _activeContactId.value = null
                 _aiChatStatesByContact.value = emptyMap()
@@ -3228,6 +3339,16 @@ class GameViewModel(
             _snackbarEvents.tryEmit("Communities service unavailable right now.")
             return
         }
+        val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+        val ownedCount = communities.value.count { it.ownerUserId == currentUserId }
+        if (!QuotaAndLoyaltyEngine.canCreateAdditionalCommunity(ownedCount, activeTier)) {
+            val limit = QuotaAndLoyaltyEngine.maxCommunitiesForTier(activeTier)
+            _snackbarEvents.tryEmit(
+                "${activeTier.displayName} plan allows up to $limit community(s). Upgrade to Basic (2) or Pro/Max (Unlimited) to create more."
+            )
+            return
+        }
         viewModelScope.launch {
             repo.createCommunity(
                 name = name,
@@ -3237,7 +3358,8 @@ class GameViewModel(
                 visibility = if (isPrivate) "PRIVATE" else "PUBLIC",
                 rules = rules.joinToString("\n"),
                 ownerHandle = profile.username.ifBlank { profile.displayName },
-                interestTags = (listOf(category) + profile.interests).distinct().take(6)
+                interestTags = (listOf(category) + profile.interests).distinct().take(6),
+                ownerProfileId = activePid
             ).onSuccess { cid ->
                 val nextJoined = (profile.joinedCommunityIds + cid).distinct().take(60)
                 repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
@@ -3245,6 +3367,112 @@ class GameViewModel(
                 onCreated(cid)
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not create community.")
+            }
+        }
+    }
+
+    fun setBioCommunity(community: Community?) {
+        val profile = currentProfile() ?: return
+        val cid = community?.id.orEmpty()
+        val cname = community?.name.orEmpty()
+        viewModelScope.launch {
+            repository.updateProfileCustomization(
+                userId = currentUserId,
+                fields = mapOf(
+                    "bioCommunityId" to cid,
+                    "bioCommunityName" to cname
+                )
+            ).onSuccess {
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                repository.syncPublicProfileIndex(
+                    currentUserId,
+                    profile.copy(bioCommunityId = cid, bioCommunityName = cname)
+                        .toProfileSlot(activePid, isPrimary = activePid == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                )
+                _snackbarEvents.tryEmit(
+                    if (cid.isNotBlank()) "Added \"$cname\" to @${profile.username}'s bio!"
+                    else "Removed community link from bio."
+                )
+            }
+        }
+    }
+
+    fun updateCommunityDetails(
+        communityId: String,
+        name: String,
+        description: String,
+        rules: String,
+        isPrivate: Boolean
+    ) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.updateCommunityDetails(communityId, name, description, rules, isPrivate).onSuccess {
+                _snackbarEvents.tryEmit("Updated community details!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not update community.")
+            }
+        }
+    }
+
+    fun deleteCommunity(communityId: String, onDeleted: () -> Unit = {}) {
+        val profile = currentProfile() ?: return
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.deleteCommunity(communityId).onSuccess {
+                if (profile.bioCommunityId == communityId) {
+                    setBioCommunity(null)
+                }
+                _snackbarEvents.tryEmit("Community deleted.")
+                onDeleted()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not delete community.")
+            }
+        }
+    }
+
+    fun shareCommunityToFeed(community: Community, format: String) {
+        val profile = currentProfile() ?: return
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+        val nowMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            when (format.uppercase()) {
+                "STORY" -> {
+                    val story = CreatorStory(
+                        userId = currentUserId,
+                        profileId = activePid,
+                        mediaType = "PHOTO",
+                        mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
+                        overlayText = "Join ${community.name} on FameGram!",
+                        linkUrl = "https://famegram.evokinstudios.app/community/${community.id}",
+                        promotedCommunityId = community.id,
+                        promotedCommunityName = community.name,
+                        expiresAtEpochMs = nowMs + 24L * 3600_000L,
+                        publishedEpochMs = nowMs,
+                        lastSimulatedEpochMs = nowMs
+                    )
+                    repository.createStory(currentUserId, story).onSuccess {
+                        _snackbarEvents.tryEmit("Shared ${community.name} to your Story!")
+                    }
+                }
+                else -> {
+                    val mediaType = if (format.equals("REEL", ignoreCase = true)) "REEL" else "PHOTO"
+                    val post = CreatorPost(
+                        userId = currentUserId,
+                        profileId = activePid,
+                        mediaType = mediaType,
+                        mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
+                        caption = "Join my community ${community.name}! ${community.description.take(120)}",
+                        hashtags = listOf("#FameGramCommunity", "#${community.category.replace(" ", "")}"),
+                        promotedCommunityId = community.id,
+                        promotedCommunityName = community.name,
+                        status = "PUBLISHED",
+                        publishedEpochMs = nowMs,
+                        lastSimulatedEpochMs = nowMs
+                    )
+                    repository.createPost(currentUserId, post).onSuccess {
+                        _snackbarEvents.tryEmit("Shared ${community.name} as a $mediaType!")
+                    }
+                }
             }
         }
     }

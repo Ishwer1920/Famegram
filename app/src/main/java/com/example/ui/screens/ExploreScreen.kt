@@ -46,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +71,9 @@ import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
 import com.example.model.LiveStreamSession
 import com.example.model.PlayerProfile
+import com.example.model.PublicProfileRecord
 import com.example.model.UserAiCharacterState
+import kotlinx.coroutines.delay
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.FictionalSimulationBadge
 import com.example.ui.components.LiveBadgePill
@@ -100,6 +103,12 @@ fun ExploreScreen(
     communities: List<Community> = emptyList(),
     aiCharacters: List<AiCharacter> = emptyList(),
     userAiStates: Map<String, UserAiCharacterState> = emptyMap(),
+    publicProfiles: List<PublicProfileRecord> = emptyList(),
+    searchProfileResults: List<PublicProfileRecord> = emptyList(),
+    isSearchingProfiles: Boolean = false,
+    onSearchPublicProfiles: (String) -> Unit = {},
+    onOpenPublicProfile: (PublicProfileRecord) -> Unit = {},
+    onToggleFollowPublicProfile: (PublicProfileRecord) -> Unit = {},
     onOpenAiCharacterProfile: (AiCharacter) -> Unit = {},
     onToggleFollowAiCharacter: (AiCharacter) -> Unit = {},
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
@@ -128,10 +137,33 @@ fun ExploreScreen(
 
     val normalizedQuery = query.trim().lowercase().removePrefix("#")
 
-    // Instant autocomplete suggestions from personas, hashtags & communities
-    val suggestions = remember(normalizedQuery, communities) {
+    LaunchedEffect(normalizedQuery) {
+        delay(250L)
+        onSearchPublicProfiles(query.trim())
+    }
+
+    val realCreatorMatches = remember(normalizedQuery, publicProfiles, searchProfileResults, profile.blockedAccountIds) {
+        val source = if (normalizedQuery.isEmpty()) publicProfiles else (searchProfileResults + publicProfiles)
+        val blocked = profile.blockedAccountIds.toSet()
+        source
+            .distinctBy { "${it.ownerUserId}_${it.profileId}" }
+            .filter { rec ->
+                val compositeId = "${rec.ownerUserId}_${rec.profileId}"
+                rec.profileId !in blocked && compositeId !in blocked && (
+                    normalizedQuery.isEmpty() ||
+                        rec.username.lowercase().contains(normalizedQuery.removePrefix("@")) ||
+                        rec.displayName.lowercase().contains(normalizedQuery.removePrefix("@")) ||
+                        rec.category.lowercase().contains(normalizedQuery)
+                    )
+            }
+            .sortedByDescending { it.followerCount }
+    }
+
+    // Instant autocomplete suggestions from real creators, personas, hashtags & communities
+    val suggestions = remember(normalizedQuery, communities, realCreatorMatches) {
         if (normalizedQuery.length < 2) emptyList()
         else buildList {
+            realCreatorMatches.take(3).forEach { add("@${it.username}") }
             CelebrityCatalog.DIRECTORY
                 .filter { it.name.lowercase().contains(normalizedQuery) || it.handle.lowercase().contains(normalizedQuery) }
                 .take(3)
@@ -521,6 +553,95 @@ fun ExploreScreen(
                                 onClick = { selectedCategory = chip },
                                 label = { Text(chip) },
                                 modifier = Modifier.testTag("explore_filter_${chip.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Real Creators Global Search Results (`public_profiles`)
+        if (showPeople && (realCreatorMatches.isNotEmpty() || isSearchingProfiles)) {
+            item(key = "real_creators_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (normalizedQuery.isEmpty()) "Creators on FameGram" else "Creator Profiles (${realCreatorMatches.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    if (isSearchingProfiles) {
+                        Text("Searching...", style = MaterialTheme.typography.labelSmall, color = BrandAmber)
+                    }
+                }
+            }
+            items(realCreatorMatches.take(visiblePeopleLimit), key = { "pub_${it.ownerUserId}_${it.profileId}" }) { rec ->
+                val targetKey = "pub_${rec.ownerUserId}_${rec.profileId}"
+                val isFollowingCreator = targetKey in profile.followingIds || rec.profileId in profile.followingIds
+                val creatorInitials = rec.displayName
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.first().uppercaseChar().toString() }
+                    .ifBlank { rec.username.take(2).uppercase() }
+                Surface(
+                    onClick = { onOpenPublicProfile(rec) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CreatorAvatar(
+                            initials = creatorInitials,
+                            mediaKey = rec.avatarPreset.ifBlank { null },
+                            size = 46.dp
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = rec.displayName.ifBlank { rec.username },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (rec.verifiedBadge) {
+                                    VerifiedBadgeIcon(size = 15.dp)
+                                }
+                            }
+                            Text(
+                                text = "@${rec.username} • ${formatCompactCount(rec.followerCount)} followers",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { onToggleFollowPublicProfile(rec) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFollowingCreator) MaterialTheme.colorScheme.surface else BrandCoral
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = if (isFollowingCreator) "Following" else "Follow",
+                                color = if (isFollowingCreator) MaterialTheme.colorScheme.onSurface else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

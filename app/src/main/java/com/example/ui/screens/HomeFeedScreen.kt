@@ -72,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.example.model.LiveStreamSession
 import com.example.ui.components.LiveBadgePill
+import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandLiveRed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -178,11 +179,18 @@ fun HomeFeedScreen(
     onNotInterested: (String) -> Unit = {},
     onOpenCoinWallet: () -> Unit = {},
     onOpenCommunities: () -> Unit = {},
+    communities: List<com.example.model.Community> = emptyList(),
+    onOpenCommunity: (String) -> Unit = {},
+    onToggleJoinCommunity: (com.example.model.Community) -> Unit = {},
     globalAnnouncementText: String = "",
     officialAnnouncements: List<OfficialAnnouncementBannerItem> = emptyList(),
     onOpenAnnouncementDeepLink: (String) -> Unit = {}
 ) {
     var feedSegment by remember { mutableIntStateOf(0) } // 0 = For You, 1 = Following, 2 = Communities
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    androidx.compose.runtime.LaunchedEffect(pagerState.currentPage) {
+        feedSegment = pagerState.currentPage
+    }
     var commentTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var commentDraft by remember { mutableStateOf("") }
     var detailPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -272,9 +280,18 @@ fun HomeFeedScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FeedTopTab("For You", selected = feedSegment == 0) { feedSegment = 0 }
-                FeedTopTab("Following", selected = feedSegment == 1) { feedSegment = 1 }
-                FeedTopTab("Communities", selected = feedSegment == 2) { feedSegment = 2 }
+                FeedTopTab("For You", selected = feedSegment == 0) {
+                    feedSegment = 0
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                }
+                FeedTopTab("Following", selected = feedSegment == 1) {
+                    feedSegment = 1
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                }
+                FeedTopTab("Communities", selected = feedSegment == 2) {
+                    feedSegment = 2
+                    scope.launch { pagerState.animateScrollToPage(2) }
+                }
             }
 
             Row(
@@ -539,20 +556,117 @@ fun HomeFeedScreen(
             )
         }
 
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = {
-                scope.launch {
-                    isRefreshing = true
-                    delay(550)
-                    seenPersonaIds = (seenPersonaIds.toList() + feedDirectory.take(4).map { it.id }).takeLast(24).toSet()
-                    refreshSeed += 1
-                    visibleDirectoryLimit = (visibleDirectoryLimit + 4).coerceAtMost(unblockedDirectory.size)
-                    isRefreshing = false
+        // 3-Tab Swipeable Feed Pager (For You | Following | Communities)
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) { page ->
+            if (page == 2) {
+                val activePid = profile.activeProfileId.ifBlank { "primary" }
+                val createdCommunities = remember(communities, profile.userId, activePid) {
+                    communities.filter {
+                        it.ownerUserId == profile.userId &&
+                            (it.ownerProfileId.isBlank() || it.ownerProfileId == activePid)
+                    }
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        ) {
+                val createdIds = remember(createdCommunities) { createdCommunities.map { it.id }.toSet() }
+                val joinedCommunities = remember(communities, profile.joinedCommunityIds, createdIds) {
+                    communities.filter { it.id in profile.joinedCommunityIds && it.id !in createdIds }
+                }
+                val discoverCommunities = remember(communities, profile.joinedCommunityIds, createdIds) {
+                    communities.filter { it.id !in createdIds && it.id !in profile.joinedCommunityIds }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "comm_tab_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Creator Communities",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Discover, join, and manage communities for @${profile.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = onOpenCommunities,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandSunsetCoral),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Hub", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (createdCommunities.isNotEmpty()) {
+                        item(key = "comm_created_header") {
+                            Text("Created by You (${createdCommunities.size})", fontWeight = FontWeight.Bold, color = BrandAmber)
+                        }
+                        items(createdCommunities, key = { "home_created_${it.id}" }) { comm ->
+                            HomeCommunityCard(
+                                community = comm,
+                                isJoined = true,
+                                isOwner = true,
+                                onOpen = { onOpenCommunity(comm.id) },
+                                onToggleJoin = { onToggleJoinCommunity(comm) }
+                            )
+                        }
+                    }
+                    if (joinedCommunities.isNotEmpty()) {
+                        item(key = "comm_joined_header") {
+                            Text("Joined (${joinedCommunities.size})", fontWeight = FontWeight.Bold, color = BrandEmerald)
+                        }
+                        items(joinedCommunities, key = { "home_joined_${it.id}" }) { comm ->
+                            HomeCommunityCard(
+                                community = comm,
+                                isJoined = true,
+                                isOwner = false,
+                                onOpen = { onOpenCommunity(comm.id) },
+                                onToggleJoin = { onToggleJoinCommunity(comm) }
+                            )
+                        }
+                    }
+                    item(key = "comm_discover_header") {
+                        Text("Discover Communities (${discoverCommunities.size})", fontWeight = FontWeight.Bold)
+                    }
+                    items(discoverCommunities, key = { "home_disc_${it.id}" }) { comm ->
+                        HomeCommunityCard(
+                            community = comm,
+                            isJoined = false,
+                            isOwner = false,
+                            onOpen = { onOpenCommunity(comm.id) },
+                            onToggleJoin = { onToggleJoinCommunity(comm) }
+                        )
+                    }
+                }
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        scope.launch {
+                            isRefreshing = true
+                            delay(550)
+                            seenPersonaIds = (seenPersonaIds.toList() + feedDirectory.take(4).map { it.id }).takeLast(24).toSet()
+                            refreshSeed += 1
+                            visibleDirectoryLimit = (visibleDirectoryLimit + 4).coerceAtMost(unblockedDirectory.size)
+                            isRefreshing = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 104.dp)
@@ -770,7 +884,8 @@ fun HomeFeedScreen(
                         },
                         onPromote = { onPromoteOwnPost(post) },
                         onDelete = { onDeleteOwnPost(post) },
-                        onOpenDetail = { detailPost = post }
+                        onOpenDetail = { detailPost = post },
+                        onOpenPromotedCommunity = onOpenCommunity
                     )
                 }
 
@@ -906,7 +1021,7 @@ fun HomeFeedScreen(
                 }
 
                 // Infinite Scroll / Load More Discovery Footer
-                if (feedSegment == 0 && visibleDirectoryLimit < unblockedDirectory.size) {
+                if (page == 0 && visibleDirectoryLimit < unblockedDirectory.size) {
                     item(key = "load_more_feed") {
                         Box(
                             modifier = Modifier
@@ -924,6 +1039,8 @@ fun HomeFeedScreen(
                     }
                 }
             }
+        }
+        }
         }
     }
 
@@ -1146,7 +1263,8 @@ private fun EditorialOwnPostCard(
     onEdit: () -> Unit,
     onPromote: () -> Unit,
     onDelete: () -> Unit,
-    onOpenDetail: () -> Unit
+    onOpenDetail: () -> Unit,
+    onOpenPromotedCommunity: (String) -> Unit = {}
 ) {
     var showHeartOverlay by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1440,6 +1558,27 @@ private fun EditorialOwnPostCard(
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
+                        }
+                    }
+                    if (post.promotedCommunityId.isNotBlank()) {
+                        Surface(
+                            onClick = { onOpenPromotedCommunity(post.promotedCommunityId) },
+                            color = BrandSunsetCoral,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = if (post.promotedCommunityName.isNotBlank()) "JOIN ${post.promotedCommunityName}" else "JOIN COMMUNITY",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                         }
                     }
                 }
@@ -1862,6 +2001,88 @@ private fun OfficialAnnouncementsFeedSheet(
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeCommunityCard(
+    community: com.example.model.Community,
+    isJoined: Boolean,
+    isOwner: Boolean,
+    onOpen: () -> Unit,
+    onToggleJoin: () -> Unit
+) {
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            MediaArtwork(
+                mediaKey = community.coverPreset.ifBlank { "preset_lifestyle" },
+                contentDescription = community.name,
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(14.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = community.name,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${community.category} • ${formatCompactCount(community.memberCount)} members" +
+                        if (community.isPrivate) " • Private" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BrandAmber
+                )
+                if (community.description.isNotBlank()) {
+                    Text(
+                        text = community.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Button(
+                onClick = if (isOwner) onOpen else onToggleJoin,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = when {
+                        isOwner -> BrandRoyalPurple
+                        isJoined -> MaterialTheme.colorScheme.surface
+                        else -> BrandSunsetCoral
+                    }
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = when {
+                        isOwner -> "Manage"
+                        isJoined -> "Joined"
+                        else -> "Join"
+                    },
+                    color = if (!isOwner && isJoined) MaterialTheme.colorScheme.onSurface else Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }

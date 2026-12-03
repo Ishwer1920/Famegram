@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,6 +127,8 @@ fun ProfileScreen(
     onDeletePost: (CreatorPost) -> Unit = {},
     onOpenGoLive: () -> Unit = {},
     onOpenWallet: () -> Unit = {},
+    onOpenVerification: () -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
     onPromotePost: (CreatorPost) -> Unit = {},
     creatorProfiles: List<CreatorProfileSlot> = emptyList(),
     onSwitchProfile: (String) -> Unit = {},
@@ -284,6 +288,17 @@ fun ProfileScreen(
                                         Icons.Default.AccountBalanceWallet,
                                         contentDescription = "Coin Wallet & Promotions",
                                         tint = BrandGold,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                CoverIconCircle(
+                                    onClick = onOpenVerification,
+                                    tag = "profile_verification_button"
+                                ) {
+                                    Icon(
+                                        Icons.Default.Verified,
+                                        contentDescription = "Blue Tick Verification",
+                                        tint = Color(0xFF3897F0),
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -450,6 +465,33 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = BrandAmber,
                             fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (profile.bioCommunityId.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { onOpenCommunity(profile.bioCommunityId) },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrandSunsetCoral.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = null,
+                            tint = BrandSunsetCoral,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (profile.bioCommunityName.isNotBlank()) {
+                                "JOIN MY COMMUNITY • ${profile.bioCommunityName}"
+                            } else {
+                                "JOIN MY COMMUNITY"
+                            },
+                            color = BrandSunsetCoral,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }

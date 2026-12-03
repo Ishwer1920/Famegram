@@ -109,6 +109,8 @@ data class PlayerProfile(
     val recentSearches: List<String> = emptyList(),
     val joinedCommunityIds: List<String> = emptyList(),
     val closeFriendsIds: List<String> = emptyList(),
+    val bioCommunityId: String = "",
+    val bioCommunityName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -166,9 +168,62 @@ data class CreatorProfileSlot(
     val growthHistory: List<Long> = listOf(0L),
     val joinedCommunityIds: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
+    val bioCommunityId: String = "",
+    val bioCommunityName: String = "",
     val createdAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+/**
+ * Public-safe global discovery record stored at `/public_profiles/{profileId}`.
+ * Never stores email, UID, private settings, coins, or billing details.
+ */
+@Keep
+@IgnoreExtraProperties
+data class PublicProfileRecord(
+    @DocumentId val profileId: String = "",
+    val ownerUserId: String = "",
+    val username: String = "",
+    val usernameLower: String = "",
+    val displayName: String = "",
+    val displayNameLower: String = "",
+    val bio: String = "",
+    val category: String = "Digital Creator",
+    val avatarPreset: String = "preset_studio",
+    val coverBannerPreset: String = "preset_travel",
+    val followerCount: Long = 0L,
+    val followingCount: Long = 0L,
+    val verifiedBadge: Boolean = false,
+    val creatorBadgeTier: String = "NONE",
+    val privateAccount: Boolean = false,
+    val bioCommunityId: String = "",
+    val bioCommunityName: String = "",
+    val updatedAtEpochMs: Long = 0L
+)
+
+/**
+ * Creator verification (Blue Tick) application stored at `/verificationApplications/{id}`.
+ */
+@Keep
+@IgnoreExtraProperties
+data class VerificationApplication(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val profileId: String = "",
+    val username: String = "",
+    val displayName: String = "",
+    val category: String = "",
+    val followerCountAtApply: Long = 0L,
+    val tierLabel: String = "",
+    val approvalChancePercent: Int = 0,
+    val knownAsNote: String = "",
+    val proofLink: String = "",
+    val status: String = "PENDING", // PENDING, APPROVED, REJECTED, GIFTED
+    val statusReason: String = "",
+    val isGiftGrant: Boolean = false,
+    val appliedAtEpochMs: Long = 0L,
+    val reviewedAtEpochMs: Long = 0L
 )
 
 @Keep
@@ -224,6 +279,8 @@ data class CreatorPost(
     val collaboratorAvatarHex: String = "#DF2C83",
     val collaboratorStatus: String = "NONE", // NONE, PENDING, ACCEPTED, REJECTED
     val keepOriginalAudio: Boolean = true,
+    val promotedCommunityId: String = "",
+    val promotedCommunityName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -254,6 +311,8 @@ data class CreatorStory(
     val audience: String = "PUBLIC",
     val archived: Boolean = false,
     val keepOriginalAudio: Boolean = true,
+    val promotedCommunityId: String = "",
+    val promotedCommunityName: String = "",
     val canvasElementsJson: String = "",
     val viewsCount: Long = 0L,
     val reactionsCount: Long = 0L,

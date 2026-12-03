@@ -149,7 +149,9 @@ object ProfileIsolationEngine {
         highlights = profile.highlights,
         growthHistory = profile.growthHistory,
         joinedCommunityIds = profile.joinedCommunityIds,
-        recentSearches = profile.recentSearches
+        recentSearches = profile.recentSearches,
+        bioCommunityId = profile.bioCommunityId,
+        bioCommunityName = profile.bioCommunityName
     )
 
     data class LegacyRecordInput(

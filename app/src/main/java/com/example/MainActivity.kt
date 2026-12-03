@@ -121,6 +121,7 @@ import com.example.notifications.WorldSyncWorker
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.reauthenticateCurrentGoogleUser
 import com.example.ui.auth.signOutWithCleanup
+import com.example.ui.components.AccountSwitcherBottomSheet
 import com.example.ui.components.CreateMenuOption
 import com.example.ui.components.FeedSkeletonLoadingView
 import com.example.ui.components.FloatingEditorialBottomDock
@@ -200,6 +201,7 @@ class MainActivity : ComponentActivity() {
         NotificationChannels.ensureChannelsCreated(this)
         WorldSyncWorker.schedulePeriodic(this)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
+        extractCommunityUriDeepLink(intent)?.let { _pendingDeepLink.value = it }
         NotificationChannels.extractNotificationDocId(intent)?.let { _pendingNotificationDocId.value = it }
 
         enableEdgeToEdge()
@@ -220,7 +222,26 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
+        extractCommunityUriDeepLink(intent)?.let { _pendingDeepLink.value = it }
         NotificationChannels.extractNotificationDocId(intent)?.let { _pendingNotificationDocId.value = it }
+    }
+
+    private fun extractCommunityUriDeepLink(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        val path = data.path.orEmpty().trim('/')
+        return when {
+            data.scheme.equals("famegram", ignoreCase = true) &&
+                data.host.equals("community", ignoreCase = true) -> {
+                val cid = path.substringBefore('/').trim()
+                if (cid.isNotBlank()) "community:$cid" else "communities"
+            }
+            data.host.equals("famegram.evokinstudios.app", ignoreCase = true) &&
+                path.startsWith("community") -> {
+                val cid = path.removePrefix("community").trim('/').substringBefore('/').trim()
+                if (cid.isNotBlank()) "community:$cid" else "communities"
+            }
+            else -> null
+        }
     }
 
     override fun onStart() {
@@ -263,12 +284,14 @@ private sealed interface AppDestination {
     data object Sandbox : AppDestination
     data object Premium : AppDestination
     data object ManageProfiles : AppDestination
+    data object Verification : AppDestination
     data object AdminDashboard : AppDestination
     data object CoinWallet : AppDestination
     data object Communities : AppDestination
     data class CommunityDetail(val communityId: String) : AppDestination
     data class Followers(val initialTab: Int) : AppDestination
     data class PersonaProfile(val personaId: String) : AppDestination
+    data class PublicProfile(val record: com.example.model.PublicProfileRecord) : AppDestination
     data class AiCharacterProfile(val characterId: String) : AppDestination
     data class EditProfile(val startPreview: Boolean) : AppDestination
     data class OwnStoryView(val storyId: String) : AppDestination
@@ -521,7 +544,12 @@ private fun AuthenticatedFameGramApp(
 
     // Phase 3 & 5: Admin remote config, verified admin session, multi-profile slots, wallet, promos & communities
     val creatorProfiles by viewModel.creatorProfiles.collectAsStateWithLifecycle()
+    val publicProfiles by viewModel.publicProfiles.collectAsStateWithLifecycle()
+    val searchProfileResults by viewModel.searchProfileResults.collectAsStateWithLifecycle()
+    val isSearchingProfiles by viewModel.isSearchingProfiles.collectAsStateWithLifecycle()
     val promotions by viewModel.promotions.collectAsStateWithLifecycle()
+    val verificationApplications by viewModel.verificationApplications.collectAsStateWithLifecycle()
+    val isSubmittingVerification by viewModel.isSubmittingVerification.collectAsStateWithLifecycle()
     val walletSummary by viewModel.walletSummary.collectAsStateWithLifecycle()
     val communities by viewModel.communities.collectAsStateWithLifecycle()
     val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
@@ -539,6 +567,7 @@ private fun AuthenticatedFameGramApp(
 
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
     var showCreateMenu by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
     var promoteTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var dismissedNotifOnboardingThisSession by remember { mutableStateOf(false) }
@@ -827,13 +856,22 @@ private fun AuthenticatedFameGramApp(
                                             activeTab == MainTab.PROFILE
                                         )
                                     )
+                                    val dockInitials = profile.displayName
+                                        .split(" ")
+                                        .filter { it.isNotBlank() }
+                                        .take(2)
+                                        .joinToString("") { it.first().uppercaseChar().toString() }
+                                        .ifBlank { profile.username.take(2).uppercase() }
                                     FloatingEditorialBottomDock(
                                         items = dockItems,
                                         onSelectRoute = { route ->
                                             val target = MainTab.entries.firstOrNull { it.route == route } ?: MainTab.HOME
                                             navigateTo(AppDestination.Main(target))
                                         },
-                                        onOpenCreateMenu = { showCreateMenu = true }
+                                        onOpenCreateMenu = { showCreateMenu = true },
+                                        onLongPressProfile = { showAccountSwitcher = true },
+                                        profileAvatarKey = profile.avatarPreset.ifBlank { null },
+                                        profileInitials = dockInitials
                                     )
                                 }
                             }
@@ -918,6 +956,14 @@ private fun AuthenticatedFameGramApp(
                                                     onNotInterested = { viewModel.markContentNotInterested(it) },
                                                     onOpenCoinWallet = { navigateTo(AppDestination.CoinWallet) },
                                                     onOpenCommunities = { navigateTo(AppDestination.Communities) },
+                                                    communities = communities,
+                                                    onOpenCommunity = { cid ->
+                                                        viewModel.openCommunity(cid)
+                                                        navigateTo(AppDestination.CommunityDetail(cid))
+                                                    },
+                                                    onToggleJoinCommunity = { comm ->
+                                                        viewModel.toggleJoinCommunity(comm)
+                                                    },
                                                     globalAnnouncementText = globalAdminConfig.maintenanceAnnouncement,
                                                     officialAnnouncements = remember(adminAnnouncements) {
                                                         adminAnnouncements.take(10).map { ann ->
@@ -951,6 +997,16 @@ private fun AuthenticatedFameGramApp(
                                                     communities = communities,
                                                     aiCharacters = aiCharacters,
                                                     userAiStates = userAiStates,
+                                                    publicProfiles = publicProfiles,
+                                                    searchProfileResults = searchProfileResults,
+                                                    isSearchingProfiles = isSearchingProfiles,
+                                                    onSearchPublicProfiles = { q -> viewModel.searchPublicProfiles(q) },
+                                                    onOpenPublicProfile = { rec ->
+                                                        navigateTo(AppDestination.PublicProfile(rec))
+                                                    },
+                                                    onToggleFollowPublicProfile = { rec ->
+                                                        viewModel.toggleFollowPublicProfile(rec)
+                                                    },
                                                     onOpenAiCharacterProfile = { ch ->
                                                         navigateTo(AppDestination.AiCharacterProfile(ch.characterId))
                                                     },
@@ -1091,6 +1147,11 @@ private fun AuthenticatedFameGramApp(
                                                     onDeletePost = { viewModel.deleteOwnPost(it) },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
+                                                    onOpenVerification = { navigateTo(AppDestination.Verification) },
+                                                    onOpenCommunity = { cid ->
+                                                        viewModel.openCommunity(cid)
+                                                        navigateTo(AppDestination.CommunityDetail(cid))
+                                                    },
                                                     onPromotePost = { promoteTargetPost = it },
                                                     creatorProfiles = creatorProfiles,
                                                     onSwitchProfile = { profileId ->
@@ -1555,6 +1616,16 @@ private fun AuthenticatedFameGramApp(
                                             }
                                         }
 
+                                        AppDestination.Verification -> com.example.ui.screens.VerificationApplicationScreen(
+                                            profile = profile,
+                                            applications = verificationApplications,
+                                            isSubmitting = isSubmittingVerification,
+                                            onBack = { navigateBack() },
+                                            onSubmitApplication = { knownAs, proof ->
+                                                viewModel.submitVerificationApplication(knownAs, proof)
+                                            }
+                                        )
+
                                         AppDestination.CoinWallet -> CoinWalletAndPromotionsScreen(
                                             profile = profile,
                                             walletSummary = walletSummary,
@@ -1563,7 +1634,22 @@ private fun AuthenticatedFameGramApp(
                                             ownPosts = posts,
                                             onBack = { navigateBack() },
                                             onOpenTasks = { navigateTo(AppDestination.Tasks) },
-                                            onOpenPromotePicker = { promoteTargetPost = it }
+                                            onOpenPromotePicker = { promoteTargetPost = it },
+                                            availableProfiles = creatorProfiles,
+                                            onSwitchProfile = { profileId -> viewModel.switchCreatorProfile(profileId) },
+                                            ownStories = stories,
+                                            onOpenPromoteStory = { story ->
+                                                promoteTargetPost = CreatorPost(
+                                                    id = story.id,
+                                                    userId = story.userId,
+                                                    profileId = story.profileId.ifBlank { profile.activeProfileId.ifBlank { "primary" } },
+                                                    mediaType = "STORY",
+                                                    mediaKey = story.mediaKey,
+                                                    caption = story.overlayText.ifBlank { "Story Promotion" },
+                                                    promotedCommunityId = story.promotedCommunityId,
+                                                    promotedCommunityName = story.promotedCommunityName
+                                                )
+                                            }
                                         )
 
                                         AppDestination.Communities -> CommunitiesHubScreen(
@@ -1620,7 +1706,20 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onReportOrHidePost = { postId, hide ->
                                                         viewModel.reportOrHideCommunityPost(community.id, postId, hide)
-                                                    }
+                                                    },
+                                                    onSetBioCommunity = { comm ->
+                                                        viewModel.setBioCommunity(comm)
+                                                    },
+                                                    onShareCommunity = { comm, format ->
+                                                        viewModel.shareCommunityToFeed(comm, format)
+                                                    },
+                                                    onUpdateCommunity = { cid, name, desc, rules, priv ->
+                                                        viewModel.updateCommunityDetails(cid, name, desc, rules, priv)
+                                                    },
+                                                    onDeleteCommunity = { cid ->
+                                                        viewModel.deleteCommunity(cid) { navigateBack() }
+                                                    },
+                                                    onOpenPromotions = { navigateTo(AppDestination.CoinWallet) }
                                                 )
                                             }
                                         }
@@ -1676,6 +1775,25 @@ private fun AuthenticatedFameGramApp(
                                             onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
                                             onToggleFollowPersona = { viewModel.toggleFollowPersona(it) }
                                         )
+
+                                        is AppDestination.PublicProfile -> {
+                                            val rec = dest.record
+                                            val followKey = "pub_${rec.ownerUserId}_${rec.profileId}"
+                                            val isFollowingCreator = followKey in profile.followingIds || rec.profileId in profile.followingIds
+                                            val isOwn = rec.ownerUserId == profile.userId &&
+                                                rec.profileId == profile.activeProfileId.ifBlank { "primary" }
+                                            com.example.ui.screens.PublicProfileScreen(
+                                                record = rec,
+                                                isFollowing = isFollowingCreator,
+                                                isOwnProfile = isOwn,
+                                                onBack = { navigateBack() },
+                                                onToggleFollow = { viewModel.toggleFollowPublicProfile(rec) },
+                                                onOpenCommunity = { cid ->
+                                                    viewModel.openCommunity(cid)
+                                                    navigateTo(AppDestination.CommunityDetail(cid))
+                                                }
+                                            )
+                                        }
 
                                         is AppDestination.PersonaProfile -> {
                                             val persona = CelebrityCatalog.findById(dest.personaId)
@@ -2045,6 +2163,23 @@ private fun AuthenticatedFameGramApp(
                                 }
                             }
                         }
+                    }
+
+                    if (showAccountSwitcher) {
+                        AccountSwitcherBottomSheet(
+                            profiles = creatorProfiles,
+                            activeProfileId = profile.activeProfileId.ifBlank { "primary" },
+                            onSelectProfile = { profileId ->
+                                viewModel.switchCreatorProfile(profileId)
+                            },
+                            onAddAccount = {
+                                navigateTo(AppDestination.ManageProfiles)
+                            },
+                            onManageAccounts = {
+                                navigateTo(AppDestination.ManageProfiles)
+                            },
+                            onDismiss = { showAccountSwitcher = false }
+                        )
                     }
 
                     // Phase 3: Post-Onboarding Premium Introduction Pop-Up (NO PRICES on first presentation)

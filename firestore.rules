@@ -1085,5 +1085,31 @@ service cloud.firestore {
       // Strictly server-only scheduled job pagination cursors
       allow read, write: if false;
     }
+
+    match /public_profiles/{profileDocId} {
+      // Signed-in global creator search index (public-safe fields only; never leaks email)
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               isValidId(profileDocId) &&
+                               incoming().ownerUserId == request.auth.uid &&
+                               incoming().profileId is string && incoming().profileId.size() >= 1 &&
+                               incoming().username is string && incoming().username.size() >= 1 && incoming().username.size() <= 30 &&
+                               !('email' in incoming()) &&
+                               (!('verifiedBadge' in incoming()) ||
+                                 incoming().verifiedBadge == false ||
+                                 (existing() != null && existing().verifiedBadge == true));
+      allow delete: if isSignedIn() && existing().ownerUserId == request.auth.uid;
+    }
+
+    match /verificationApplications/{appId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().profileId is string && incoming().profileId.size() >= 1 &&
+                       incoming().status == 'PENDING' &&
+                       incoming().isGiftGrant == false;
+      // Only Cloud Functions / Admin SDK can approve, reject, or grant Verification Gifts
+      allow update, delete: if false;
+    }
   }
 }

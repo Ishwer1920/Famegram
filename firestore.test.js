@@ -722,12 +722,24 @@ test("Communities, Admin RBAC team, Announcements, and Diagnostics enforce acces
       updatedAt: updated,
     })
   );
+  // Owner posts in community; non-owner member cannot post (Phase 3 owner-only posting)
   await assertSucceeds(
-    bobDb.collection("communities").doc("comm_street_photo").collection("posts").doc("cpost_1").set({
+    aliceDb.collection("communities").doc("comm_street_photo").collection("posts").doc("cpost_1").set({
+      communityId: "comm_street_photo",
+      authorUid: ALICE_UID,
+      postType: "POST",
+      text: "Check out this reflection shot!",
+      likesCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    bobDb.collection("communities").doc("comm_street_photo").collection("posts").doc("cpost_2").set({
       communityId: "comm_street_photo",
       authorUid: BOB_UID,
       postType: "POST",
-      text: "Check out this reflection shot!",
+      text: "Member post should be rejected",
       likesCount: 0,
       createdAt: created,
       updatedAt: created,
@@ -994,6 +1006,67 @@ test("Priority 2: public_profiles search index & verificationApplications preven
   );
   await assertFails(
     bobDb.collection("verificationApplications").doc("app_alice_1").get()
+  );
+});
+
+test("Phase 3 & 4: owner-only community posting & account_archives email backup isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const ts = new Date();
+
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_clean_1").set({
+      name: "Clean Founders",
+      ownerUid: ALICE_UID,
+      ownerProfileId: "primary",
+      visibility: "PUBLIC",
+      memberCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner can post inside community
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_clean_1").collection("posts").doc("cpost_1").set({
+      communityId: "comm_clean_1",
+      authorUid: ALICE_UID,
+      postType: "ANNOUNCEMENT",
+      text: "Official owner announcement",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-owner member CANNOT post messages inside community
+  await assertFails(
+    bobDb.collection("communities").doc("comm_clean_1").collection("posts").doc("cpost_2").set({
+      communityId: "comm_clean_1",
+      authorUid: BOB_UID,
+      postType: "POST",
+      text: "Unauthorized member message",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Gmail-linked account_archives is strictly owner-only
+  await assertSucceeds(
+    aliceDb.collection("account_archives").doc("alice_hash_123").set({
+      firebaseUid: ALICE_UID,
+      emailHash: "alice_hash_123",
+      savedAtEpochMs: Date.now(),
+      snapshotJson: "{\"schemaVersion\":1}",
+    })
+  );
+  await assertSucceeds(aliceDb.collection("account_archives").doc("alice_hash_123").get());
+  await assertFails(bobDb.collection("account_archives").doc("alice_hash_123").get());
+  await assertFails(
+    bobDb.collection("account_archives").doc("alice_hash_123").set({
+      firebaseUid: BOB_UID,
+      emailHash: "alice_hash_123",
+      snapshotJson: "{}",
+    })
   );
 });
 

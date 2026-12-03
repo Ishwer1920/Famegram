@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -151,7 +152,10 @@ data class StorySegmentItem(
     val reactionsCount: Long = 0L,
     val viewers: List<String> = emptyList(),
     val replies: List<String> = emptyList(),
-    val highlightTitle: String = ""
+    val highlightTitle: String = "",
+    val promotedCommunityId: String = "",
+    val promotedCommunityName: String = "",
+    val linkUrl: String = ""
 )
 
 /**
@@ -205,7 +209,8 @@ fun InteractiveStoryViewerScreen(
     onOpenPersonaChat: (DirectoryPersona) -> Unit,
     onReportStory: (storyId: String, reason: String) -> Unit,
     onVoteStoryPoll: (storyId: String, optionIndex: Int) -> Unit = { _, _ -> },
-    onCountdownExpired: (storyId: String, countdownTitle: String) -> Unit = { _, _ -> }
+    onCountdownExpired: (storyId: String, countdownTitle: String) -> Unit = { _, _ -> },
+    onOpenCommunity: (String) -> Unit = {}
 ) {
     if (decks.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -617,6 +622,48 @@ fun InteractiveStoryViewerScreen(
         // Floating Emoji Particle Burst Layer (matching reference screenshots)
         floatingParticles.forEach { particle ->
             FloatingEmojiOverlay(particle = particle)
+        }
+
+        // Interactive Community Promo CTA Sticker/Button (never clipped, direct navigation to communityId)
+        if (currentSegment.promotedCommunityId.isNotBlank()) {
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onOpenCommunity(currentSegment.promotedCommunityId)
+                },
+                shape = RoundedCornerShape(24.dp),
+                color = BrandCoral,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = 96.dp)
+                    .testTag("story_join_community_cta")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Groups,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = if (currentSegment.promotedCommunityName.isNotBlank()) {
+                            "JOIN COMMUNITY • ${currentSegment.promotedCommunityName}"
+                        } else {
+                            "JOIN COMMUNITY"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         // Bottom Controls: Owner-Only Viewers Bar vs. Other Account Reply + Quick Reactions

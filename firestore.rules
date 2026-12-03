@@ -989,6 +989,7 @@ service cloud.firestore {
                          isValidId(postId) &&
                          incoming().authorUid == request.auth.uid &&
                          incoming().communityId == communityId &&
+                         get(/databases/$(database)/documents/communities/$(communityId)).data.ownerUid == request.auth.uid &&
                          incoming().postType in ['POST', 'POLL', 'ANNOUNCEMENT', 'EVENT'] &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
@@ -1110,6 +1111,23 @@ service cloud.firestore {
                        incoming().isGiftGrant == false;
       // Only Cloud Functions / Admin SDK can approve, reject, or grant Verification Gifts
       allow update, delete: if false;
+    }
+
+    match /account_archives/{emailHash} {
+      allow get: if isSignedIn() && (resource == null || resource.data.firebaseUid == request.auth.uid);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(emailHash) &&
+                       incoming().firebaseUid == request.auth.uid &&
+                       incoming().emailHash == emailHash &&
+                       incoming().snapshotJson is string && incoming().snapshotJson.size() <= 900000;
+      allow update: if isSignedIn() &&
+                       isValidId(emailHash) &&
+                       existing().firebaseUid == request.auth.uid &&
+                       incoming().firebaseUid == request.auth.uid &&
+                       incoming().emailHash == emailHash &&
+                       incoming().snapshotJson is string && incoming().snapshotJson.size() <= 900000;
+      allow delete: if isSignedIn() && existing().firebaseUid == request.auth.uid;
     }
   }
 }

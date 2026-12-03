@@ -121,6 +121,9 @@ import com.example.notifications.WorldSyncWorker
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.reauthenticateCurrentGoogleUser
 import com.example.ui.auth.signOutWithCleanup
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Color
+import com.example.core.formatCompactCount
 import com.example.ui.components.AccountSwitcherBottomSheet
 import com.example.ui.components.CreateMenuOption
 import com.example.ui.components.FeedSkeletonLoadingView
@@ -550,6 +553,8 @@ private fun AuthenticatedFameGramApp(
     val promotions by viewModel.promotions.collectAsStateWithLifecycle()
     val verificationApplications by viewModel.verificationApplications.collectAsStateWithLifecycle()
     val isSubmittingVerification by viewModel.isSubmittingVerification.collectAsStateWithLifecycle()
+    val detectedPhoneBackup by viewModel.detectedPhoneBackup.collectAsStateWithLifecycle()
+    val lastBackupEpochMs by viewModel.lastBackupEpochMs.collectAsStateWithLifecycle()
     val walletSummary by viewModel.walletSummary.collectAsStateWithLifecycle()
     val communities by viewModel.communities.collectAsStateWithLifecycle()
     val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
@@ -568,7 +573,41 @@ private fun AuthenticatedFameGramApp(
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
     var showCreateMenu by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
+    var confirmFormatPhoneBackup by remember { mutableStateOf(false) }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
+
+    val openBackupFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(context, uri)
+        }
+    }
+
+    val openBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            com.example.data.PersistentBackupManager.saveSafTreeUri(context, uri.toString())
+            viewModel.backupNow(context)
+        }
+    }
+
+    LaunchedEffect(userEmail) {
+        viewModel.checkPhoneBackupsOnStartup(context)
+    }
+
+    LaunchedEffect(posts.size, stories.size, creatorProfiles.size, communities.size, promotions.size) {
+        if (posts.isNotEmpty() || stories.isNotEmpty() || creatorProfiles.size > 1) {
+            viewModel.scheduleDebouncedBackup(context)
+        }
+    }
     var promoteTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var dismissedNotifOnboardingThisSession by remember { mutableStateOf(false) }
     var introPopupHandledThisSession by remember { mutableStateOf(false) }
@@ -1495,6 +1534,14 @@ private fun AuthenticatedFameGramApp(
                                             onUpdateLiveAndStorySettings = { cap, topCount ->
                                                 viewModel.updateLiveAndStorySettings(cap, topCount)
                                             },
+                                            lastBackupEpochMs = lastBackupEpochMs,
+                                            onBackupNow = { viewModel.backupNow(context) },
+                                            onImportBackupFile = {
+                                                openBackupFileLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                                            },
+                                            onSelectBackupFolder = {
+                                                openBackupFolderLauncher.launch(null)
+                                            },
                                             onSwitchGoogleAccount = {
                                                 signOutWithCleanup(
                                                     credentialManager = credentialManager,
@@ -1649,6 +1696,13 @@ private fun AuthenticatedFameGramApp(
                                                     promotedCommunityId = story.promotedCommunityId,
                                                     promotedCommunityName = story.promotedCommunityName
                                                 )
+                                            },
+                                            ownedCommunities = communities.filter { it.ownerUserId == profile.userId },
+                                            onShareCommunityPromo = { comm, format ->
+                                                viewModel.shareCommunityToFeed(comm, format)
+                                            },
+                                            onLaunchCommunityAd = { comm, plan ->
+                                                viewModel.launchCommunityAdCampaign(comm, plan)
                                             }
                                         )
 
@@ -1719,7 +1773,10 @@ private fun AuthenticatedFameGramApp(
                                                     onDeleteCommunity = { cid ->
                                                         viewModel.deleteCommunity(cid) { navigateBack() }
                                                     },
-                                                    onOpenPromotions = { navigateTo(AppDestination.CoinWallet) }
+                                                    onOpenPromotions = { navigateTo(AppDestination.CoinWallet) },
+                                                    onLaunchCommunityAd = { comm, plan ->
+                                                        viewModel.launchCommunityAdCampaign(comm, plan)
+                                                    }
                                                 )
                                             }
                                         }
@@ -1889,7 +1946,10 @@ private fun AuthenticatedFameGramApp(
                                                                         reactionsCount = s.reactionsCount,
                                                                         viewers = s.viewers,
                                                                         replies = s.replies,
-                                                                        highlightTitle = s.highlightTitle
+                                                                        highlightTitle = s.highlightTitle,
+                                                                        promotedCommunityId = s.promotedCommunityId,
+                                                                        promotedCommunityName = s.promotedCommunityName,
+                                                                        linkUrl = s.linkUrl
                                                                     )
                                                                 }
                                                             )
@@ -1970,6 +2030,11 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onReportStory = { storyId, reason ->
                                                         viewModel.reportContent(storyId, reason)
+                                                    },
+                                                    onOpenCommunity = { cid ->
+                                                        navigateBack()
+                                                        viewModel.openCommunity(cid)
+                                                        navigateTo(AppDestination.CommunityDetail(cid))
                                                     }
                                                 )
                                             }
@@ -2179,6 +2244,62 @@ private fun AuthenticatedFameGramApp(
                                 navigateTo(AppDestination.ManageProfiles)
                             },
                             onDismiss = { showAccountSwitcher = false }
+                        )
+                    }
+
+                    detectedPhoneBackup?.let { backupSummary ->
+                        AlertDialog(
+                            onDismissRequest = { confirmFormatPhoneBackup = false },
+                            title = {
+                                Text(
+                                    text = if (confirmFormatPhoneBackup) "Confirm Format & Start Fresh?" else "Previous Save File Found on Phone",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                if (confirmFormatPhoneBackup) {
+                                    Text(
+                                        "This permanently deletes the local backup for ${backupSummary.linkedEmail.ifBlank { "this device" }}. Are you sure you want to start fresh?"
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("Linked Gmail: ${backupSummary.linkedEmail.ifBlank { "Local Backup" }}")
+                                        Text(
+                                            "Profiles (${backupSummary.profileSummaries.size}): " +
+                                                backupSummary.profileSummaries.joinToString(", ") {
+                                                    "@${it.username} (${formatCompactCount(it.followerCount)})"
+                                                }
+                                        )
+                                        Text("File: ${backupSummary.fileName}")
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                if (confirmFormatPhoneBackup) {
+                                    Button(
+                                        onClick = {
+                                            confirmFormatPhoneBackup = false
+                                            viewModel.formatAndStartFresh(context, backupSummary)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandCoral)
+                                    ) { Text("Yes, Format Save", color = Color.White) }
+                                } else {
+                                    Button(
+                                        onClick = { viewModel.restoreFromBackup(context, backupSummary) }
+                                    ) { Text("Sign In & Restore Save") }
+                                }
+                            },
+                            dismissButton = {
+                                if (confirmFormatPhoneBackup) {
+                                    TextButton(onClick = { confirmFormatPhoneBackup = false }) {
+                                        Text("Back")
+                                    }
+                                } else {
+                                    TextButton(onClick = { confirmFormatPhoneBackup = true }) {
+                                        Text("Format / Start Fresh")
+                                    }
+                                }
+                            }
                         )
                     }
 

@@ -136,7 +136,11 @@ fun SettingsAndSandboxScreen(
     onSwitchGoogleAccount: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteActiveProfileOnly: () -> Unit = {},
-    onDeleteAccount: () -> Unit = {}
+    onDeleteAccount: () -> Unit = {},
+    lastBackupEpochMs: Long = 0L,
+    onBackupNow: () -> Unit = {},
+    onImportBackupFile: () -> Unit = {},
+    onSelectBackupFolder: () -> Unit = {}
 ) {
     var accessCodeInput by remember { mutableStateOf("") }
     var codeError by remember { mutableStateOf<String?>(null) }
@@ -781,6 +785,62 @@ fun SettingsAndSandboxScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Privacy & Terms", style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
+                }
+            }
+
+            // Phase 4: Uninstall-Surviving Backup & Device Storage (Documents/FameGram + Gmail Cloud Archive)
+            item(key = "backup_device_storage_section") {
+                val lastBackupLabel = remember(lastBackupEpochMs) {
+                    if (lastBackupEpochMs > 0L) {
+                        SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US).format(Date(lastBackupEpochMs))
+                    } else {
+                        "Not backed up yet"
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Backup & Device Storage",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Saved to Documents/FameGram/ (.fgbackup) & Gmail Cloud Archive • Last backup: $lastBackupLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onBackupNow,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandAmber),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Backup Now", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = onImportBackupFile,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Restore File")
+                            }
+                        }
+                        TextButton(
+                            onClick = onSelectBackupFolder,
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            Text("Grant Backup Folder Access (SAF)", color = BrandAmber)
                         }
                     }
                 }

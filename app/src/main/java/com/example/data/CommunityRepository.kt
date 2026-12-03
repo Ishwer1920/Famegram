@@ -64,9 +64,9 @@ class CommunityRepository(
                     CommunityPost::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ).filterNot { it.hiddenByModeration }
-                if (remote.isEmpty()) starterPostsFor(communityId) else remote + starterPostsFor(communityId).filter { s -> remote.none { it.id == s.id } }
+                remote
             }
-            .catch { emit(starterPostsFor(communityId)) }
+            .catch { emit(emptyList()) }
     }
 
     suspend fun createCommunity(
@@ -103,7 +103,7 @@ class CommunityRepository(
                     "moderatorUids" to emptyList<String>(),
                     "bannedUids" to emptyList<String>(),
                     "interestTags" to interestTags.take(8),
-                    "pinnedAnnouncement" to "Welcome to $cleanName! Introduce yourself below.",
+                    "pinnedAnnouncement" to "",
                     "nextEventTitle" to "",
                     "nextEventTimeLabel" to "",
                     "isFeaturedTrending" to false,
@@ -194,6 +194,22 @@ class CommunityRepository(
         }
     }
 
+    suspend fun incrementCommunityMembersFromPromo(
+        communityId: String,
+        joinedDelta: Long
+    ): Result<Unit> {
+        if (joinedDelta <= 0L || communityId.isBlank()) return Result.success(Unit)
+        return runCatching {
+            communitiesCol().document(communityId).update(
+                mapOf(
+                    "memberCount" to FieldValue.increment(joinedDelta),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Unit
+        }
+    }
+
     suspend fun joinOrLeaveCommunity(community: Community, currentlyJoined: Boolean): Result<Boolean> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         return runCatching {
@@ -247,6 +263,9 @@ class CommunityRepository(
         eventTimeLabel: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        if (community.ownerUid != uid) {
+            return Result.failure(IllegalStateException("Only the community owner can post messages."))
+        }
         val cleanText = text.trim().take(600)
         if (cleanText.isBlank() && pollQuestion.isBlank()) {
             return Result.failure(IllegalArgumentException("Enter post content or a poll question."))

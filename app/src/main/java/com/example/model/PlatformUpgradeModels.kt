@@ -67,7 +67,11 @@ data class PromotionCampaign(
     val userId: String = "",
     val profileId: String = "",
     val contentId: String = "",
-    val contentType: String = "POST", // POST, REEL, VIDEO
+    val contentType: String = "POST", // POST, REEL, VIDEO, STORY, COMMUNITY
+    val promoType: String = "CONTENT", // CONTENT, COMMUNITY
+    val promoChannel: String = "AD", // STORY, POST, REEL, AD
+    val targetCommunityId: String = "",
+    val targetCommunityName: String = "",
     val contentCaption: String = "",
     val contentMediaKey: String = "preset_lifestyle",
     val planId: String = "SMALL", // SMALL, MEDIUM, LARGE
@@ -91,6 +95,9 @@ data class PromotionCampaign(
     val saves: Long = 0L,
     val profileVisits: Long = 0L,
     val followsAttributed: Long = 0L,
+    val ctaClicks: Long = 0L,
+    val membersJoined: Long = 0L,
+    val conversionRatePct: Double = 0.0,
     val lastTickEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

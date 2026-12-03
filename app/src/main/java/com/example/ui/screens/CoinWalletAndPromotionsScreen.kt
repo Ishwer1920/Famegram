@@ -114,7 +114,10 @@ fun CoinWalletAndPromotionsScreen(
     availableProfiles: List<CreatorProfileSlot> = emptyList(),
     onSwitchProfile: (String) -> Unit = {},
     ownStories: List<CreatorStory> = emptyList(),
-    onOpenPromoteStory: (CreatorStory) -> Unit = {}
+    onOpenPromoteStory: (CreatorStory) -> Unit = {},
+    ownedCommunities: List<com.example.model.Community> = emptyList(),
+    onShareCommunityPromo: (com.example.model.Community, String) -> Unit = { _, _ -> },
+    onLaunchCommunityAd: (com.example.model.Community, PromotionPlan) -> Unit = { _, _ -> }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Wallet, 1 = Promotions
     var txFilter by remember { mutableStateOf("ALL") }
@@ -473,6 +476,86 @@ fun CoinWalletAndPromotionsScreen(
                                                 Text("@${slot.username} (${formatCompactCount(slot.followerCount)})")
                                             }
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (ownedCommunities.isNotEmpty()) {
+                        item(key = "promote_community_card") {
+                            var selectedCommunityId by remember(ownedCommunities) {
+                                mutableStateOf(ownedCommunities.firstOrNull()?.id.orEmpty())
+                            }
+                            var selectedAdPlan by remember { mutableStateOf(PromotionPlan.SMALL) }
+                            val selectedComm = ownedCommunities.firstOrNull { it.id == selectedCommunityId }
+                                ?: ownedCommunities.first()
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = BrandViolet.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, BrandViolet.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        "Promote a Community",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = FameGold
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(ownedCommunities, key = { "promo_comm_${it.id}" }) { comm ->
+                                            FilterChip(
+                                                selected = comm.id == selectedComm.id,
+                                                onClick = { selectedCommunityId = comm.id },
+                                                label = { Text("${comm.name} (${formatCompactCount(comm.memberCount)})") }
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onShareCommunityPromo(selectedComm, "STORY") },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                        ) { Text("Story", fontSize = 11.sp) }
+                                        OutlinedButton(
+                                            onClick = { onShareCommunityPromo(selectedComm, "POST") },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                        ) { Text("Post", fontSize = 11.sp) }
+                                        OutlinedButton(
+                                            onClick = { onShareCommunityPromo(selectedComm, "REEL") },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                        ) { Text("Reel", fontSize = 11.sp) }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        PromotionPlan.entries.forEach { plan ->
+                                            FilterChip(
+                                                selected = selectedAdPlan == plan,
+                                                onClick = { selectedAdPlan = plan },
+                                                label = { Text("${plan.defaultCoinCost}c", fontSize = 11.sp) }
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Button(
+                                            onClick = { onLaunchCommunityAd(selectedComm, selectedAdPlan) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = FameAmber),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Run Ad", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
@@ -903,19 +986,28 @@ private fun PromotionCampaignAnalyticsCard(campaign: PromotionCampaign) {
                 barHeight = 7.dp
             )
 
-            // 8-metric organic analytics breakdown
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                PromoStatPill("Impressions", formatCompactCount(campaign.impressions))
-                PromoStatPill("Reach", formatCompactCount(campaign.reach))
-                PromoStatPill("Plays", formatCompactCount(campaign.plays))
-                PromoStatPill("Follows", "+${formatCompactCount(campaign.followsAttributed)}")
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                PromoStatPill("Likes", formatCompactCount(campaign.likes))
-                PromoStatPill("Comments", formatCompactCount(campaign.comments))
-                PromoStatPill("Shares", formatCompactCount(campaign.shares))
-                PromoStatPill("Profile Visits", formatCompactCount(campaign.profileVisits))
+            // 8-metric organic analytics breakdown (with Community conversion metrics when applicable)
+            if (campaign.promoType == "COMMUNITY") {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    PromoStatPill("Views", formatCompactCount(campaign.reach.coerceAtLeast(campaign.impressions)))
+                    PromoStatPill("CTA Clicks", formatCompactCount(campaign.ctaClicks))
+                    PromoStatPill("Joined", "+${formatCompactCount(campaign.membersJoined)}")
+                    PromoStatPill("Conv. Rate", String.format("%.1f%%", campaign.conversionRatePct))
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    PromoStatPill("Impressions", formatCompactCount(campaign.impressions))
+                    PromoStatPill("Reach", formatCompactCount(campaign.reach))
+                    PromoStatPill("Plays", formatCompactCount(campaign.plays))
+                    PromoStatPill("Follows", "+${formatCompactCount(campaign.followsAttributed)}")
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    PromoStatPill("Likes", formatCompactCount(campaign.likes))
+                    PromoStatPill("Comments", formatCompactCount(campaign.comments))
+                    PromoStatPill("Shares", formatCompactCount(campaign.shares))
+                    PromoStatPill("Profile Visits", formatCompactCount(campaign.profileVisits))
+                }
             }
         }
     }

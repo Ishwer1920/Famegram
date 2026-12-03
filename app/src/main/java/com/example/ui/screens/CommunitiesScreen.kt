@@ -43,10 +43,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -409,15 +411,18 @@ fun CommunityDetailScreen(
     onShareCommunity: (Community, String) -> Unit = { _, _ -> },
     onUpdateCommunity: (String, String, String, String, Boolean) -> Unit = { _, _, _, _, _ -> },
     onDeleteCommunity: (String) -> Unit = {},
-    onOpenPromotions: () -> Unit = {}
+    onOpenPromotions: () -> Unit = {},
+    onLaunchCommunityAd: (Community, com.example.model.PromotionPlan) -> Unit = { _, _ -> }
 ) {
+    val isOwner = community.ownerUserId == profile.userId
     val isJoined = community.id in profile.joinedCommunityIds || profile.userId in community.memberIds
-    val isModerator = community.ownerUserId == profile.userId ||
+    val isModerator = isOwner ||
         profile.userId in community.adminIds ||
         profile.userId in community.moderatorIds
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showComposer by remember { mutableStateOf(false) }
+    var showPromoteSheet by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var commentTargetPostId by remember { mutableStateOf<String?>(null) }
@@ -453,6 +458,11 @@ fun CommunityDetailScreen(
                     }
                 },
                 actions = {
+                    if (isOwner) {
+                        TextButton(onClick = { showPromoteSheet = true }, modifier = Modifier.testTag("community_promote_btn")) {
+                            Text("Promote", color = FameGold, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     TextButton(onClick = onToggleJoin, modifier = Modifier.testTag("community_detail_join_btn")) {
                         Text(
                             if (isJoined) "Joined" else "Join",
@@ -465,7 +475,7 @@ fun CommunityDetailScreen(
             )
         },
         floatingActionButton = {
-            if (isJoined) {
+            if (isOwner) {
                 FloatingActionButton(
                     onClick = { showComposer = true },
                     containerColor = FameAmber,
@@ -764,6 +774,72 @@ fun CommunityDetailScreen(
                 TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showPromoteSheet) {
+        var selectedPlan by remember { mutableStateOf(com.example.model.PromotionPlan.SMALL) }
+        ModalBottomSheet(onDismissRequest = { showPromoteSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Promote ${community.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Choose how you want to grow members with an interactive JOIN COMMUNITY button:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        showPromoteSheet = false
+                        onShareCommunity(community, "STORY")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("1. Promote via Story (Interactive CTA)") }
+                Button(
+                    onClick = {
+                        showPromoteSheet = false
+                        onShareCommunity(community, "POST")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("2. Promote via Feed Post (CTA Card)") }
+                Button(
+                    onClick = {
+                        showPromoteSheet = false
+                        onShareCommunity(community, "REEL")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("3. Promote via Reel (Discovery CTA)") }
+                HorizontalDivider()
+                Text("4. Run FameGram Ad Campaign", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.example.model.PromotionPlan.entries.forEach { plan ->
+                        FilterChip(
+                            selected = selectedPlan == plan,
+                            onClick = { selectedPlan = plan },
+                            label = { Text("${plan.title} (${plan.defaultCoinCost}c)") }
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        showPromoteSheet = false
+                        onLaunchCommunityAd(community, selectedPlan)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FameAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Launch Ad (${selectedPlan.defaultCoinCost} Coins • ${selectedPlan.durationHours}h)",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
     }
 
     if (showDeleteConfirm) {

@@ -511,6 +511,114 @@ class GameRepository(
         }
     }
 
+    suspend fun saveCloudArchive(
+        userId: String,
+        email: String,
+        snapshotJson: String,
+        savedAtEpochMs: Long
+    ): Result<Unit> {
+        if (email.isBlank()) return Result.success(Unit)
+        val emailHash = PersistentBackupManager.hashEmail(email)
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("account_archives").document(emailHash).set(
+                mapOf(
+                    "firebaseUid" to uid,
+                    "emailHash" to emailHash,
+                    "savedAtEpochMs" to savedAtEpochMs,
+                    "snapshotJson" to snapshotJson.take(890_000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun loadCloudArchive(userId: String, email: String): PersistentBackupManager.PhoneBackupSummary? {
+        if (email.isBlank()) return null
+        val emailHash = PersistentBackupManager.hashEmail(email)
+        return try {
+            requireUserId(userId)
+            val snap = db.collection("account_archives").document(emailHash).get().await()
+            if (!snap.exists()) return null
+            val raw = snap.getString("snapshotJson").orEmpty()
+            PersistentBackupManager.parseAndVerifyBackup(raw, "cloud_archive_$emailHash.fgbackup")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun restoreBackupSnapshotToCloud(
+        userId: String,
+        snapshot: PersistentBackupManager.FameGramBackupSnapshot
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId(userId)
+            val primary = snapshot.primaryProfile
+            userDoc(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "username" to primary.username,
+                    "displayName" to primary.displayName,
+                    "bio" to primary.bio,
+                    "website" to primary.website,
+                    "category" to primary.category,
+                    "avatarPreset" to primary.avatarPreset,
+                    "coverBannerPreset" to primary.coverBannerPreset,
+                    "followerCount" to primary.followerCount,
+                    "followingCount" to primary.followingCount,
+                    "coins" to primary.coins,
+                    "reputation" to primary.reputation,
+                    "activeProfileId" to snapshot.activeProfileId.ifBlank { "primary" },
+                    "bioCommunityId" to primary.bioCommunityId,
+                    "bioCommunityName" to primary.bioCommunityName,
+                    "joinedCommunityIds" to primary.joinedCommunityIds,
+                    "followingIds" to primary.followingIds,
+                    "growthHistory" to primary.growthHistory.ifEmpty { listOf(primary.followerCount) },
+                    "onboardingCompleted" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            ).await()
+
+            snapshot.creatorProfiles.forEach { slot ->
+                upsertCreatorProfileSlot(uid, slot.copy(userId = uid))
+            }
+            snapshot.posts.forEach { post ->
+                if (post.id.isNotBlank()) {
+                    userDoc(uid).collection("posts").document(post.id)
+                        .set(post.copy(userId = uid), com.google.firebase.firestore.SetOptions.merge())
+                        .await()
+                }
+            }
+            snapshot.stories.forEach { story ->
+                if (story.id.isNotBlank()) {
+                    userDoc(uid).collection("stories").document(story.id)
+                        .set(story.copy(userId = uid), com.google.firebase.firestore.SetOptions.merge())
+                        .await()
+                }
+            }
+            snapshot.promotions.forEach { promo ->
+                if (promo.id.isNotBlank()) {
+                    userDoc(uid).collection("promotions").document(promo.id)
+                        .set(promo.copy(userId = uid), com.google.firebase.firestore.SetOptions.merge())
+                        .await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     // --- REALTIME OBSERVATION FLOWS ---
 
     fun observeProfile(userId: String): Flow<PlayerProfile?> = flow {
@@ -1966,6 +2074,62 @@ class GameRepository(
      * records a `CoinTransaction` (`PROMOTION`), and creates the `PromotionCampaign`.
      * NEVER grants instant fake likes, views, or followers.
      */
+    suspend fun createOrganicCommunityPromoTracker(
+        userId: String,
+        campaign: com.example.model.PromotionCampaign
+    ): Result<String> {
+        val path = "users/$userId/promotions/${campaign.idempotencyKey}"
+        return try {
+            val uid = requireUserId(userId)
+            val promoRef = userDoc(uid).collection("promotions").document(campaign.idempotencyKey.take(80))
+            promoRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "profileId" to ProfileIsolationEngine.normalizeProfileId(campaign.profileId).take(64),
+                    "contentId" to campaign.contentId.take(80),
+                    "contentType" to campaign.contentType.take(20),
+                    "promoType" to "COMMUNITY",
+                    "promoChannel" to campaign.promoChannel.ifBlank { "POST" }.take(20),
+                    "targetCommunityId" to campaign.targetCommunityId.take(120),
+                    "targetCommunityName" to campaign.targetCommunityName.take(80),
+                    "contentCaption" to campaign.contentCaption.take(120),
+                    "contentMediaKey" to campaign.contentMediaKey.take(300),
+                    "planId" to campaign.planId.ifBlank { "ORGANIC" }.take(20),
+                    "coinsSpent" to 0L,
+                    "durationHours" to campaign.durationHours.coerceIn(1L, 168L),
+                    "discoveryMultiplier" to campaign.discoveryMultiplier.coerceIn(1.0, 5.0),
+                    "estimatedReachMin" to campaign.estimatedReachMin.coerceAtLeast(0L),
+                    "estimatedReachMax" to campaign.estimatedReachMax.coerceAtLeast(0L),
+                    "impressions" to 0L,
+                    "reach" to 0L,
+                    "plays" to 0L,
+                    "likes" to 0L,
+                    "comments" to 0L,
+                    "shares" to 0L,
+                    "saves" to 0L,
+                    "profileVisits" to 0L,
+                    "followsAttributed" to 0L,
+                    "ctaClicks" to 0L,
+                    "membersJoined" to 0L,
+                    "conversionRatePct" to 0.0,
+                    "status" to "ACTIVE",
+                    "idempotencyKey" to campaign.idempotencyKey.take(80),
+                    "startedAtEpochMs" to campaign.startedAtEpochMs,
+                    "endsAtEpochMs" to campaign.endsAtEpochMs,
+                    "lastTickEpochMs" to campaign.lastTickEpochMs,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(promoRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun launchPromotionAtomic(
         userId: String,
         campaign: com.example.model.PromotionCampaign
@@ -1983,9 +2147,21 @@ class GameRepository(
                 if (existingPromo.exists()) {
                     return@runTransaction promoRef.id
                 }
-                val postSnap = tx.get(postRef)
-                if (!postSnap.exists() || postSnap.getString("userId") != uid) {
-                    throw IllegalStateException("You can only promote your own posts or reels.")
+                if (campaign.promoType == "COMMUNITY" && campaign.contentType == "COMMUNITY") {
+                    val commSnap = tx.get(db.collection("communities").document(campaign.targetCommunityId))
+                    if (!commSnap.exists() || commSnap.getString("ownerUid") != uid) {
+                        throw IllegalStateException("You can only run FameGram Ads for your own community.")
+                    }
+                } else if (campaign.contentType == "STORY") {
+                    val storySnap = tx.get(userRef.collection("stories").document(campaign.contentId))
+                    if (!storySnap.exists() || storySnap.getString("userId") != uid) {
+                        throw IllegalStateException("You can only promote your own stories.")
+                    }
+                } else {
+                    val postSnap = tx.get(postRef)
+                    if (!postSnap.exists() || postSnap.getString("userId") != uid) {
+                        throw IllegalStateException("You can only promote your own posts or reels.")
+                    }
                 }
                 val userSnap = tx.get(userRef)
                 val currentCoins = userSnap.getLong("coins") ?: 0L
@@ -2011,6 +2187,10 @@ class GameRepository(
                         "profileId" to ProfileIsolationEngine.normalizeProfileId(campaign.profileId).take(64),
                         "contentId" to campaign.contentId.take(80),
                         "contentType" to campaign.contentType.take(20),
+                        "promoType" to campaign.promoType.ifBlank { "CONTENT" }.take(20),
+                        "promoChannel" to campaign.promoChannel.ifBlank { "AD" }.take(20),
+                        "targetCommunityId" to campaign.targetCommunityId.take(120),
+                        "targetCommunityName" to campaign.targetCommunityName.take(80),
                         "contentCaption" to campaign.contentCaption.take(120),
                         "contentMediaKey" to campaign.contentMediaKey.take(300),
                         "planId" to campaign.planId.take(20),
@@ -2028,6 +2208,9 @@ class GameRepository(
                         "saves" to 0L,
                         "profileVisits" to 0L,
                         "followsAttributed" to 0L,
+                        "ctaClicks" to 0L,
+                        "membersJoined" to 0L,
+                        "conversionRatePct" to 0.0,
                         "status" to "ACTIVE",
                         "idempotencyKey" to campaign.idempotencyKey.take(80),
                         "startedAtEpochMs" to campaign.startedAtEpochMs,

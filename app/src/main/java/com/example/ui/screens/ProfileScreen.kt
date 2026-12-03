@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -269,71 +271,38 @@ fun ProfileScreen(
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CoverIconCircle(
-                                    onClick = onOpenGoLive,
-                                    tag = "profile_go_live_button"
-                                ) {
-                                    Icon(
-                                        Icons.Default.LiveTv,
-                                        contentDescription = "Go Live",
-                                        tint = Color(0xFFFF4D5A),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                CoverIconCircle(
-                                    onClick = onOpenWallet,
-                                    tag = "profile_wallet_button"
-                                ) {
-                                    Icon(
-                                        Icons.Default.AccountBalanceWallet,
-                                        contentDescription = "Coin Wallet & Promotions",
-                                        tint = BrandGold,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                CoverIconCircle(
-                                    onClick = onOpenVerification,
-                                    tag = "profile_verification_button"
-                                ) {
-                                    Icon(
-                                        Icons.Default.Verified,
-                                        contentDescription = "Blue Tick Verification",
-                                        tint = Color(0xFF3897F0),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                CoverIconCircle(
-                                    onClick = onOpenTasks,
-                                    tag = "profile_tasks_button"
-                                ) {
-                                    Icon(
-                                        Icons.Default.CardGiftcard,
-                                        contentDescription = "Tasks and Rewards",
-                                        tint = BrandAmber,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                CoverIconCircle(
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
                                     onClick = onOpenDashboard,
-                                    tag = "profile_dashboard_button"
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99121522))
+                                        .testTag("profile_dashboard_button")
                                 ) {
                                     Icon(
-                                        Icons.Default.Analytics,
-                                        contentDescription = "Creator Dashboard",
+                                        imageVector = Icons.Rounded.Insights,
+                                        contentDescription = "Creator's Hub",
                                         tint = Color.White,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
-                                CoverIconCircle(
+                                IconButton(
                                     onClick = onOpenSettings,
-                                    tag = "profile_settings_button"
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99121522))
+                                        .testTag("profile_settings_button")
                                 ) {
                                     Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "Settings and Sandbox",
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = "Settings",
                                         tint = Color.White,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
@@ -530,116 +499,6 @@ fun ProfileScreen(
                         onClick = onOpenDashboard,
                         tag = "profile_likes_stat"
                     )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // v6.0 2x2 Bento Stat Grid + Daily Streak + Creator Trophy Shelf
-                val bentoEngagementText = remember(profile.followerCount, profile.totalLikes, profile.totalComments) {
-                    if (profile.followerCount <= 0L) "0.0%"
-                    else String.format(
-                        "%.1f%%",
-                        (((profile.totalLikes + profile.totalComments).toDouble() / profile.followerCount.toDouble()) * 100.0)
-                            .coerceIn(0.1, 99.9)
-                    )
-                }
-                val unlockedPlaques = remember(profile.followerCount) {
-                    com.example.engine.ViralGameplayEngine.unlockedPlaquesFor(profile.followerCount)
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        com.example.ui.components.BentoStatTile(
-                            label = "Followers",
-                            value = formatCompactCount(profile.followerCount),
-                            accent = com.example.ui.theme.NeonCyan,
-                            subtitle = "${profile.dailyLoginStreak.coerceAtLeast(1)}d streak (${String.format("%.2fx", com.example.engine.ViralGameplayEngine.streakReachMultiplier(profile.dailyLoginStreak))})",
-                            modifier = Modifier.weight(1f)
-                        )
-                        com.example.ui.components.BentoStatTile(
-                            label = "Total Reach",
-                            value = formatCompactCount(profile.totalReach),
-                            accent = com.example.ui.theme.ElectricViolet,
-                            subtitle = "${formatCompactCount(profile.totalReelViews)} reel views",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        com.example.ui.components.BentoStatTile(
-                            label = "Engagement",
-                            value = bentoEngagementText,
-                            accent = BrandGold,
-                            subtitle = "${formatCompactCount(profile.totalLikes)} likes",
-                            modifier = Modifier.weight(1f)
-                        )
-                        com.example.ui.components.BentoStatTile(
-                            label = "Communities",
-                            value = "${profile.joinedCommunityIds.size}",
-                            accent = BrandEmerald,
-                            subtitle = if (profile.bioCommunityId.isNotBlank()) "Bio linked ✓" else "Tap Hub to join",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = com.example.ui.theme.BentoCardSurface,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Creator Trophy Shelf (${unlockedPlaques.size}/${com.example.engine.ViralGameplayEngine.PLAQUES.size})",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(com.example.engine.ViralGameplayEngine.PLAQUES) { plaque ->
-                                    val unlocked = plaque in unlockedPlaques
-                                    Surface(
-                                        onClick = { if (unlocked) onFlexMilestone(plaque.title) },
-                                        enabled = unlocked,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (unlocked) Color(0xFF181C2C) else Color(0xFF0D0F18),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (unlocked) com.example.ui.theme.NeonCyan else Color.White.copy(alpha = 0.08f)
-                                        )
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(
-                                                text = plaque.title,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (unlocked) Color.White else Color(0xFF6B7280)
-                                            )
-                                            Text(
-                                                text = if (unlocked) "Tap to Flex" else "Locked",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (unlocked) com.example.ui.theme.NeonCyan else Color(0xFF4B5563)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))

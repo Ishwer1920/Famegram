@@ -140,7 +140,8 @@ fun SettingsAndSandboxScreen(
     lastBackupEpochMs: Long = 0L,
     onBackupNow: () -> Unit = {},
     onImportBackupFile: () -> Unit = {},
-    onSelectBackupFolder: () -> Unit = {}
+    onSelectBackupFolder: () -> Unit = {},
+    onOpenVerification: () -> Unit = {}
 ) {
     var accessCodeInput by remember { mutableStateOf("") }
     var codeError by remember { mutableStateOf<String?>(null) }
@@ -881,6 +882,40 @@ fun SettingsAndSandboxScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                        Text("Open", color = BrandAmber, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Blue Tick Verification Entry (Settings -> Account)
+            item(key = "verification_settings_section") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenVerification)
+                        .testTag("settings_verification_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Blue Tick Verification",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (profile.verifiedBadge) "@${profile.username} is Verified" else "Apply for verification (1,000+ followers)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text("Open", color = BrandAmber, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     }

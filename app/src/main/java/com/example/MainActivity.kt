@@ -1549,6 +1549,9 @@ private fun AuthenticatedFameGramApp(
                                             onSelectBackupFolder = {
                                                 openBackupFolderLauncher.launch(null)
                                             },
+                                            onOpenVerification = {
+                                                navigateTo(AppDestination.Verification)
+                                            },
                                             onSwitchGoogleAccount = {
                                                 signOutWithCleanup(
                                                     credentialManager = credentialManager,

@@ -329,22 +329,6 @@ fun ExploreScreen(
                                 Text("Clubs", color = BrandAmber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
-                        Surface(
-                            onClick = onOpenGoLive,
-                            shape = RoundedCornerShape(18.dp),
-                            color = BrandLiveRed.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.6f)),
-                            modifier = Modifier.testTag("explore_go_live_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(Icons.Default.LiveTv, contentDescription = null, tint = BrandLiveRed, modifier = Modifier.size(16.dp))
-                                Text("Go Live", color = BrandLiveRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
                     }
                 }
                 FictionalSimulationBadge(

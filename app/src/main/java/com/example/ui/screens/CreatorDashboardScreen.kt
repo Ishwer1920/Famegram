@@ -240,6 +240,53 @@ fun CreatorDashboardScreen(
                         }
                     }
 
+                    // Detailed Creator's Hub Bento Stats (Total Reach, Engagement, Follower Growth, Communities, Promotions)
+                    item(key = "hub_bento_stats_grid") {
+                        val engPctText = String.format(java.util.Locale.US, "%.1f%%", engagementRate)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                com.example.ui.components.BentoStatTile(
+                                    label = "Total Reach",
+                                    value = formatCompactCount(profile.totalReach),
+                                    accent = com.example.ui.theme.ElectricViolet,
+                                    subtitle = "${formatCompactCount(profile.totalReelViews)} reel views",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                com.example.ui.components.BentoStatTile(
+                                    label = "Engagement",
+                                    value = engPctText,
+                                    accent = BrandGold,
+                                    subtitle = "${formatCompactCount(totalInteractions)} interactions",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                com.example.ui.components.BentoStatTile(
+                                    label = "Follower Growth",
+                                    value = "+${formatCompactCount(followerGrowth)}",
+                                    accent = com.example.ui.theme.NeonCyan,
+                                    subtitle = "${profile.dailyLoginStreak.coerceAtLeast(1)}d streak",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                com.example.ui.components.BentoStatTile(
+                                    label = "Communities",
+                                    value = "${profile.joinedCommunityIds.size}",
+                                    accent = BrandEmerald,
+                                    subtitle = "${promotions.size} promo(s) • Tap Ads",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable(onClick = onOpenWallet)
+                                )
+                            }
+                        }
+                    }
+
                     // Reference-inspired luminous Creator Cred circular progress ring
                     item(key = "creator_cred_ring") {
                         val nextMs = MilestoneAndTaskCatalog.nextMilestoneFor(profile.followerCount)

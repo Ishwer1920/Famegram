@@ -412,22 +412,6 @@ fun HomeFeedScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    onClick = onOpenGoLive,
-                    shape = RoundedCornerShape(50),
-                    color = BrandLiveRed.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.65f)),
-                    modifier = Modifier.testTag("home_go_live_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.LiveTv, contentDescription = "Go Live", tint = BrandLiveRed, modifier = Modifier.size(13.dp))
-                        Text("LIVE", color = BrandLiveRed, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
                 CoinBalancePill(
                     coins = profile.coins,
                     unlimited = profile.sandboxUnlimited,

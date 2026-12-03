@@ -223,6 +223,10 @@ fun InteractiveStoryViewerScreen(
     var accountIndex by remember { mutableIntStateOf(initialAccountIndex.coerceIn(0, decks.lastIndex)) }
     val safeAccountIndex = accountIndex.coerceIn(0, decks.lastIndex)
     val currentDeck = decks[safeAccountIndex]
+    if (currentDeck.segments.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
     val segmentCount = currentDeck.segments.size.coerceAtLeast(1)
 
     var segmentIndex by remember(safeAccountIndex) {

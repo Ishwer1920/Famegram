@@ -1494,6 +1494,7 @@ private fun AuthenticatedFameGramApp(
                                             },
                                             onOpenCollaborations = { navigateTo(AppDestination.Collaborations) },
                                             onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
+                                            onOpenVerification = { navigateTo(AppDestination.Verification) },
                                             onPromotePost = { promoteTargetPost = it }
                                         )
 

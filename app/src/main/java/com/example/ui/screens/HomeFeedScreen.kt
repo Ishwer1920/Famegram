@@ -984,7 +984,8 @@ fun HomeFeedScreen(
                         onPromote = { onPromoteOwnPost(post) },
                         onDelete = { onDeleteOwnPost(post) },
                         onOpenDetail = { detailPost = post },
-                        onOpenPromotedCommunity = onOpenCommunity
+                        onOpenPromotedCommunity = onOpenCommunity,
+                        onOpenHashtag = onOpenExplore
                     )
                 }
 
@@ -1161,28 +1162,81 @@ fun HomeFeedScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                activePost.sampleComments.forEach { entry ->
+                var pinnedComment by remember(activePost.id) { mutableStateOf<String?>(null) }
+                var likedComments by remember(activePost.id) { mutableStateOf<Set<String>>(emptySet()) }
+                val orderedComments = remember(activePost.sampleComments, pinnedComment) {
+                    val pin = pinnedComment
+                    if (pin != null && pin in activePost.sampleComments) {
+                        listOf(pin) + activePost.sampleComments.filterNot { it == pin }
+                    } else activePost.sampleComments
+                }
+                orderedComments.forEach { entry ->
                     val parts = entry.split("|", limit = 2)
                     val author = parts.getOrNull(0) ?: "fan"
                     val text = parts.getOrNull(1) ?: entry
+                    val isPinned = pinnedComment == entry
+                    val isLiked = entry in likedComments
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
                         CreatorAvatar(initials = author.take(2), size = 32.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "@$author",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "@$author",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isPinned) {
+                                    Text(
+                                        text = "PINNED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = com.example.ui.theme.ElectricBlue,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
                             Text(
                                 text = text,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = if (isLiked) "Liked ♥" else "Like",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLiked) BrandCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        likedComments = if (isLiked) likedComments - entry else likedComments + entry
+                                    }
+                                )
+                                Text(
+                                    text = if (isPinned) "Unpin" else "Pin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = com.example.ui.theme.ElectricBlue,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        pinnedComment = if (isPinned) null else entry
+                                    }
+                                )
+                                Text(
+                                    text = "Reply",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        commentDraft = "@$author "
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1363,7 +1417,8 @@ private fun EditorialOwnPostCard(
     onPromote: () -> Unit,
     onDelete: () -> Unit,
     onOpenDetail: () -> Unit,
-    onOpenPromotedCommunity: (String) -> Unit = {}
+    onOpenPromotedCommunity: (String) -> Unit = {},
+    onOpenHashtag: () -> Unit = {}
 ) {
     var showHeartOverlay by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1710,15 +1765,23 @@ private fun EditorialOwnPostCard(
                             append(" ")
                         }
                         append(post.caption)
-                        if (post.hashtags.isNotEmpty()) {
-                            append(" ")
-                            withStyle(SpanStyle(color = BrandAmber)) {
-                                append(post.hashtags.joinToString(" "))
-                            }
-                        }
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (post.hashtags.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(post.hashtags) { tag ->
+                            val cleanTag = if (tag.startsWith("#")) tag else "#$tag"
+                            Text(
+                                text = cleanTag,
+                                color = com.example.ui.theme.ElectricBlue,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable(onClick = onOpenHashtag)
+                            )
+                        }
+                    }
+                }
                 if (post.location.isNotBlank() || post.taggedUsers.isNotEmpty()) {
                     val meta = buildList {
                         if (post.location.isNotBlank()) add(post.location)

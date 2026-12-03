@@ -66,14 +66,16 @@ val GlassPanelElevated = Color(0xDE181C2C)
 val GlassBorderDark = SurgicalGlassBorder
 val GlassPillDark = SurgicalGlassBg
 
-// Crisp Luminous Editorial Light Palette
-val LightBackground = Color(0xFFFAF8FC)
+// Crisp Luminous Editorial Light Palette (Clean White + Soft Sky Slate + Electric Blue)
+val ElectricBlue = Color(0xFF1D6FF2)
+val SkyBlueSoft = Color(0xFFEFF6FF)
+val LightBackground = Color(0xFFF7F9FC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF2EEF7)
-val LightSurfaceHigh = Color(0xFFE7E0F0)
-val LightOnSurface = Color(0xFF14121F)
-val LightOnSurfaceMuted = Color(0xFF645E78)
-val LightOutline = Color(0xFFDAD2E6)
+val LightSurfaceVariant = Color(0xFFEFF4FB)
+val LightSurfaceHigh = Color(0xFFE2ECF8)
+val LightOnSurface = Color(0xFF0F172A)
+val LightOnSurfaceMuted = Color(0xFF64748B)
+val LightOutline = Color(0xFFD8E2F0)
 
 // Signature FameGram New-Logo Gradient (Magenta -> Coral -> Tangerine -> Star Gold)
 val FameLogoGradient = Brush.linearGradient(
@@ -105,7 +107,7 @@ val CredRingGradient = Brush.sweepGradient(
 )
 
 val CreateOrbGradient = Brush.linearGradient(
-    colors = listOf(BrandStarGold, BrandTangerine, BrandSunsetCoral, BrandApertureMagenta)
+    colors = listOf(Color(0xFF1D6FF2), Color(0xFF0EA5E9), Color(0xFF38BDF8))
 )
 
 val PremiumLuxuryGradient = Brush.linearGradient(

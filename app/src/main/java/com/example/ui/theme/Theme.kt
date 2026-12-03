@@ -32,15 +32,15 @@ private val FameDarkColorScheme = darkColorScheme(
 )
 
 private val FameLightColorScheme = lightColorScheme(
-    primary = BrandApertureMagenta,
+    primary = ElectricBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFD9EC),
-    onPrimaryContainer = Color(0xFF3E0023),
-    secondary = Color(0xFFD66A2B),
+    primaryContainer = SkyBlueSoft,
+    onPrimaryContainer = Color(0xFF0A2E6F),
+    secondary = Color(0xFF0EA5E9),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFE8D6),
-    onSecondaryContainer = Color(0xFF381A05),
-    tertiary = BrandRoyalPurple,
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF082F49),
+    tertiary = BrandViolet,
     onTertiary = Color.White,
     background = LightBackground,
     onBackground = LightOnSurface,
@@ -50,7 +50,7 @@ private val FameLightColorScheme = lightColorScheme(
     onSurfaceVariant = LightOnSurfaceMuted,
     surfaceContainerHigh = LightSurfaceHigh,
     outline = LightOutline,
-    outlineVariant = Color(0xFFE7E0F0)
+    outlineVariant = Color(0xFFE2E8F0)
 )
 
 val FameShapes = Shapes(

@@ -111,6 +111,7 @@ fun CreatorDashboardScreen(
     onOpenChat: (DirectoryPersona) -> Unit = {},
     onOpenCollaborations: () -> Unit = {},
     onOpenWallet: () -> Unit = {},
+    onOpenVerification: () -> Unit = {},
     onPromotePost: (CreatorPost) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
@@ -282,6 +283,17 @@ fun CreatorDashboardScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable(onClick = onOpenWallet)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenVerification,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (profile.verifiedBadge) "Blue Tick Verified ✓" else "Apply for Blue Tick Verification",
+                                    color = com.example.ui.theme.ElectricBlue,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }

@@ -555,6 +555,7 @@ private fun AuthenticatedFameGramApp(
     val isSubmittingVerification by viewModel.isSubmittingVerification.collectAsStateWithLifecycle()
     val detectedPhoneBackup by viewModel.detectedPhoneBackup.collectAsStateWithLifecycle()
     val lastBackupEpochMs by viewModel.lastBackupEpochMs.collectAsStateWithLifecycle()
+    val activeCloutWar by viewModel.activeCloutWar.collectAsStateWithLifecycle()
     val walletSummary by viewModel.walletSummary.collectAsStateWithLifecycle()
     val communities by viewModel.communities.collectAsStateWithLifecycle()
     val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
@@ -1003,6 +1004,9 @@ private fun AuthenticatedFameGramApp(
                                                     onToggleJoinCommunity = { comm ->
                                                         viewModel.toggleJoinCommunity(comm)
                                                     },
+                                                    activeCloutWar = activeCloutWar,
+                                                    onResolveCloutWar = { choice -> viewModel.resolveCloutWar(choice) },
+                                                    onTriggerCloutWar = { viewModel.triggerCloutWar() },
                                                     globalAnnouncementText = globalAdminConfig.maintenanceAnnouncement,
                                                     officialAnnouncements = remember(adminAnnouncements) {
                                                         adminAnnouncements.take(10).map { ann ->
@@ -1190,6 +1194,9 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenCommunity = { cid ->
                                                         viewModel.openCommunity(cid)
                                                         navigateTo(AppDestination.CommunityDetail(cid))
+                                                    },
+                                                    onFlexMilestone = { title ->
+                                                        viewModel.flexMilestonePlaque(title)
                                                     },
                                                     onPromotePost = { promoteTargetPost = it },
                                                     creatorProfiles = creatorProfiles,

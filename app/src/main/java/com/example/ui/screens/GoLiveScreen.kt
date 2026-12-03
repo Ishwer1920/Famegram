@@ -464,9 +464,18 @@ private fun ActiveLiveStudioScreen(
     var showTransportInfo by remember { mutableStateOf(false) }
     var moderationTarget by remember { mutableStateOf<LiveChatMessage?>(null) }
     var viewerHistory by remember(liveState.sessionId) { mutableStateOf(listOf(liveState.simulatedViewerCount)) }
+    var hypeState by remember(liveState.sessionId) { mutableStateOf(com.example.engine.ViralGameplayEngine.LiveHypeState()) }
     LaunchedEffect(liveState.simulatedViewerCount) {
         if (viewerHistory.lastOrNull() != liveState.simulatedViewerCount) {
             viewerHistory = (viewerHistory + liveState.simulatedViewerCount).takeLast(24)
+            hypeState = com.example.engine.ViralGameplayEngine.applyLiveInteraction(hypeState, 1)
+            val gift = com.example.engine.ViralGameplayEngine.rollSuperGift(
+                activeViewers = liveState.simulatedViewerCount,
+                hypeMultiplier = hypeState.hypeMultiplier
+            )
+            if (gift > 0L) {
+                hypeState = hypeState.copy(totalSuperGiftCoins = hypeState.totalSuperGiftCoins + gift)
+            }
         }
     }
 
@@ -694,6 +703,12 @@ private fun ActiveLiveStudioScreen(
                                 .height(26.dp)
                         )
                     }
+                    Text(
+                        text = "Hype Combo: ${hypeState.hypeMultiplier}x${if (hypeState.viralSurgeActive) " VIRAL SURGE" else ""} • Super-Gifts: +${formatCompactCount(hypeState.totalSuperGiftCoins)} coins",
+                        color = com.example.ui.theme.NeonCyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         text = liveState.transportNotice,
                         color = Color(0xFFDAD7E3),

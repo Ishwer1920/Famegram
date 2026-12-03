@@ -129,6 +129,7 @@ fun ProfileScreen(
     onOpenWallet: () -> Unit = {},
     onOpenVerification: () -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
+    onFlexMilestone: (String) -> Unit = {},
     onPromotePost: (CreatorPost) -> Unit = {},
     creatorProfiles: List<CreatorProfileSlot> = emptyList(),
     onSwitchProfile: (String) -> Unit = {},
@@ -529,6 +530,116 @@ fun ProfileScreen(
                         onClick = onOpenDashboard,
                         tag = "profile_likes_stat"
                     )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // v6.0 2x2 Bento Stat Grid + Daily Streak + Creator Trophy Shelf
+                val bentoEngagementText = remember(profile.followerCount, profile.totalLikes, profile.totalComments) {
+                    if (profile.followerCount <= 0L) "0.0%"
+                    else String.format(
+                        "%.1f%%",
+                        (((profile.totalLikes + profile.totalComments).toDouble() / profile.followerCount.toDouble()) * 100.0)
+                            .coerceIn(0.1, 99.9)
+                    )
+                }
+                val unlockedPlaques = remember(profile.followerCount) {
+                    com.example.engine.ViralGameplayEngine.unlockedPlaquesFor(profile.followerCount)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.ui.components.BentoStatTile(
+                            label = "Followers",
+                            value = formatCompactCount(profile.followerCount),
+                            accent = com.example.ui.theme.NeonCyan,
+                            subtitle = "${profile.dailyLoginStreak.coerceAtLeast(1)}d streak (${String.format("%.2fx", com.example.engine.ViralGameplayEngine.streakReachMultiplier(profile.dailyLoginStreak))})",
+                            modifier = Modifier.weight(1f)
+                        )
+                        com.example.ui.components.BentoStatTile(
+                            label = "Total Reach",
+                            value = formatCompactCount(profile.totalReach),
+                            accent = com.example.ui.theme.ElectricViolet,
+                            subtitle = "${formatCompactCount(profile.totalReelViews)} reel views",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.ui.components.BentoStatTile(
+                            label = "Engagement",
+                            value = bentoEngagementText,
+                            accent = BrandGold,
+                            subtitle = "${formatCompactCount(profile.totalLikes)} likes",
+                            modifier = Modifier.weight(1f)
+                        )
+                        com.example.ui.components.BentoStatTile(
+                            label = "Communities",
+                            value = "${profile.joinedCommunityIds.size}",
+                            accent = BrandEmerald,
+                            subtitle = if (profile.bioCommunityId.isNotBlank()) "Bio linked ✓" else "Tap Hub to join",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = com.example.ui.theme.BentoCardSurface,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Creator Trophy Shelf (${unlockedPlaques.size}/${com.example.engine.ViralGameplayEngine.PLAQUES.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(com.example.engine.ViralGameplayEngine.PLAQUES) { plaque ->
+                                    val unlocked = plaque in unlockedPlaques
+                                    Surface(
+                                        onClick = { if (unlocked) onFlexMilestone(plaque.title) },
+                                        enabled = unlocked,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (unlocked) Color(0xFF181C2C) else Color(0xFF0D0F18),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (unlocked) com.example.ui.theme.NeonCyan else Color.White.copy(alpha = 0.08f)
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = plaque.title,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (unlocked) Color.White else Color(0xFF6B7280)
+                                            )
+                                            Text(
+                                                text = if (unlocked) "Tap to Flex" else "Locked",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (unlocked) com.example.ui.theme.NeonCyan else Color(0xFF4B5563)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))

@@ -38,20 +38,33 @@ val FameEmerald = BrandEmerald
 val FameGold = BrandGold
 val FameRose = BrandCoral
 
-// Deep Midnight Obsidian Surfaces (directly matching the new FameGram logo backdrop #12111D)
-val DarkBackground = Color(0xFF0A0A12)
-val DarkSurface = Color(0xFF12111D)
-val DarkSurfaceVariant = Color(0xFF1B1A2A)
-val DarkSurfaceHigh = Color(0xFF252338)
+// 2026 v6.0 OLED Obsidian, Bento-Grid & Surgical Glassmorphism Tokens
+val OledObsidian = Color(0xFF08090E)
+val BentoCardSurface = Color(0xFF111420)
+val BentoCardPressed = Color(0xFF181C2C)
+val ElectricViolet = Color(0xFF7C3AED)
+val ElectricVioletGlow = Color(0xFF9333EA)
+val NeonCyan = Color(0xFF06B6D4)
+val SurgicalGlassBg = Color(0xCC121522)
+val SurgicalGlassBorder = Color(0x2EFFFFFF)
+val VioletCyanGradient = Brush.linearGradient(
+    colors = listOf(ElectricViolet, ElectricVioletGlow, NeonCyan)
+)
+
+// Deep Midnight OLED Obsidian Surfaces
+val DarkBackground = OledObsidian
+val DarkSurface = BentoCardSurface
+val DarkSurfaceVariant = BentoCardPressed
+val DarkSurfaceHigh = Color(0xFF1F2438)
 val DarkOnSurface = Color(0xFFF8F6FC)
 val DarkOnSurfaceMuted = Color(0xFFA6A3BD)
-val DarkOutline = Color(0xFF312F47)
+val DarkOutline = Color(0xFF2B3048)
 
-// Translucent Midnight Glass Tokens
-val GlassPanelDark = Color(0xCC141322)
-val GlassPanelElevated = Color(0xDE1E1C30)
-val GlassBorderDark = Color(0x2EF8F6FC)
-val GlassPillDark = Color(0xD9131220)
+// Translucent Surgical Glass Tokens
+val GlassPanelDark = SurgicalGlassBg
+val GlassPanelElevated = Color(0xDE181C2C)
+val GlassBorderDark = SurgicalGlassBorder
+val GlassPillDark = SurgicalGlassBg
 
 // Crisp Luminous Editorial Light Palette
 val LightBackground = Color(0xFFFAF8FC)

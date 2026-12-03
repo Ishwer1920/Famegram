@@ -3079,6 +3079,71 @@ class GameViewModel(
         }
     }
 
+    fun negotiateSponsorshipDeal(deal: BrandSponsorship) {
+        if (deal.status != "OFFERED") return
+        val profile = currentProfile() ?: return
+        val engPct = if (profile.followerCount <= 0L) 2.5 else {
+            (((profile.totalLikes + profile.totalComments).toDouble() / profile.followerCount.toDouble()) * 100.0)
+                .coerceIn(1.0, 20.0)
+        }
+        val result = com.example.engine.ViralGameplayEngine.negotiateSponsorshipDeal(deal, engPct)
+        viewModelScope.launch {
+            if (result.accepted) {
+                repository.updateSponsorshipRewardAndStatus(currentUserId, deal.id, result.newRewardCoins, "ACTIVE")
+            }
+            _snackbarEvents.tryEmit(result.message)
+        }
+    }
+
+    private val _activeCloutWar = MutableStateFlow<com.example.engine.ViralGameplayEngine.CloutWarEvent?>(null)
+    val activeCloutWar: StateFlow<com.example.engine.ViralGameplayEngine.CloutWarEvent?> = _activeCloutWar.asStateFlow()
+
+    fun triggerCloutWar() {
+        val profile = currentProfile() ?: return
+        _activeCloutWar.value = com.example.engine.ViralGameplayEngine.generateCloutWarEvent(profile)
+    }
+
+    fun resolveCloutWar(choice: com.example.engine.ViralGameplayEngine.CloutWarChoice) {
+        val event = _activeCloutWar.value ?: return
+        val profile = currentProfile() ?: return
+        val outcome = com.example.engine.ViralGameplayEngine.resolveCloutWarChoice(event, choice, profile.followerCount)
+        _activeCloutWar.value = null
+        viewModelScope.launch {
+            repository.updateGameplayStats(
+                userId = currentUserId,
+                fields = mapOf(
+                    "followerCount" to FieldValue.increment(outcome.followerDelta),
+                    "coins" to FieldValue.increment(outcome.coinsDelta)
+                )
+            )
+            _snackbarEvents.tryEmit("${outcome.headline} (+${formatCompactCount(outcome.followerDelta)} followers, +${outcome.coinsDelta} coins)")
+        }
+    }
+
+    fun flexMilestonePlaque(plaqueTitle: String) {
+        val profile = currentProfile() ?: return
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+        val nowMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            val post = CreatorPost(
+                userId = currentUserId,
+                profileId = activePid,
+                mediaType = "PHOTO",
+                mediaKey = profile.avatarPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
+                caption = "Unlocked the $plaqueTitle Creator Plaque on FameGram! Thank you to all ${formatCompactCount(profile.followerCount)} followers!",
+                hashtags = listOf("#FameGramMilestone", "#CreatorTrophy"),
+                targetViews = (profile.followerCount * 0.25).toLong().coerceAtLeast(150L),
+                targetLikes = (profile.followerCount * 0.03).toLong().coerceAtLeast(18L),
+                status = "PUBLISHED",
+                publishedEpochMs = nowMs,
+                lastSimulatedEpochMs = nowMs
+            )
+            repository.createPost(currentUserId, post).onSuccess {
+                _snackbarEvents.tryEmit("Shared $plaqueTitle Trophy Flex Post!")
+            }
+        }
+    }
+
     fun declineSponsorship(deal: BrandSponsorship) {
         if (deal.status != "OFFERED") return
         viewModelScope.launch {

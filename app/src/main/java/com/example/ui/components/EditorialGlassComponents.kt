@@ -76,16 +76,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.model.CreatorProfileSlot
+import com.example.ui.theme.BentoCardSurface
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandLiveRed
 import com.example.ui.theme.BrandViolet
+import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.GlassBorderDark
 import com.example.ui.theme.GlassPanelDark
 import com.example.ui.theme.GlassPanelElevated
 import com.example.ui.theme.GlassPillDark
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.SurgicalGlassBg
+import com.example.ui.theme.VioletCyanGradient
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -678,8 +683,8 @@ fun FloatingEditorialBottomDock(
     ) {
         GlassPillSurface(
             shape = RoundedCornerShape(34.dp),
-            containerColor = GlassPillDark,
-            borderColor = GlassBorderDark
+            containerColor = SurgicalGlassBg,
+            borderColor = Color.White.copy(alpha = 0.18f)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -913,6 +918,85 @@ fun AccountSwitcherBottomSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+}
+
+/**
+ * 2026 OLED Bento-Grid Stat Tile with 1.dp hairline border and tabular typography.
+ */
+@Composable
+fun BentoStatTile(
+    label: String,
+    value: String,
+    accent: Color = NeonCyan,
+    subtitle: String = "",
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = BentoCardSurface,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFA6A3BD),
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Black,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9CA3AF),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Smooth gradient Creator Growth Sparkline Chart for the Bento Analytics dashboard.
+ */
+@Composable
+fun CreatorGrowthSparkline(
+    points: List<Long>,
+    modifier: Modifier = Modifier
+) {
+    val safePoints = if (points.size >= 2) points else listOf(0L, points.firstOrNull() ?: 10L)
+    Canvas(modifier = modifier) {
+        val maxVal = (safePoints.maxOrNull() ?: 1L).coerceAtLeast(1L).toFloat()
+        val minVal = (safePoints.minOrNull() ?: 0L).toFloat()
+        val range = (maxVal - minVal).coerceAtLeast(1f)
+        val stepX = size.width / (safePoints.size - 1).coerceAtLeast(1)
+
+        val path = androidx.compose.ui.graphics.Path()
+        safePoints.forEachIndexed { idx, value ->
+            val x = idx * stepX
+            val normY = (value - minVal) / range
+            val y = size.height - (normY * (size.height * 0.78f)) - (size.height * 0.11f)
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            brush = VioletCyanGradient,
+            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        )
     }
 }
 

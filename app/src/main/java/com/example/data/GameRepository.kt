@@ -1905,6 +1905,29 @@ class GameRepository(
         }
     }
 
+    suspend fun updateSponsorshipRewardAndStatus(
+        userId: String,
+        sponsorshipId: String,
+        newRewardCoins: Long,
+        status: String
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("sponsorships").document(sponsorshipId).update(
+                mapOf(
+                    "rewardCoins" to newRewardCoins.coerceAtLeast(10L),
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateSponsorshipStatus(
         userId: String,
         dealId: String,

@@ -456,6 +456,45 @@ fun CoinWalletAndPromotionsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    item(key = "bento_growth_sparkline_card") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = com.example.ui.theme.BentoCardSurface,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Promote & Scale Analytics",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "${formatCompactCount(profile.followerCount)} followers",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = com.example.ui.theme.NeonCyan,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                com.example.ui.components.CreatorGrowthSparkline(
+                                    points = profile.growthHistory,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (availableProfiles.isNotEmpty()) {
                         item(key = "promo_profile_selector") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

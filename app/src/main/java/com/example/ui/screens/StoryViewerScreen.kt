@@ -624,37 +624,38 @@ fun InteractiveStoryViewerScreen(
             FloatingEmojiOverlay(particle = particle)
         }
 
-        // Interactive Community Promo CTA Sticker/Button (never clipped, direct navigation to communityId)
+        // Interactive Surgical-Glass Community Promo CTA Pill (never clipped, direct navigation to communityId)
         if (currentSegment.promotedCommunityId.isNotBlank()) {
             Surface(
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onOpenCommunity(currentSegment.promotedCommunityId)
                 },
-                shape = RoundedCornerShape(24.dp),
-                color = BrandCoral,
-                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(26.dp),
+                color = Color(0xCC121522),
+                border = BorderStroke(1.2.dp, com.example.ui.theme.VioletCyanGradient),
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp, vertical = 96.dp)
                     .testTag("story_join_community_cta")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Groups,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = com.example.ui.theme.NeonCyan,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = if (currentSegment.promotedCommunityName.isNotBlank()) {
-                            "JOIN COMMUNITY • ${currentSegment.promotedCommunityName}"
+                            "JOIN COMMUNITY • ${currentSegment.promotedCommunityName} ›"
                         } else {
-                            "JOIN COMMUNITY"
+                            "JOIN COMMUNITY ›"
                         },
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,

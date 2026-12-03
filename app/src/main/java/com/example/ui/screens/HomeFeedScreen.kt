@@ -182,6 +182,9 @@ fun HomeFeedScreen(
     communities: List<com.example.model.Community> = emptyList(),
     onOpenCommunity: (String) -> Unit = {},
     onToggleJoinCommunity: (com.example.model.Community) -> Unit = {},
+    activeCloutWar: com.example.engine.ViralGameplayEngine.CloutWarEvent? = null,
+    onResolveCloutWar: (com.example.engine.ViralGameplayEngine.CloutWarChoice) -> Unit = {},
+    onTriggerCloutWar: () -> Unit = {},
     globalAnnouncementText: String = "",
     officialAnnouncements: List<OfficialAnnouncementBannerItem> = emptyList(),
     onOpenAnnouncementDeepLink: (String) -> Unit = {}
@@ -859,6 +862,118 @@ fun HomeFeedScreen(
                                     onClick = onOpenCommunities,
                                     colors = ButtonDefaults.buttonColors(containerColor = BrandAmber, contentColor = Color(0xFF1A1002))
                                 ) { Text("Open", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+
+                // v6.0 Trend Radar & Clout Wars Strip (For You Feed)
+                if (page == 0) {
+                    item(key = "v6_trend_radar_row") {
+                        val trends = remember { com.example.engine.ViralGameplayEngine.getActiveTrends() }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Trend Radar",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = com.example.ui.theme.NeonCyan
+                                )
+                                TextButton(
+                                    onClick = onTriggerCloutWar,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Clout Wars ⚡", color = com.example.ui.theme.ElectricViolet, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(trends, key = { it.id }) { trend ->
+                                    val badgeColor = when (trend.status) {
+                                        com.example.engine.ViralGameplayEngine.TrendStatus.PEAK -> com.example.ui.theme.NeonCyan
+                                        com.example.engine.ViralGameplayEngine.TrendStatus.RISING -> com.example.ui.theme.ElectricViolet
+                                        com.example.engine.ViralGameplayEngine.TrendStatus.FADING -> Color(0xFF9CA3AF)
+                                    }
+                                    Surface(
+                                        onClick = onOpenCreatePost,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = com.example.ui.theme.BentoCardSurface,
+                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${trend.hashtag} • ${trend.status.label}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = badgeColor
+                                            )
+                                            Text(
+                                                text = "${trend.audioHook} (${trend.formatHint})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFA6A3BD)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (activeCloutWar != null) {
+                        item(key = "v6_clout_war_card") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = com.example.ui.theme.BentoCardSurface,
+                                border = BorderStroke(1.2.dp, com.example.ui.theme.VioletCyanGradient),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "CLOUT WARS EVENT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Black,
+                                        color = com.example.ui.theme.NeonCyan
+                                    )
+                                    Text(
+                                        text = activeCloutWar.prompt,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        com.example.engine.ViralGameplayEngine.CloutWarChoice.entries.forEach { choice ->
+                                            OutlinedButton(
+                                                onClick = { onResolveCloutWar(choice) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = choice.label.substringBefore(" "),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -6,6 +6,7 @@ import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.engine.AccessCodeGrant
 import com.example.engine.MediaLibraryCatalog
+import com.example.engine.ProfileIsolationEngine
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.SubscriptionTier
 import com.example.model.AppNotification
@@ -264,6 +265,26 @@ class GameRepository(
                 "verifiedBadge" to slot.verifiedBadge,
                 "creatorBadgeTier" to slot.creatorBadgeTier.ifBlank { "NONE" },
                 "isPrimary" to slot.isPrimary,
+                "purchasedFollowers" to slot.purchasedFollowers.coerceAtLeast(0L),
+                "totalReelViews" to slot.totalReelViews.coerceAtLeast(0L),
+                "totalStoryViews" to slot.totalStoryViews.coerceAtLeast(0L),
+                "totalCoinsEarned" to slot.totalCoinsEarned.coerceAtLeast(0L),
+                "totalCoinsSpent" to slot.totalCoinsSpent.coerceAtLeast(0L),
+                "dailyLoginStreak" to slot.dailyLoginStreak.coerceAtLeast(0L),
+                "lastLoginDayKey" to slot.lastLoginDayKey.take(32),
+                "followingIds" to slot.followingIds.take(200),
+                "closeFriendsIds" to slot.closeFriendsIds.take(100),
+                "savedDirectoryPostIds" to slot.savedDirectoryPostIds.take(200),
+                "blockedAccountIds" to slot.blockedAccountIds.take(200),
+                "reportedContentIds" to slot.reportedContentIds.take(200),
+                "notInterestedIds" to slot.notInterestedIds.take(200),
+                "completedTaskIds" to slot.completedTaskIds.take(100),
+                "unlockedMilestoneIds" to slot.unlockedMilestoneIds.take(100),
+                "highlights" to slot.highlights.take(50),
+                "growthHistory" to slot.growthHistory.takeLast(60),
+                "joinedCommunityIds" to slot.joinedCommunityIds.take(100),
+                "recentSearches" to slot.recentSearches.take(30),
+                "createdAtEpochMs" to slot.createdAtEpochMs.coerceAtLeast(0L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!existingSnap.exists()) {
@@ -1088,6 +1109,7 @@ class GameRepository(
             path = docRef.path
             val payload = mapOf(
                 "userId" to uid,
+                "profileId" to ProfileIsolationEngine.normalizeProfileId(post.profileId).take(64),
                 "mediaType" to post.mediaType,
                 "mediaKey" to post.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "mediaKeys" to post.mediaKeys.take(10),
@@ -1193,6 +1215,7 @@ class GameRepository(
             path = docRef.path
             val payload = mapOf(
                 "userId" to uid,
+                "profileId" to ProfileIsolationEngine.normalizeProfileId(story.profileId).take(64),
                 "mediaType" to story.mediaType,
                 "mediaKey" to story.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "videoUrl" to story.videoUrl.take(500),
@@ -1313,6 +1336,7 @@ class GameRepository(
                 val docRef = userDoc(uid).collection("followers").document()
                 val payload = mapOf(
                     "userId" to uid,
+                    "profileId" to ProfileIsolationEngine.normalizeProfileId(follower.profileId).take(64),
                     "username" to follower.username.take(40).ifBlank { "rising.creator" },
                     "displayName" to follower.displayName.take(50).ifBlank { "Creator Fan" },
                     "bio" to follower.bio.take(160),
@@ -1785,6 +1809,7 @@ class GameRepository(
                     promoRef,
                     mapOf(
                         "userId" to uid,
+                        "profileId" to ProfileIsolationEngine.normalizeProfileId(campaign.profileId).take(64),
                         "contentId" to campaign.contentId.take(80),
                         "contentType" to campaign.contentType.take(20),
                         "contentCaption" to campaign.contentCaption.take(120),

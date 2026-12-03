@@ -65,6 +65,7 @@ enum class PromotionPlan(
 data class PromotionCampaign(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val contentId: String = "",
     val contentType: String = "POST", // POST, REEL, VIDEO
     val contentCaption: String = "",
@@ -130,6 +131,7 @@ data class Community(
     val visibility: String = "PUBLIC", // PUBLIC, PRIVATE
     val rules: String = "Be respectful, share original creator work, and keep discussions constructive.",
     val ownerUid: String = "",
+    val ownerProfileId: String = "",
     val ownerHandle: String = "",
     val memberCount: Long = 1L,
     val postCount: Long = 0L,

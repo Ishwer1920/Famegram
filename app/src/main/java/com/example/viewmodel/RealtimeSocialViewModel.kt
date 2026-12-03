@@ -132,8 +132,24 @@ class RealtimeSocialViewModel(
     private var lastPlayerLiveChatMs: Long = 0L
     private var reactionSeq: Long = 0L
 
-    val liveSessions: StateFlow<List<LiveStreamSession>> = repository.observeLiveSessions(currentUserId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
+    private val _activeProfileId = MutableStateFlow(com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+
+    fun syncActiveProfileId(profileId: String) {
+        val normalized = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        if (_activeProfileId.value != normalized) {
+            _activeProfileId.value = normalized
+            _activeLive.value = ActiveLiveUiState()
+            _activeCall.value = null
+            _activeGroupId.value = null
+        }
+    }
+
+    val liveSessions: StateFlow<List<LiveStreamSession>> = combine(
+        repository.observeLiveSessions(currentUserId),
+        _activeProfileId
+    ) { list, pid ->
+        list.filter { com.example.engine.ProfileIsolationEngine.belongsToActiveProfile(it.profileId, pid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
 
     val activeLiveChat: StateFlow<List<LiveChatMessage>> = _activeLive
         .flatMapLatest { state ->
@@ -143,11 +159,19 @@ class RealtimeSocialViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
 
-    val callHistory: StateFlow<List<CallSession>> = repository.observeCallHistory(currentUserId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
+    val callHistory: StateFlow<List<CallSession>> = combine(
+        repository.observeCallHistory(currentUserId),
+        _activeProfileId
+    ) { list, pid ->
+        list.filter { com.example.engine.ProfileIsolationEngine.belongsToActiveProfile(it.profileId, pid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
 
-    val groupChats: StateFlow<List<GroupChatThread>> = repository.observeGroupChats(currentUserId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
+    val groupChats: StateFlow<List<GroupChatThread>> = combine(
+        repository.observeGroupChats(currentUserId),
+        _activeProfileId
+    ) { list, pid ->
+        list.filter { com.example.engine.ProfileIsolationEngine.belongsToActiveProfile(it.profileId, pid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(RT_STOP_TIMEOUT_MS), emptyList())
 
     val activeGroupMessages: StateFlow<List<ChatMessage>> = _activeGroupId
         .flatMapLatest { gid ->
@@ -181,6 +205,7 @@ class RealtimeSocialViewModel(
             )
             val session = LiveStreamSession(
                 userId = currentUserId,
+                profileId = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
                 hostUsername = profile.username,
                 hostDisplayName = profile.displayName,
                 hostAvatarKey = profile.avatarPreset,

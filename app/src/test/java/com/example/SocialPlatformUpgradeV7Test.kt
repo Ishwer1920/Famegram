@@ -290,9 +290,9 @@ class SocialPlatformUpgradeV7Test {
 
     @Test
     fun mediaLibraryZeroToStarMilestonesAndAdminRolePresetsAreComplete() {
-        // 10 editorial categories + "All"
-        assertEquals(11, MediaLibraryCatalog.CATEGORIES.size)
-        assertTrue(MediaLibraryCatalog.ASSETS.size >= 20)
+        // 8 cohesive curated categories + "All" (9 total) and 18+ curated presets
+        assertEquals(9, MediaLibraryCatalog.CATEGORIES.size)
+        assertTrue(MediaLibraryCatalog.ASSETS.size >= 18)
 
         // 13 creator progression milestones from 10 followers up to 100M
         assertEquals(13, MilestoneAndTaskCatalog.MILESTONES.size)

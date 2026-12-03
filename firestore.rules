@@ -170,6 +170,7 @@ service cloud.firestore {
 
     function isValidCreatorPost(data, userId) {
       return data.userId is string && data.userId == userId &&
+             isOptionalString(data, 'profileId', 64) &&
              data.mediaType in ['PHOTO', 'VIDEO', 'REEL'] &&
              data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 300 &&
              isOptionalStringList(data, 'mediaKeys', 10) &&
@@ -213,6 +214,7 @@ service cloud.firestore {
 
     function isValidCreatorStory(data, userId) {
       return data.userId is string && data.userId == userId &&
+             isOptionalString(data, 'profileId', 64) &&
              data.mediaType in ['PHOTO', 'VIDEO'] &&
              data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 300 &&
              isOptionalString(data, 'videoUrl', 500) &&
@@ -584,7 +586,7 @@ service cloud.firestore {
                            'engagementRatePct', 'source', 'createdAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'username', 'displayName', 'bio', 'avatarColorHex', 'avatarInitials',
+                           'userId', 'profileId', 'username', 'displayName', 'bio', 'avatarColorHex', 'avatarInitials',
                            'followerCount', 'followingCount', 'interests', 'personality', 'activityStatus',
                            'engagementRatePct', 'source', 'createdAt'
                          ]) &&
@@ -929,6 +931,36 @@ service cloud.firestore {
                                  isValidTimestamp(incoming().updatedAt);
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
+
+      // --- AI CHARACTER MEMORY & PREFERENCES SUBCOLLECTION (STAGE 2) ---
+      match /aiCharacterMemory/{characterId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(characterId) &&
+                                 incoming().characterId == characterId &&
+                                 incoming().userId == userId &&
+                                 isOptionalBool(incoming(), 'followed') &&
+                                 isOptionalBool(incoming(), 'muted') &&
+                                 isOptionalBool(incoming(), 'memoryEnabled') &&
+                                 isOptionalString(incoming(), 'memorySummary', 1000) &&
+                                 isOptionalStringList(incoming(), 'rememberedFacts', 30) &&
+                                 isValidTimestamp(incoming().updatedAt);
+        allow delete: if isOwner(userId) && isValidId(characterId);
+      }
+    }
+
+    // --- FAMEGRAM AI WORLD: AI CHARACTERS (STAGE 2) ---
+    match /ai_characters/{characterId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAuthorizedAdmin() &&
+                               isValidId(characterId) &&
+                               incoming().characterId == characterId &&
+                               incoming().displayName is string && incoming().displayName.size() >= 2 && incoming().displayName.size() <= 60 &&
+                               incoming().username is string && incoming().username.size() >= 3 && incoming().username.size() <= 32 &&
+                               incoming().isAi == true &&
+                               incoming().aiIdentityLabel is string && incoming().aiIdentityLabel.size() >= 2 && incoming().aiIdentityLabel.size() <= 40 &&
+                               incoming().status in ['ACTIVE', 'PAUSED', 'DISABLED'];
+      allow delete: if isAuthorizedAdmin() && isValidId(characterId);
     }
 
     // --- COMMUNITIES & COMMUNITY POSTS ---

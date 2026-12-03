@@ -96,6 +96,7 @@ import com.example.core.configureAppCheck
 import com.example.core.formatRelativeTime
 import com.example.data.AdminRepository
 import com.example.data.AiChatRepository
+import com.example.data.AiWorldRepository
 import com.example.data.CommunityRepository
 import com.example.data.GameRepository
 import com.example.data.GuestMigrationDecision
@@ -106,6 +107,7 @@ import com.example.data.RealtimeSocialRepository
 import com.example.engine.AdminSecurityEngine
 import com.example.engine.CelebrityCatalog
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.model.AiWorldCatalog
 import com.example.model.AppFeatureKey
 import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
@@ -127,6 +129,7 @@ import com.example.ui.components.ModernCreateMenuSheet
 import com.example.ui.components.PremiumUnlockedCelebrationDialog
 import com.example.ui.components.SandboxUnlockedDialog
 import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AiCharacterProfileScreen
 import com.example.ui.screens.AnimatedBrandIntroScreen
 import com.example.ui.screens.CallHistoryScreen
 import com.example.ui.screens.CoinWalletAndPromotionsScreen
@@ -266,6 +269,7 @@ private sealed interface AppDestination {
     data class CommunityDetail(val communityId: String) : AppDestination
     data class Followers(val initialTab: Int) : AppDestination
     data class PersonaProfile(val personaId: String) : AppDestination
+    data class AiCharacterProfile(val characterId: String) : AppDestination
     data class EditProfile(val startPreview: Boolean) : AppDestination
     data class OwnStoryView(val storyId: String) : AppDestination
     data class PersonaStoryView(val persona: DirectoryPersona) : AppDestination
@@ -395,7 +399,8 @@ private fun AuthenticatedFameGramApp(
                     defaultDisplayName = userDisplayName,
                     defaultUsername = defaultHandle,
                     userEmail = userEmail,
-                    communityRepository = CommunityRepository(db)
+                    communityRepository = CommunityRepository(db),
+                    aiWorldRepository = AiWorldRepository(db)
                 )
             }
         }
@@ -482,6 +487,8 @@ private fun AuthenticatedFameGramApp(
     val posts by viewModel.posts.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val followers by viewModel.followers.collectAsStateWithLifecycle()
+    val aiCharacters by viewModel.aiCharacters.collectAsStateWithLifecycle()
+    val userAiStates by viewModel.userAiCharacterStates.collectAsStateWithLifecycle()
     val chatThreads by viewModel.chatThreads.collectAsStateWithLifecycle()
     val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
     val aiChatState by viewModel.aiChatState.collectAsStateWithLifecycle()
@@ -726,6 +733,9 @@ private fun AuthenticatedFameGramApp(
                 }
                 is UiState.Success -> {
                     val profile = pState.data
+                    LaunchedEffect(profile.activeProfileId) {
+                        realtimeVm.syncActiveProfileId(profile.activeProfileId)
+                    }
                     if (profile.accountSuspended) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
@@ -939,6 +949,14 @@ private fun AuthenticatedFameGramApp(
                                                     posts = posts,
                                                     liveSessions = liveSessions,
                                                     communities = communities,
+                                                    aiCharacters = aiCharacters,
+                                                    userAiStates = userAiStates,
+                                                    onOpenAiCharacterProfile = { ch ->
+                                                        navigateTo(AppDestination.AiCharacterProfile(ch.characterId))
+                                                    },
+                                                    onToggleFollowAiCharacter = { ch ->
+                                                        viewModel.toggleFollowAiCharacter(ch)
+                                                    },
                                                     onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
                                                     onToggleFollowPersona = { viewModel.toggleFollowPersona(it) },
                                                     onMessagePersona = { persona ->
@@ -968,7 +986,6 @@ private fun AuthenticatedFameGramApp(
                                                 MainTab.CREATE -> CreateContentScreen(
                                                     initialTab = dest.createInitialTab,
                                                     profile = profile,
-                                                    followers = followers,
                                                     activeSponsorships = sponsorships,
                                                     isPublishing = isPublishing,
                                                     onPublishPostPayload = { payload ->
@@ -991,11 +1008,7 @@ private fun AuthenticatedFameGramApp(
                                                             saturationAdj = payload.saturationAdj,
                                                             trimStartSec = payload.trimStartSec,
                                                             trimEndSec = payload.trimEndSec,
-                                                            scheduledForEpochMs = payload.scheduledForEpochMs,
-                                                            collaboratorHandle = payload.collaboratorHandle,
-                                                            collaboratorDisplayName = payload.collaboratorDisplayName,
-                                                            collaboratorAvatarHex = payload.collaboratorAvatarHex,
-                                                            keepOriginalAudio = payload.keepOriginalAudio
+                                                            scheduledForEpochMs = payload.scheduledForEpochMs
                                                         )
                                                     },
                                                     onPublishStoryPayload = { payload ->
@@ -1013,14 +1026,10 @@ private fun AuthenticatedFameGramApp(
                                                             questionPrompt = payload.questionPrompt,
                                                             countdownTitle = payload.countdownTitle,
                                                             countdownEpochMs = payload.countdownEpochMs,
-                                                            countdownTimezone = payload.countdownTimezone,
                                                             linkUrl = payload.linkUrl,
-                                                            audience = payload.audience,
-                                                            keepOriginalAudio = payload.keepOriginalAudio,
-                                                            canvasElementsJson = payload.canvasElementsJson
+                                                            audience = payload.audience
                                                         )
                                                     },
-                                                    onUpdateCloseFriends = { list -> viewModel.updateCloseFriends(list) },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenPremium = { navigateTo(AppDestination.Premium) },
                                                     onNavigateAfterPublish = {
@@ -1137,7 +1146,10 @@ private fun AuthenticatedFameGramApp(
                                                     onBack = { navigateBack() }
                                                 )
                                             } else {
-                                                val persona = CelebrityCatalog.findById(dest.personaId)
+                                                val persona = aiCharacters
+                                                    .firstOrNull { it.characterId == dest.personaId }
+                                                    ?.toDirectoryPersona()
+                                                    ?: CelebrityCatalog.findById(dest.personaId)
                                                     ?: CelebrityCatalog.DIRECTORY.first()
                                                 LaunchedEffect(persona.id) {
                                                     viewModel.syncActiveContact(persona)
@@ -1651,6 +1663,15 @@ private fun AuthenticatedFameGramApp(
                                             initialTab = dest.initialTab,
                                             profile = profile,
                                             persistedFollowers = followers,
+                                            followedAiCharacters = aiCharacters.filter { ch ->
+                                                userAiStates[ch.characterId]?.followed == true
+                                            },
+                                            onOpenAiCharacterProfile = { ch ->
+                                                navigateTo(AppDestination.AiCharacterProfile(ch.characterId))
+                                            },
+                                            onToggleFollowAiCharacter = { ch ->
+                                                viewModel.toggleFollowAiCharacter(ch)
+                                            },
                                             onBack = { navigateBack() },
                                             onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
                                             onToggleFollowPersona = { viewModel.toggleFollowPersona(it) }
@@ -1673,6 +1694,34 @@ private fun AuthenticatedFameGramApp(
                                                 onStartVideoCall = { realtimeVm.startOutgoingCall(persona, "VIDEO") },
                                                 onBlockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
                                                 onReportAccount = { id, reason -> viewModel.reportContent(id, reason) }
+                                            )
+                                        }
+
+                                        is AppDestination.AiCharacterProfile -> {
+                                            val character = aiCharacters.firstOrNull { it.characterId == dest.characterId }
+                                                ?: AiWorldCatalog.findById(dest.characterId)
+                                                ?: AiWorldCatalog.SEEDED_CHARACTERS.first()
+                                            val threadMemory = chatThreads
+                                                .firstOrNull { it.contactId == character.characterId }
+                                                ?.memorySummary
+                                                .orEmpty()
+                                            AiCharacterProfileScreen(
+                                                character = character,
+                                                userState = userAiStates[character.characterId],
+                                                threadMemorySummary = threadMemory,
+                                                onBack = { navigateBack() },
+                                                onToggleFollow = { viewModel.toggleFollowAiCharacter(character) },
+                                                onToggleMute = { viewModel.toggleMuteAiCharacter(character) },
+                                                onToggleMemory = { enabled ->
+                                                    viewModel.setAiMemoryEnabled(character, enabled)
+                                                },
+                                                onClearConversationAndMemory = {
+                                                    viewModel.clearAiConversationAndMemory(character)
+                                                },
+                                                onMessageAi = {
+                                                    viewModel.openAiCharacterChat(character)
+                                                    navigateTo(AppDestination.ChatRoom(character.characterId))
+                                                }
                                             )
                                         }
 
@@ -1717,16 +1766,6 @@ private fun AuthenticatedFameGramApp(
                                                                         overlayText = s.overlayText,
                                                                         sticker = s.sticker,
                                                                         musicTrack = s.musicTrack,
-                                                                        location = s.location,
-                                                                        pollQuestion = s.pollQuestion,
-                                                                        pollOptions = s.pollOptions,
-                                                                        pollVotes = s.pollVotes,
-                                                                        pollVoterHandles = s.pollVoterHandles,
-                                                                        countdownTitle = s.countdownTitle,
-                                                                        countdownEpochMs = s.countdownEpochMs,
-                                                                        countdownTimezone = s.countdownTimezone,
-                                                                        audience = s.audience,
-                                                                        canvasElementsJson = s.canvasElementsJson,
                                                                         timeLabel = formatRelativeTime(s.createdAt),
                                                                         viewsCount = s.viewsCount,
                                                                         reactionsCount = s.reactionsCount,
@@ -1813,12 +1852,6 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onReportStory = { storyId, reason ->
                                                         viewModel.reportContent(storyId, reason)
-                                                    },
-                                                    onVoteStoryPoll = { storyId, optionIdx ->
-                                                        viewModel.voteOnStoryPoll(storyId, optionIdx)
-                                                    },
-                                                    onCountdownExpired = { storyId, title ->
-                                                        viewModel.notifyCountdownCompleted(storyId, title)
                                                     }
                                                 )
                                             }

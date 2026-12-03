@@ -866,5 +866,77 @@ test("Master Audit: timezoneId prefs/tokens, LOCAL_DISPLAYED status, TEAM_ADMIN 
   await assertFails(adminDb.collection("systemJobs").doc("worldSyncCursor").set({ lastUid: "" }));
 });
 
+test("Stage 2 AI World: ai_characters is admin-write only with mandatory AI label; aiCharacterMemory is owner-isolated", async () => {
+  const ts = new Date(Date.now() - 2000);
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const adminDb = testEnv.authenticatedContext("ceo_uid", { email: "ishwer1920@gmail.com" }).firestore();
+
+  const validCharacter = {
+    characterId: "ai_aarav_mehta",
+    displayName: "Aarav Mehta",
+    username: "aarav.ai",
+    isAi: true,
+    aiIdentityLabel: "AI Character",
+    status: "ACTIVE",
+  };
+
+  // Unauthenticated and normal users cannot write ai_characters
+  await assertFails(unauthDb.collection("ai_characters").doc("ai_aarav_mehta").get());
+  await assertFails(aliceDb.collection("ai_characters").doc("ai_aarav_mehta").set(validCharacter));
+
+  // Admin cannot create an AI character without isAi === true
+  await assertFails(
+    adminDb.collection("ai_characters").doc("ai_fake_human").set({
+      characterId: "ai_fake_human",
+      displayName: "Real Person",
+      username: "real.person",
+      isAi: false,
+      aiIdentityLabel: "AI Character",
+      status: "ACTIVE",
+    })
+  );
+
+  // Admin can create valid AI character and signed-in users can read it
+  await assertSucceeds(adminDb.collection("ai_characters").doc("ai_aarav_mehta").set(validCharacter));
+  await assertSucceeds(aliceDb.collection("ai_characters").doc("ai_aarav_mehta").get());
+  await assertSucceeds(bobDb.collection("ai_characters").get());
+
+  // Owner can manage their own aiCharacterMemory (follow, mute, memoryEnabled, clear)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("ai_aarav_mehta").set({
+      characterId: "ai_aarav_mehta",
+      userId: ALICE_UID,
+      followed: true,
+      muted: false,
+      memoryEnabled: true,
+      memorySummary: "",
+      rememberedFacts: [],
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("ai_aarav_mehta").get()
+  );
+
+  // Bob cannot read, modify, or delete Alice's AI character memory/follow state
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("ai_aarav_mehta").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("ai_aarav_mehta").set({
+      characterId: "ai_aarav_mehta",
+      userId: ALICE_UID,
+      followed: false,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("ai_aarav_mehta").delete()
+  );
+});
+
+
 
 

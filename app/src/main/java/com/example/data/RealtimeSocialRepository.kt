@@ -87,6 +87,7 @@ class RealtimeSocialRepository(
             path = docRef.path
             val payload = mapOf(
                 "userId" to uid,
+                "profileId" to com.example.engine.ProfileIsolationEngine.normalizeProfileId(session.profileId).take(64),
                 "hostUsername" to session.hostUsername.take(40),
                 "hostDisplayName" to session.hostDisplayName.take(60),
                 "hostAvatarKey" to session.hostAvatarKey.take(300),

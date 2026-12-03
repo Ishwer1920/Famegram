@@ -9,6 +9,7 @@ import com.example.core.currentDayKey
 import com.example.core.formatCompactCount
 import com.example.data.AiChatRepository
 import com.example.data.AiStreamEvent
+import com.example.data.AiWorldRepository
 import com.example.data.CommunityRepository
 import com.example.data.GameRepository
 import com.example.engine.AccessCodeGrant
@@ -20,6 +21,7 @@ import com.example.engine.FollowerSimulationEngine
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.ModerationEngine
+import com.example.engine.ProfileIsolationEngine
 import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
@@ -30,6 +32,8 @@ import com.example.engine.StoryViewerEntry
 import com.example.engine.SubscriptionTier
 import com.example.engine.WalletSummary
 import com.example.engine.WorldClockEngine
+import com.example.model.AiCharacter
+import com.example.model.AiWorldCatalog
 import com.example.model.AppNotification
 import com.example.model.BrandSponsorship
 import com.example.model.ChatMessage
@@ -51,6 +55,7 @@ import com.example.model.PromotionCampaign
 import com.example.model.PromotionPlan
 import com.example.model.SimulatedFollower
 import com.example.model.UiState
+import com.example.model.UserAiCharacterState
 import com.example.notifications.DeepLinkPayload
 import com.example.notifications.FcmTokenManager
 import com.example.notifications.InAppNotificationBus
@@ -72,6 +77,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -101,7 +107,8 @@ class GameViewModel(
     defaultDisplayName: String,
     defaultUsername: String,
     private val userEmail: String = "",
-    private val communityRepository: CommunityRepository? = null
+    private val communityRepository: CommunityRepository? = null,
+    private val aiWorldRepository: AiWorldRepository? = null
 ) : ViewModel() {
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -204,17 +211,46 @@ class GameViewModel(
         .catch { error -> handleStreamError("profile", error) { emit(UiState.Error(it)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val posts: StateFlow<List<CreatorPost>> = repository.observePosts(currentUserId)
-        .catch { error -> handleStreamError("posts", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    private val activeProfileIdFlow: StateFlow<String> = profileState
+        .map { state ->
+            ProfileIsolationEngine.normalizeProfileId((state as? UiState.Success)?.data?.activeProfileId)
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ProfileIsolationEngine.PRIMARY_PROFILE_ID)
 
-    val stories: StateFlow<List<CreatorStory>> = repository.observeStories(currentUserId)
-        .catch { error -> handleStreamError("stories", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val posts: StateFlow<List<CreatorPost>> = combine(
+        repository.observePosts(currentUserId)
+            .catch { error -> handleStreamError("posts", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val followers: StateFlow<List<SimulatedFollower>> = repository.observeFollowers(currentUserId)
-        .catch { error -> handleStreamError("followers", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val stories: StateFlow<List<CreatorStory>> = combine(
+        repository.observeStories(currentUserId)
+            .catch { error -> handleStreamError("stories", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val followers: StateFlow<List<SimulatedFollower>> = combine(
+        repository.observeFollowers(currentUserId)
+            .catch { error -> handleStreamError("followers", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val aiCharacters: StateFlow<List<AiCharacter>> =
+        (aiWorldRepository?.observeAiCharacters() ?: kotlinx.coroutines.flow.flowOf(AiWorldCatalog.SEEDED_CHARACTERS))
+            .catch { emit(AiWorldCatalog.SEEDED_CHARACTERS) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AiWorldCatalog.SEEDED_CHARACTERS)
+
+    val userAiCharacterStates: StateFlow<Map<String, UserAiCharacterState>> =
+        (aiWorldRepository?.observeUserAiStates(currentUserId) ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
+            .catch { emit(emptyMap()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
     val chatThreads: StateFlow<List<ChatThread>> = repository.observeChats(currentUserId)
         .catch { error -> handleStreamError("chats", error) { emit(emptyList()) } }
@@ -239,9 +275,13 @@ class GameViewModel(
         .catch { error -> handleStreamError("transactions", error) { emit(emptyList()) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val notifications: StateFlow<List<AppNotification>> = repository.observeNotifications(currentUserId)
-        .catch { error -> handleStreamError("notifications", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val notifications: StateFlow<List<AppNotification>> = combine(
+        repository.observeNotifications(currentUserId)
+            .catch { error -> handleStreamError("notifications", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.relatedProfileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val collaborations: StateFlow<List<CollaborationInvite>> = repository.observeCollaborations(currentUserId)
         .catch { error -> handleStreamError("collaborations", error) { emit(emptyList()) } }
@@ -259,9 +299,13 @@ class GameViewModel(
         .catch { emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val promotions: StateFlow<List<PromotionCampaign>> = repository.observePromotions(currentUserId)
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val promotions: StateFlow<List<PromotionCampaign>> = combine(
+        repository.observePromotions(currentUserId)
+            .catch { emit(emptyList()) },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val walletSummary: StateFlow<WalletSummary> = combine(profileState, transactions) { state, txList ->
         val p = (state as? UiState.Success)?.data
@@ -532,6 +576,7 @@ class GameViewModel(
                 val netFollowerTarget = (sim.gainedFollowers - sim.unfollowedCount).coerceAtLeast(1L)
                 val newPost = CreatorPost(
                     userId = currentUserId,
+                    profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
                     mediaType = mediaType,
                     mediaKey = resolvedMediaKey,
                     mediaKeys = resolvedMediaKeys,
@@ -959,6 +1004,7 @@ class GameViewModel(
 
                 val story = CreatorStory(
                     userId = currentUserId,
+                    profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
                     mediaType = mediaType,
                     mediaKey = resolvedMediaKey,
                     videoUrl = resolvedVideo,
@@ -1285,11 +1331,12 @@ class GameViewModel(
             val netFollowerDelta = summary.totalNewFollowers - summary.totalLostFollowers
             if (summary.totalNewFollowers > 0L) {
                 val rosterCount = summary.totalNewFollowers.coerceAtMost(8L).toInt()
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
                 val generated = FollowerSimulationEngine.generateSimulatedFollowers(
                     ownerUserId = currentUserId,
                     count = rosterCount,
                     source = "ORGANIC"
-                )
+                ).map { it.copy(profileId = activePid) }
                 repository.addSimulatedFollowersBatch(currentUserId, generated)
             }
 
@@ -1487,6 +1534,9 @@ class GameViewModel(
         deepLinkDestination: String = "",
         eventId: String = ""
     ) {
+        val effectiveProfileId = relatedProfileId.ifBlank {
+            ProfileIsolationEngine.normalizeProfileId(currentProfile()?.activeProfileId)
+        }
         repository.addNotification(
             userId = currentUserId,
             type = type,
@@ -1496,7 +1546,7 @@ class GameViewModel(
             message = message,
             relatedPostId = relatedPostId,
             relatedConversationId = relatedConversationId,
-            relatedProfileId = relatedProfileId,
+            relatedProfileId = effectiveProfileId,
             deepLinkDestination = deepLinkDestination,
             eventId = eventId
         )
@@ -1791,6 +1841,64 @@ class GameViewModel(
                 if (currentlyFollowing) "Unfollowed @${persona.handle}" else "Following @${persona.handle}"
             )
         }
+    }
+
+    // --- FAMEGRAM AI WORLD (STAGE 2: AI CHARACTER IDENTITY & CONTROLS) ---
+
+    fun toggleFollowAiCharacter(character: AiCharacter) {
+        val repo = aiWorldRepository ?: return
+        val currentlyFollowing = userAiCharacterStates.value[character.characterId]?.followed == true
+        val nextFollowed = !currentlyFollowing
+        viewModelScope.launch {
+            val res = repo.setFollowAiCharacter(currentUserId, character.characterId, nextFollowed)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit(
+                    if (nextFollowed) "Following ${character.displayName} (AI)" else "Unfollowed @${character.username}"
+                )
+            }
+        }
+    }
+
+    fun toggleMuteAiCharacter(character: AiCharacter) {
+        val repo = aiWorldRepository ?: return
+        val currentlyMuted = userAiCharacterStates.value[character.characterId]?.muted == true
+        val nextMuted = !currentlyMuted
+        viewModelScope.launch {
+            val res = repo.setMuteAiCharacter(currentUserId, character.characterId, nextMuted)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit(
+                    if (nextMuted) "Muted @${character.username} (AI)" else "Unmuted @${character.username}"
+                )
+            }
+        }
+    }
+
+    fun setAiMemoryEnabled(character: AiCharacter, enabled: Boolean) {
+        val repo = aiWorldRepository ?: return
+        viewModelScope.launch {
+            val res = repo.setAiMemoryEnabled(currentUserId, character.characterId, enabled)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit(
+                    if (enabled) "Conversation memory enabled for ${character.displayName}"
+                    else "Conversation memory paused for ${character.displayName}"
+                )
+            }
+        }
+    }
+
+    fun clearAiConversationAndMemory(character: AiCharacter) {
+        val repo = aiWorldRepository ?: return
+        viewModelScope.launch {
+            val res = repo.clearConversationAndMemory(currentUserId, character.characterId)
+            if (res.isSuccess) {
+                _aiChatStatesByContact.update { it - character.characterId }
+                _snackbarEvents.tryEmit("Cleared conversation & memory with ${character.displayName}")
+            }
+        }
+    }
+
+    fun openAiCharacterChat(character: AiCharacter) {
+        openChat(character.toDirectoryPersona())
     }
 
     // --- AI DIRECT MESSAGES ---
@@ -2443,31 +2551,10 @@ class GameViewModel(
     // --- MULTI-PROFILE MANAGEMENT UNDER ONE AUTHENTICATED ACCOUNT (PHASE 5) ---
 
     private fun PlayerProfile.toProfileSlot(slotId: String, isPrimary: Boolean): CreatorProfileSlot =
-        CreatorProfileSlot(
-            id = slotId,
-            userId = currentUserId,
-            username = username,
-            displayName = displayName,
-            bio = bio,
-            website = website,
-            category = category,
-            avatarPreset = avatarPreset,
-            coverBannerPreset = coverBannerPreset,
-            profileTheme = profileTheme,
-            profileLayout = profileLayout,
-            privateAccount = privateAccount,
-            interests = interests,
-            contentPreferences = contentPreferences,
-            followerCount = followerCount,
-            followingCount = followingCount,
-            coins = coins,
-            reputation = reputation,
-            totalLikes = totalLikes,
-            totalComments = totalComments,
-            totalShares = totalShares,
-            totalReach = totalReach,
-            verifiedBadge = verifiedBadge,
-            creatorBadgeTier = creatorBadgeTier,
+        ProfileIsolationEngine.snapshotToSlot(
+            profile = this,
+            ownerUid = currentUserId,
+            slotId = slotId,
             isPrimary = isPrimary
         )
 
@@ -2493,24 +2580,31 @@ class GameViewModel(
             _snackbarEvents.tryEmit("Username must be at least 3 valid characters.")
             return
         }
+        if (existingSlots.any { it.username.equals(cleanHandle, ignoreCase = true) }) {
+            _snackbarEvents.tryEmit("You already have a profile with @$cleanHandle.")
+            return
+        }
         viewModelScope.launch {
-            // Ensure current active profile is safely snapshotted into its slot first
-            val currentSlotId = current.activeProfileId.ifBlank { "primary" }
+            val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
             if (existingSlots.none { it.id == currentSlotId }) {
-                repository.upsertCreatorProfileSlot(currentUserId, current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == "primary"))
+                repository.upsertCreatorProfileSlot(
+                    currentUserId,
+                    current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                )
             }
-            val newId = "prof_${System.currentTimeMillis()}"
-            val newSlot = CreatorProfileSlot(
-                id = newId,
-                userId = currentUserId,
+            val nowMs = System.currentTimeMillis()
+            val newId = "prof_$nowMs"
+            val newSlot = ProfileIsolationEngine.createFreshProfileSlot(
+                profileId = newId,
+                ownerUid = currentUserId,
                 username = cleanHandle,
-                displayName = displayName.trim().take(50).ifBlank { "New Creator" },
-                bio = bio.trim().take(200).ifBlank { "Starting my creator story on FameGram." },
-                category = category.trim().take(40).ifBlank { "Digital Creator" },
-                isPrimary = false
+                displayName = displayName,
+                bio = bio,
+                category = category,
+                nowMs = nowMs
             )
             repository.upsertCreatorProfileSlot(currentUserId, newSlot).onSuccess {
-                _snackbarEvents.tryEmit("Created profile @$cleanHandle! Tap Switch to enter it.")
+                _snackbarEvents.tryEmit("Created isolated profile @$cleanHandle! Tap Switch to enter it.")
             }.onFailure {
                 _snackbarEvents.tryEmit("Could not create profile. Please try again.")
             }
@@ -2519,16 +2613,17 @@ class GameViewModel(
 
     fun switchCreatorProfile(targetProfileId: String) {
         val current = currentProfile() ?: return
-        val currentSlotId = current.activeProfileId.ifBlank { "primary" }
+        val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
         if (targetProfileId == currentSlotId) return
         val target = creatorProfiles.value.firstOrNull { it.id == targetProfileId } ?: return
 
         viewModelScope.launch {
-            // Save active profile state back into its own slot before loading target slot
+            // 1. Persist outgoing profile's complete isolated state into its own slot
             repository.upsertCreatorProfileSlot(
                 currentUserId,
-                current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == "primary")
+                current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
             )
+            // 2. Load target profile's identity & preferences
             val switchRes = repository.updateProfileCustomization(
                 userId = currentUserId,
                 fields = mapOf(
@@ -2549,20 +2644,45 @@ class GameViewModel(
                 )
             )
             if (switchRes.isSuccess) {
+                // 3. Load target profile's isolated gameplay, follower, analytics, and social lists
                 repository.updateGameplayStats(
                     userId = currentUserId,
                     fields = mapOf(
                         "followerCount" to target.followerCount,
-                        "followingCount" to target.followingCount,
+                        "purchasedFollowers" to target.purchasedFollowers,
+                        "followingCount" to target.followingIds.size.toLong().coerceAtLeast(target.followingCount),
                         "coins" to target.coins,
                         "reputation" to target.reputation,
                         "totalLikes" to target.totalLikes,
                         "totalComments" to target.totalComments,
                         "totalShares" to target.totalShares,
                         "totalReach" to target.totalReach,
-                        "creatorBadgeTier" to target.creatorBadgeTier
+                        "totalReelViews" to target.totalReelViews,
+                        "totalStoryViews" to target.totalStoryViews,
+                        "totalCoinsEarned" to target.totalCoinsEarned,
+                        "totalCoinsSpent" to target.totalCoinsSpent,
+                        "dailyLoginStreak" to target.dailyLoginStreak,
+                        "lastLoginDayKey" to target.lastLoginDayKey,
+                        "creatorBadgeTier" to target.creatorBadgeTier,
+                        "followingIds" to target.followingIds,
+                        "closeFriendsIds" to target.closeFriendsIds,
+                        "savedDirectoryPostIds" to target.savedDirectoryPostIds,
+                        "blockedAccountIds" to target.blockedAccountIds,
+                        "reportedContentIds" to target.reportedContentIds,
+                        "notInterestedIds" to target.notInterestedIds,
+                        "completedTaskIds" to target.completedTaskIds,
+                        "unlockedMilestoneIds" to target.unlockedMilestoneIds,
+                        "highlights" to target.highlights,
+                        "growthHistory" to target.growthHistory.ifEmpty { listOf(target.followerCount) },
+                        "joinedCommunityIds" to target.joinedCommunityIds,
+                        "recentSearches" to target.recentSearches
                     )
                 )
+                // 4. Clear transient in-memory UI caches so previous account state never leaks
+                _activeContactId.value = null
+                _aiChatStatesByContact.value = emptyMap()
+                _likedDirectoryPosts.value = emptySet()
+                _savedDirectoryPosts.value = target.savedDirectoryPostIds.toSet()
                 _snackbarEvents.tryEmit("Switched to @${target.username}")
             } else {
                 _snackbarEvents.tryEmit("Could not switch profiles right now.")
@@ -2832,11 +2952,12 @@ class GameViewModel(
 
             // Generate realistic simulated follower profiles (capped batch for Firestore + deterministic paging for full list)
             val batchSize = quote.requestedFollowers.coerceAtMost(24L).toInt()
+            val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
             val generatedUsers = FollowerSimulationEngine.generateSimulatedFollowers(
                 ownerUserId = currentUserId,
                 count = batchSize,
                 source = "SANDBOX"
-            )
+            ).map { it.copy(profileId = activePid) }
             repository.addSimulatedFollowersBatch(currentUserId, generatedUsers)
 
             val txAmount = if (hasSandbox) 0L else -quote.totalCost
@@ -2936,6 +3057,7 @@ class GameViewModel(
                 )
                 val campaign = PromotionCampaign(
                     userId = currentUserId,
+                    profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
                     contentId = post.id,
                     contentType = post.mediaType.ifBlank { "PHOTO" },
                     contentCaption = post.caption.take(120),

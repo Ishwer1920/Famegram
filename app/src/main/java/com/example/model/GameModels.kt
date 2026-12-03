@@ -146,6 +146,27 @@ data class CreatorProfileSlot(
     val verifiedBadge: Boolean = false,
     val creatorBadgeTier: String = "NONE",
     val isPrimary: Boolean = false,
+    // Strictly isolated per-profile social & analytics state (Priority 1 Multi-Account Isolation)
+    val purchasedFollowers: Long = 0L,
+    val totalReelViews: Long = 0L,
+    val totalStoryViews: Long = 0L,
+    val totalCoinsEarned: Long = 0L,
+    val totalCoinsSpent: Long = 0L,
+    val dailyLoginStreak: Long = 0L,
+    val lastLoginDayKey: String = "",
+    val followingIds: List<String> = emptyList(),
+    val closeFriendsIds: List<String> = emptyList(),
+    val savedDirectoryPostIds: List<String> = emptyList(),
+    val blockedAccountIds: List<String> = emptyList(),
+    val reportedContentIds: List<String> = emptyList(),
+    val notInterestedIds: List<String> = emptyList(),
+    val completedTaskIds: List<String> = emptyList(),
+    val unlockedMilestoneIds: List<String> = emptyList(),
+    val highlights: List<String> = emptyList(),
+    val growthHistory: List<Long> = listOf(0L),
+    val joinedCommunityIds: List<String> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val createdAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -155,6 +176,7 @@ data class CreatorProfileSlot(
 data class CreatorPost(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val mediaType: String = "PHOTO", // PHOTO, VIDEO, or REEL
     val mediaKey: String = "preset_lifestyle",
     val mediaKeys: List<String> = emptyList(), // Multi-image carousel support
@@ -211,6 +233,7 @@ data class CreatorPost(
 data class CreatorStory(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val mediaType: String = "PHOTO", // PHOTO or VIDEO
     val mediaKey: String = "preset_lifestyle",
     val videoUrl: String = "",
@@ -253,6 +276,7 @@ data class CreatorStory(
 data class LiveStreamSession(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val hostUsername: String = "",
     val hostDisplayName: String = "",
     val hostAvatarKey: String = "preset_studio",
@@ -298,6 +322,7 @@ data class LiveChatMessage(
 data class CallSession(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val peerId: String = "",
     val peerName: String = "",
     val peerHandle: String = "",
@@ -321,6 +346,7 @@ data class CallSession(
 data class GroupChatThread(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val name: String = "",
     val avatarColorHex: String = "#8B5CF6",
     val adminUserId: String = "",
@@ -338,6 +364,7 @@ data class GroupChatThread(
 data class SimulatedFollower(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val username: String = "",
     val displayName: String = "",
     val bio: String = "",
@@ -358,6 +385,7 @@ data class SimulatedFollower(
 data class ChatThread(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val contactId: String = "",
     val contactName: String = "",
     val contactHandle: String = "",
@@ -420,6 +448,7 @@ data class ChatMessage(
 data class BrandSponsorship(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val brandName: String = "",
     val category: String = "",
     val campaignTitle: String = "",
@@ -442,6 +471,7 @@ data class BrandSponsorship(
 data class CollaborationInvite(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val partnerId: String = "",
     val partnerName: String = "",
     val partnerHandle: String = "",
@@ -464,6 +494,7 @@ data class CollaborationInvite(
 data class CoinTransaction(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val title: String = "",
     val category: String = "REWARD", // REWARD, TASK, SPONSORSHIP, MILESTONE, SANDBOX, DAILY
     val amount: Long = 0L,

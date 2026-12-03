@@ -114,7 +114,6 @@ import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
-import com.example.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.TimeZone
@@ -179,8 +178,6 @@ fun StoryEditorScreen(
     var musicTrack by remember { mutableStateOf("") }
     var showTrendingMusicSuggestions by remember { mutableStateOf(false) }
     var keepOriginalAudio by remember { mutableStateOf(true) }
-    var previewVideoMuted by remember { mutableStateOf(false) }
-    var previewVideoVolume by remember { mutableFloatStateOf(1f) }
     var previewMusicPlaying by remember { mutableStateOf(false) }
     var previewMusicMuted by remember { mutableStateOf(false) }
 
@@ -294,13 +291,15 @@ fun StoryEditorScreen(
 
                 // Background Media Layer
                 if (isVideo) {
+                    var storyVideoMuted by remember(videoUrl, keepOriginalAudio) { mutableStateOf(!keepOriginalAudio) }
+                    var storyVideoVolume by remember(videoUrl) { mutableFloatStateOf(1f) }
                     StudioVideoPreviewPlayer(
                         videoUrl = videoUrl,
                         thumbnailMediaKey = resolvedMediaKey,
-                        isMuted = previewVideoMuted || !keepOriginalAudio,
-                        volume = previewVideoVolume,
-                        onToggleMute = { previewVideoMuted = !previewVideoMuted },
-                        onVolumeChange = { previewVideoVolume = it },
+                        isMuted = storyVideoMuted,
+                        volume = storyVideoVolume,
+                        onToggleMute = { storyVideoMuted = !storyVideoMuted },
+                        onVolumeChange = { storyVideoVolume = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -887,9 +886,12 @@ fun StoryEditorScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(STORY_TEXT_COLORS) { hex ->
                                 val isSel = activeText.colorHex.equals(hex, ignoreCase = true)
+                                val parsedSwatch = remember(hex) {
+                                    runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.White)
+                                }
                                 Surface(
                                     shape = CircleShape,
-                                    color = parseHexColor(hex, Color.White),
+                                    color = parsedSwatch,
                                     border = BorderStroke(if (isSel) 3.dp else 1.dp, if (isSel) BrandMagenta else MaterialTheme.colorScheme.outline),
                                     modifier = Modifier
                                         .size(34.dp)
@@ -1453,10 +1455,12 @@ fun StoryEditorScreen(
                     .testTag("story_final_preview_dialog")
             ) {
                 if (isVideo) {
+                    var previewVideoMuted by remember(videoUrl, keepOriginalAudio) { mutableStateOf(!keepOriginalAudio) }
+                    var previewVideoVolume by remember(videoUrl) { mutableFloatStateOf(1f) }
                     StudioVideoPreviewPlayer(
                         videoUrl = videoUrl,
                         thumbnailMediaKey = resolvedMediaKey,
-                        isMuted = previewVideoMuted || !keepOriginalAudio,
+                        isMuted = previewVideoMuted,
                         volume = previewVideoVolume,
                         onToggleMute = { previewVideoMuted = !previewVideoMuted },
                         onVolumeChange = { previewVideoVolume = it },

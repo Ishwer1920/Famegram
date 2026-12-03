@@ -217,8 +217,6 @@ fun CreateContentScreen(
     var selectedAudio by remember { mutableStateOf("") }
     var showTrendingAudio by remember { mutableStateOf(false) }
     var keepOriginalAudio by remember { mutableStateOf(true) }
-    var previewVideoMuted by remember { mutableStateOf(false) }
-    var previewVideoVolume by remember { mutableFloatStateOf(1f) }
     var previewAudioPlaying by remember { mutableStateOf(false) }
     var previewAudioMuted by remember { mutableStateOf(false) }
 
@@ -466,13 +464,15 @@ fun CreateContentScreen(
                                 .testTag("studio_media_preview_box")
                         ) {
                             if (isVideoOrReelTab && pickedVideoUri.isNotBlank()) {
+                                var videoPreviewMuted by remember(pickedVideoUri, keepOriginalAudio) { mutableStateOf(!keepOriginalAudio) }
+                                var videoPreviewVolume by remember(pickedVideoUri) { mutableFloatStateOf(1f) }
                                 StudioVideoPreviewPlayer(
                                     videoUrl = pickedVideoUri,
                                     thumbnailMediaKey = mediaKey,
-                                    isMuted = previewVideoMuted || !keepOriginalAudio,
-                                    volume = previewVideoVolume,
-                                    onToggleMute = { previewVideoMuted = !previewVideoMuted },
-                                    onVolumeChange = { previewVideoVolume = it },
+                                    isMuted = videoPreviewMuted,
+                                    volume = videoPreviewVolume,
+                                    onToggleMute = { videoPreviewMuted = !videoPreviewMuted },
+                                    onVolumeChange = { videoPreviewVolume = it },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {

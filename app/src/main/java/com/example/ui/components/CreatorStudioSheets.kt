@@ -95,7 +95,6 @@ import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandViolet
-import com.example.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -1118,7 +1117,9 @@ fun StoryTextOverlayChip(
     isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val textColor = remember(item.colorHex) { parseHexColor(item.colorHex, Color.White) }
+    val textColor = remember(item.colorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(item.colorHex)) }.getOrDefault(Color.White)
+    }
     val bgColor = when (item.bgStyle.uppercase()) {
         "NONE" -> Color.Transparent
         "SOLID" -> Color(0xEE111118)

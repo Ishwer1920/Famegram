@@ -64,11 +64,13 @@ import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.engine.CelebrityCatalog
 import com.example.engine.ReelsCatalog
+import com.example.model.AiCharacter
 import com.example.model.Community
 import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
 import com.example.model.LiveStreamSession
 import com.example.model.PlayerProfile
+import com.example.model.UserAiCharacterState
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.FictionalSimulationBadge
 import com.example.ui.components.LiveBadgePill
@@ -86,7 +88,7 @@ private val TRENDING_HASHTAGS = listOf(
 )
 
 private val GLOBAL_SEARCH_TABS = listOf(
-    "All", "People", "Creators", "Celebrities", "Posts", "Reels", "Hashtags", "Communities", "Live"
+    "All", "AI World", "People", "Creators", "Celebrities", "Posts", "Reels", "Hashtags", "Communities", "Live"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +98,10 @@ fun ExploreScreen(
     posts: List<CreatorPost> = emptyList(),
     liveSessions: List<LiveStreamSession> = emptyList(),
     communities: List<Community> = emptyList(),
+    aiCharacters: List<AiCharacter> = emptyList(),
+    userAiStates: Map<String, UserAiCharacterState> = emptyMap(),
+    onOpenAiCharacterProfile: (AiCharacter) -> Unit = {},
+    onToggleFollowAiCharacter: (AiCharacter) -> Unit = {},
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
     onToggleFollowPersona: (DirectoryPersona) -> Unit,
     onMessagePersona: (DirectoryPersona) -> Unit,
@@ -229,12 +235,25 @@ fun ExploreScreen(
         }
     }
 
+    val showAiWorld = searchTab in listOf("All", "AI World")
     val showPeople = searchTab in listOf("All", "People", "Creators", "Celebrities")
     val showPosts = searchTab in listOf("All", "Posts")
     val showReels = searchTab in listOf("All", "Reels")
     val showHashtags = searchTab in listOf("All", "Hashtags")
     val showCommunities = searchTab in listOf("All", "Communities")
     val showLive = searchTab in listOf("All", "Live")
+
+    val matchingAiCharacters = remember(aiCharacters, normalizedQuery) {
+        aiCharacters.filter { ch ->
+            ch.status != "DISABLED" && (
+                normalizedQuery.isEmpty() ||
+                    ch.displayName.lowercase().contains(normalizedQuery) ||
+                    ch.username.lowercase().contains(normalizedQuery) ||
+                    ch.bio.lowercase().contains(normalizedQuery) ||
+                    ch.interests.any { it.lowercase().contains(normalizedQuery) }
+                )
+        }
+    }
 
     fun submitQuery(text: String) {
         val clean = text.trim()
@@ -503,6 +522,100 @@ fun ExploreScreen(
                                 label = { Text(chip) },
                                 modifier = Modifier.testTag("explore_filter_${chip.lowercase().replace(" ", "_")}")
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // AI World Characters Discovery Row (Stage 2)
+        if (showAiWorld && matchingAiCharacters.isNotEmpty()) {
+            item(key = "ai_world_characters") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "FameGram AI World",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        AiIdentityPill(label = "${matchingAiCharacters.size} AI Characters")
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(matchingAiCharacters, key = { it.characterId }) { character ->
+                            val userState = userAiStates[character.characterId]
+                            val isFollowing = userState?.followed == true
+                            Surface(
+                                onClick = { onOpenAiCharacterProfile(character) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .width(205.dp)
+                                    .testTag("explore_ai_card_${character.characterId}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CreatorAvatar(
+                                            initials = character.initials,
+                                            colorHex = character.avatarColorHex,
+                                            mediaKey = character.avatarMediaKey,
+                                            size = 44.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = character.displayName,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "@${character.username}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    AiIdentityPill(label = character.aiIdentityLabel)
+                                    Text(
+                                        text = character.bio,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Button(
+                                        onClick = { onToggleFollowAiCharacter(character) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isFollowing) MaterialTheme.colorScheme.surfaceVariant else BrandMagenta
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isFollowing) "Following" else "Follow AI",
+                                            color = if (isFollowing) MaterialTheme.colorScheme.onSurface else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

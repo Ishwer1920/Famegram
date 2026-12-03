@@ -89,12 +89,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.CURATED_MEDIA_PRESETS
 import com.example.core.copyPickedImageToAppStorage
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
+import com.example.model.AiCharacter
 import com.example.model.AppNotification
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
@@ -121,6 +123,9 @@ fun FollowersAndFollowingScreen(
     initialTab: Int,
     profile: PlayerProfile,
     persistedFollowers: List<SimulatedFollower>,
+    followedAiCharacters: List<AiCharacter> = emptyList(),
+    onOpenAiCharacterProfile: (AiCharacter) -> Unit = {},
+    onToggleFollowAiCharacter: (AiCharacter) -> Unit = {},
     onBack: () -> Unit,
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
     onToggleFollowPersona: (DirectoryPersona) -> Unit
@@ -166,7 +171,7 @@ fun FollowersAndFollowingScreen(
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Following (${formatCompactCount(profile.followingCount)})") }
+                text = { Text("Following (${formatCompactCount(profile.followingCount + followedAiCharacters.size.toLong())})") }
             )
         }
 
@@ -257,10 +262,10 @@ fun FollowersAndFollowingScreen(
                 }
             }
         } else {
-            if (followingPersonas.isEmpty()) {
+            if (followingPersonas.isEmpty() && followedAiCharacters.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "You're not following anyone yet. Visit Explore to follow celebrities, influencers, and friends!",
+                        text = "You're not following anyone yet. Visit Explore to follow AI characters, creators, and friends!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp)
@@ -272,6 +277,45 @@ fun FollowersAndFollowingScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (followedAiCharacters.isNotEmpty()) {
+                        items(followedAiCharacters, key = { "ai_${it.characterId}" }) { character ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenAiCharacterProfile(character) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CreatorAvatar(
+                                    initials = character.initials,
+                                    colorHex = character.avatarColorHex,
+                                    mediaKey = character.avatarMediaKey,
+                                    size = 46.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(character.displayName, fontWeight = FontWeight.Bold)
+                                        AiIdentityPill(label = "AI")
+                                    }
+                                    Text(
+                                        text = "@${character.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onToggleFollowAiCharacter(character) },
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("Following", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
                     items(followingPersonas, key = { it.id }) { p ->
                         Surface(
                             shape = RoundedCornerShape(16.dp),

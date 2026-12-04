@@ -76,6 +76,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
+import com.example.engine.CelebrityCatalog
+import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.MediaLibraryCatalog
 import com.example.model.Community
 import com.example.model.CommunityPost
@@ -115,24 +117,34 @@ fun CommunitiesHubScreen(
         listOf("All") + communities.map { it.category }.distinct().sorted()
     }
 
-    val filtered = remember(communities, searchQuery, selectedFilter, selectedCategory, profile.joinedCommunityIds, profile.interests) {
-        val q = searchQuery.trim().lowercase()
-        communities.filter { c ->
-            val matchesQ = q.isEmpty() ||
-                c.name.lowercase().contains(q) ||
-                c.description.lowercase().contains(q) ||
-                c.category.lowercase().contains(q)
+    val followedHandles = remember(profile.followingIds) {
+        CelebrityCatalog.DIRECTORY
+            .filter { it.id in profile.followingIds }
+            .map { it.handle }
+            .toSet()
+    }
+    val rankedAll = remember(communities, profile, followedHandles, searchQuery) {
+        CommunityDiscoveryEngine.rankCommunities(
+            communities = communities,
+            profile = profile,
+            followedHandles = followedHandles,
+            searchQuery = searchQuery
+        )
+    }
+    val joinedCount = remember(communities, profile) {
+        communities.count { CommunityDiscoveryEngine.isProfileMember(it, profile) }
+    }
+    val filtered = remember(rankedAll, selectedFilter, selectedCategory, profile) {
+        rankedAll.filter { item ->
+            val c = item.community
             val matchesCat = selectedCategory == "All" || c.category.equals(selectedCategory, ignoreCase = true)
-            val isJoined = c.id in profile.joinedCommunityIds || profile.userId in c.memberIds
+            val isJoined = CommunityDiscoveryEngine.isProfileMember(c, profile)
             val matchesTab = when (selectedFilter) {
                 "JOINED" -> isJoined
-                "TRENDING" -> c.memberCount >= 1_000L || c.isTrending
+                "TRENDING" -> c.memberCount >= 500L || c.isTrending
                 else -> true
             }
-            matchesQ && matchesCat && matchesTab
-        }.sortedByDescending { c ->
-            val interestMatch = if (profile.interests.any { it.equals(c.category, ignoreCase = true) }) 100_000L else 0L
-            interestMatch + c.memberCount
+            matchesCat && matchesTab
         }
     }
 
@@ -185,7 +197,7 @@ fun CommunitiesHubScreen(
                     val tabs = listOf(
                         "FOR_YOU" to "Recommended",
                         "TRENDING" to "Trending",
-                        "JOINED" to "Joined (${profile.joinedCommunityIds.size})"
+                        "JOINED" to "Joined ($joinedCount)"
                     )
                     items(tabs) { (key, label) ->
                         FilterChip(
@@ -237,8 +249,9 @@ fun CommunitiesHubScreen(
                     }
                 }
             } else {
-                items(filtered, key = { it.id }) { community ->
-                    val isJoined = community.id in profile.joinedCommunityIds || profile.userId in community.memberIds
+                items(filtered, key = { it.community.id }) { ranked ->
+                    val community = ranked.community
+                    val isJoined = CommunityDiscoveryEngine.isProfileMember(community, profile)
                     CommunityCard(
                         community = community,
                         isJoined = isJoined,

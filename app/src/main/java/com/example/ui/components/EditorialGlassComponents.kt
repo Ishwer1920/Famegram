@@ -42,11 +42,16 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +65,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -669,32 +681,37 @@ fun ModernCreateMenuSheet(
     }
 }
 
+const val SEARCH_LONG_PRESS_DURATION_MS = 4_000L
+
 /**
- * Full-width flat frosted editorial bottom navigation bar bounded by crisp 1.dp hairlines.
- * 5 minimal icons left-to-right:
- * 1) Home/Feed, 2) Search/Explore, 3) Create '+' rounded square, 4) Messages/Inbox with unread badge,
+ * Full-width flat editorial bottom navigation bar:
+ * 1) Feed, 2) Search (tap -> Explore; continuous 4-second hold -> haptic + open & auto-focus search),
+ * 3) Create '+' rounded square, 4) Reels (dedicated Reels destination),
  * 5) Active Profile Avatar (tap -> Profile; long-press -> haptic + Account Switcher).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FlatEditorialBottomBar(
     activeRoute: String,
-    unreadDmCount: Int,
     profileAvatarKey: String?,
     profileInitials: String,
     onSelectHome: () -> Unit,
     onSelectExplore: () -> Unit,
+    onLongPressSearch4s: () -> Unit = onSelectExplore,
     onOpenCreateMenu: () -> Unit,
-    onSelectMessages: () -> Unit,
+    onSelectReels: () -> Unit,
     onSelectProfile: () -> Unit,
     onLongPressProfile: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val barSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    val scope = rememberCoroutineScope()
+    val barSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
     val hairlineColor = MaterialTheme.colorScheme.outlineVariant
     val activeTint = MaterialTheme.colorScheme.onSurface
     val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
+    val accentColor = MaterialTheme.colorScheme.primary
+    var searchHoldProgress by remember { mutableFloatStateOf(0f) }
 
     Column(
         modifier = modifier
@@ -712,7 +729,7 @@ fun FlatEditorialBottomBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Home / Feed (4-point sparkle / compass)
+            // 1. Feed (Home)
             val homeSelected = activeRoute == "home"
             Box(
                 modifier = Modifier
@@ -724,26 +741,73 @@ fun FlatEditorialBottomBar(
             ) {
                 Icon(
                     imageVector = if (homeSelected) Icons.Rounded.AutoAwesome else Icons.Outlined.Explore,
-                    contentDescription = "Home Feed",
-                    tint = if (homeSelected) MaterialTheme.colorScheme.primary else inactiveTint,
+                    contentDescription = "Feed",
+                    tint = if (homeSelected) accentColor else inactiveTint,
                     modifier = Modifier.size(25.dp)
                 )
             }
 
-            // 2. Search / Explore
+            // 2. Search / Explore (tap -> open Explore; continuous 4-second hold -> haptic + open & focus Search input)
             val exploreSelected = activeRoute == "explore"
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onSelectExplore)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var triggeredLongHold = false
+                            val holdJob = scope.launch {
+                                val stepMs = 50L
+                                var elapsed = 0L
+                                while (elapsed < SEARCH_LONG_PRESS_DURATION_MS) {
+                                    delay(stepMs)
+                                    elapsed += stepMs
+                                    searchHoldProgress = if (elapsed >= 350L) {
+                                        ((elapsed - 350L).toFloat() / (SEARCH_LONG_PRESS_DURATION_MS - 350L).toFloat())
+                                            .coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                }
+                                triggeredLongHold = true
+                                searchHoldProgress = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressSearch4s()
+                            }
+                            val up = waitForUpOrCancellation()
+                            holdJob.cancel()
+                            searchHoldProgress = 0f
+                            if (!triggeredLongHold && up != null) {
+                                onSelectExplore()
+                            }
+                        }
+                    }
                     .testTag("nav_explore"),
                 contentAlignment = Alignment.Center
             ) {
+                if (searchHoldProgress > 0f) {
+                    Canvas(modifier = Modifier.size(38.dp)) {
+                        drawArc(
+                            color = accentColor.copy(alpha = 0.2f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = accentColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f * searchHoldProgress,
+                            useCenter = false,
+                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
                 Icon(
                     imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search & Explore",
-                    tint = if (exploreSelected) activeTint else inactiveTint,
+                    contentDescription = "Search and Explore. Hold for 4 seconds to focus search immediately",
+                    tint = if (exploreSelected || searchHoldProgress > 0f) accentColor else inactiveTint,
                     modifier = Modifier.size(26.dp)
                 )
             }
@@ -774,34 +838,22 @@ fun FlatEditorialBottomBar(
                 }
             }
 
-            // 4. Messages / Inbox with unread dot badge
-            val messagesSelected = activeRoute == "messages"
+            // 4. Reels (dedicated bottom destination — Messages lives on Page 3 of Home Feed & top-right header)
+            val reelsSelected = activeRoute == "reels"
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onSelectMessages)
-                    .testTag("nav_messages"),
+                    .clickable(onClick = onSelectReels)
+                    .testTag("nav_reels"),
                 contentAlignment = Alignment.Center
             ) {
-                Box {
-                    Icon(
-                        imageVector = if (messagesSelected) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                        contentDescription = "Messages Inbox",
-                        tint = if (messagesSelected) activeTint else inactiveTint,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    if (unreadDmCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 3.dp, y = (-2).dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(BrandLiveRed)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = if (reelsSelected) Icons.Rounded.Movie else Icons.Outlined.Movie,
+                    contentDescription = "Reels",
+                    tint = if (reelsSelected) accentColor else inactiveTint,
+                    modifier = Modifier.size(25.dp)
+                )
             }
 
             // 5. Active Profile Avatar (tap -> Profile; long press -> haptic + Account Switcher)

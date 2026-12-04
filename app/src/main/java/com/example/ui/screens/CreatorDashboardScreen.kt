@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -112,7 +114,9 @@ fun CreatorDashboardScreen(
     onOpenCollaborations: () -> Unit = {},
     onOpenWallet: () -> Unit = {},
     onOpenVerification: () -> Unit = {},
-    onPromotePost: (CreatorPost) -> Unit = {}
+    onPromotePost: (CreatorPost) -> Unit = {},
+    communities: List<com.example.model.Community> = emptyList(),
+    onExploreTrend: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
     var weeklyPeriod by remember { mutableStateOf(true) }
@@ -295,6 +299,152 @@ fun CreatorDashboardScreen(
                                     color = com.example.ui.theme.ElectricBlue,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+                    }
+
+                    // Relocated Creator's Hub Trend Radar (Phase 9)
+                    item(key = "creator_hub_trend_radar") {
+                        val activeTrends = remember { com.example.engine.ViralGameplayEngine.getActiveTrends() }
+                        val trendingCommunities = remember(communities) {
+                            communities.sortedByDescending { it.memberCount }.take(3)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("creator_hub_trend_radar_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.TrendingUp,
+                                            contentDescription = "Trend Radar",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Trend Radar",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "Trending hashtags, niches & opportunities for ${profile.category.ifBlank { "Creators" }}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "LIVE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(activeTrends, key = { it.id }) { trend ->
+                                        val statusTint = when (trend.status) {
+                                            com.example.engine.ViralGameplayEngine.TrendStatus.PEAK -> BrandEmerald
+                                            com.example.engine.ViralGameplayEngine.TrendStatus.RISING -> MaterialTheme.colorScheme.primary
+                                            com.example.engine.ViralGameplayEngine.TrendStatus.FADING -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        val matchesNiche = profile.interests.any {
+                                            trend.hashtag.contains(it, ignoreCase = true) || trend.formatHint.contains(it, ignoreCase = true)
+                                        }
+                                        Surface(
+                                            onClick = { onExploreTrend(trend.hashtag) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, statusTint.copy(alpha = 0.42f)),
+                                            modifier = Modifier
+                                                .width(210.dp)
+                                                .testTag("trend_radar_item_${trend.id}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = trend.hashtag,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = statusTint.copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            text = trend.status.label,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = statusTint,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "${trend.audioHook} • ${trend.formatHint}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = if (matchesNiche) "High relevance to your niche • Tap to explore" else "Tap to explore public posts",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (trendingCommunities.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        trendingCommunities.forEach { comm ->
+                                            FilterChip(
+                                                selected = false,
+                                                onClick = { onExploreTrend(comm.category.ifBlank { comm.name }) },
+                                                label = {
+                                                    Text(
+                                                        text = "${comm.category} • ${formatCompactCount(comm.memberCount)}",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -160,6 +160,7 @@ data class CreatorProfileSlot(
     val closeFriendsIds: List<String> = emptyList(),
     val savedDirectoryPostIds: List<String> = emptyList(),
     val blockedAccountIds: List<String> = emptyList(),
+    val restrictedAccountIds: List<String> = emptyList(),
     val reportedContentIds: List<String> = emptyList(),
     val notInterestedIds: List<String> = emptyList(),
     val completedTaskIds: List<String> = emptyList(),
@@ -472,6 +473,7 @@ data class ChatThread(
 data class ModerationAppeal(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val contactId: String = "",
     val contactName: String = "",
     val warningCountAtBlock: Long = 3L,

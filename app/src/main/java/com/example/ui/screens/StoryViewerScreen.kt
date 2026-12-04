@@ -75,10 +75,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -239,7 +241,9 @@ fun InteractiveStoryViewerScreen(
     val safeSegmentIndex = segmentIndex.coerceIn(0, currentDeck.segments.lastIndex)
     val currentSegment = currentDeck.segments[safeSegmentIndex]
 
-    var progress by remember(safeAccountIndex, safeSegmentIndex) { mutableFloatStateOf(0f) }
+    var progress by remember(currentDeck.accountKey, currentSegment.id) { mutableFloatStateOf(0f) }
+    var lastNavTapMs by remember { mutableLongStateOf(0L) }
+    val latestDecks by rememberUpdatedState(decks)
     var isHoldingPause by remember { mutableStateOf(false) }
     var showViewersSheet by remember { mutableStateOf(false) }
     var showHighlightDialog by remember { mutableStateOf(false) }
@@ -266,8 +270,9 @@ fun InteractiveStoryViewerScreen(
         if (next.shouldClose) {
             onClose()
         } else {
-            accountIndex = next.accountIndex.coerceIn(0, decks.lastIndex)
-            segmentIndex = next.segmentIndex
+            val maxAcctIdx = (latestDecks.size - 1).coerceAtLeast(0)
+            accountIndex = next.accountIndex.coerceIn(0, maxAcctIdx)
+            segmentIndex = next.segmentIndex.coerceAtLeast(0)
             progress = 0f
             showQuickReactions = false
             replyDraft = ""
@@ -291,16 +296,15 @@ fun InteractiveStoryViewerScreen(
         }
     }
 
-    // Auto-advance progress bar when unpaused
-    LaunchedEffect(safeAccountIndex, safeSegmentIndex, isPaused, decks.size) {
+    // Auto-advance progress bar keyed stably on (accountKey, segmentId, isPaused) so live view updates NEVER reset or exit
+    LaunchedEffect(currentDeck.accountKey, currentSegment.id, isPaused) {
+        if (isPaused) return@LaunchedEffect
         while (progress < 1f) {
             delay(if (isVideoStory) 95L else 60L)
-            if (!isPaused) {
-                progress = (progress + 0.01f).coerceAtMost(1f)
-            }
+            progress = (progress + 0.01f).coerceAtMost(1f)
         }
-        if (progress >= 1f && !isPaused) {
-            val counts = decks.map { it.segments.size }
+        if (progress >= 1f) {
+            val counts = latestDecks.map { it.segments.size }
             applyDeckPosition(StoryDeckNavigator.nextSegmentOrAccount(counts, safeAccountIndex, safeSegmentIndex))
         }
     }
@@ -384,7 +388,10 @@ fun InteractiveStoryViewerScreen(
                         }
                     },
                     onTap = { offset ->
-                        val counts = decks.map { it.segments.size }
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastNavTapMs < 150L) return@detectTapGestures
+                        lastNavTapMs = nowMs
+                        val counts = latestDecks.map { it.segments.size }
                         if (offset.x < size.width * 0.34f) {
                             applyDeckPosition(
                                 StoryDeckNavigator.previousSegmentOrAccount(counts, safeAccountIndex, safeSegmentIndex)
@@ -437,7 +444,8 @@ fun InteractiveStoryViewerScreen(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .align(Alignment.TopCenter),
+                .align(Alignment.TopCenter)
+                .pointerInput(Unit) { detectTapGestures { /* isolate top controls from tap-to-advance */ } },
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -640,6 +648,7 @@ fun InteractiveStoryViewerScreen(
                     .align(Alignment.BottomCenter)
                     .padding(start = 22.dp, end = 22.dp, bottom = bottomClearance)
                     .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { /* isolate Q&A card from tap-to-advance */ } }
                     .testTag("story_viewer_qa_card")
             ) {
                 Column(
@@ -683,45 +692,54 @@ fun InteractiveStoryViewerScreen(
             }
         }
 
-        // Interactive Surgical-Glass Community Promo CTA Pill (never clipped, direct navigation to communityId)
+        // Interactive Surgical-Glass Community Promo CTA Pill (never clipped, isolated from tap-to-advance)
         if (currentSegment.promotedCommunityId.isNotBlank()) {
-            Surface(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onOpenCommunity(currentSegment.promotedCommunityId)
-                },
-                shape = RoundedCornerShape(26.dp),
-                color = Color(0xCC121522),
-                border = BorderStroke(1.2.dp, com.example.ui.theme.VioletCyanGradient),
-                shadowElevation = 10.dp,
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp, vertical = 96.dp)
-                    .testTag("story_join_community_cta")
+                    .pointerInput(currentSegment.promotedCommunityId) {
+                        detectTapGestures(onTap = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onOpenCommunity(currentSegment.promotedCommunityId)
+                        })
+                    }
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onOpenCommunity(currentSegment.promotedCommunityId)
+                    },
+                    shape = RoundedCornerShape(26.dp),
+                    color = Color(0xCC121522),
+                    border = BorderStroke(1.2.dp, com.example.ui.theme.VioletCyanGradient),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier.testTag("story_join_community_cta")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Groups,
-                        contentDescription = null,
-                        tint = com.example.ui.theme.NeonCyan,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = if (currentSegment.promotedCommunityName.isNotBlank()) {
-                            "JOIN COMMUNITY • ${currentSegment.promotedCommunityName} ›"
-                        } else {
-                            "JOIN COMMUNITY ›"
-                        },
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = null,
+                            tint = com.example.ui.theme.NeonCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (currentSegment.promotedCommunityName.isNotBlank()) {
+                                "JOIN COMMUNITY • ${currentSegment.promotedCommunityName} ›"
+                            } else {
+                                "JOIN COMMUNITY ›"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -733,7 +751,8 @@ fun InteractiveStoryViewerScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .pointerInput(Unit) { detectTapGestures { /* isolate bottom bar from tap-to-advance */ } },
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (currentDeck.isOwner) {

@@ -210,42 +210,59 @@ class CommunityRepository(
         }
     }
 
-    suspend fun joinOrLeaveCommunity(community: Community, currentlyJoined: Boolean): Result<Boolean> {
+    suspend fun joinOrLeaveCommunity(
+        community: Community,
+        currentlyJoined: Boolean,
+        activeProfileId: String = "primary"
+    ): Result<Boolean> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val memberKey = com.example.engine.CommunityDiscoveryEngine.membershipKey(uid, activeProfileId)
+        val isPrimary = com.example.engine.ProfileIsolationEngine.normalizeProfileId(activeProfileId) ==
+            com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
         return runCatching {
             ensureSeedCommunityPersisted(community)
             val docRef = communitiesCol().document(community.id)
-            if (currentlyJoined) {
-                docRef.update(
-                    mapOf(
-                        "memberUids" to FieldValue.arrayRemove(uid),
-                        "memberCount" to FieldValue.increment(-1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val nowJoined = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                @Suppress("UNCHECKED_CAST")
+                val existingMembers = (snap.get("memberUids") as? List<String>)?.toMutableList() ?: mutableListOf()
+                val currentCount = (snap.getLong("memberCount") ?: community.memberCount).coerceAtLeast(0L)
+                val alreadyIn = memberKey in existingMembers || (isPrimary && uid in existingMembers)
+
+                if (currentlyJoined || alreadyIn) {
+                    val removed = existingMembers.removeAll { it == memberKey || (isPrimary && it == uid) }
+                    val nextCount = if (removed) (currentCount - 1L).coerceAtLeast(0L) else currentCount
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "memberUids" to existingMembers.distinct(),
+                            "memberCount" to nextCount,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
-                db.collection("users").document(uid).update(
-                    mapOf(
-                        "joinedCommunityIds" to FieldValue.arrayRemove(community.id),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    false
+                } else {
+                    existingMembers.add(memberKey)
+                    val nextCount = currentCount + 1L
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "memberUids" to existingMembers.distinct(),
+                            "memberCount" to nextCount,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
-                false
-            } else {
-                docRef.update(
-                    mapOf(
-                        "memberUids" to FieldValue.arrayUnion(uid),
-                        "memberCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                db.collection("users").document(uid).update(
-                    mapOf(
-                        "joinedCommunityIds" to FieldValue.arrayUnion(community.id),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-                true
-            }
+                    true
+                }
+            }.await()
+
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "joinedCommunityIds" to if (nowJoined) FieldValue.arrayUnion(community.id) else FieldValue.arrayRemove(community.id),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            nowJoined
         }
     }
 

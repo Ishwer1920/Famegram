@@ -47,6 +47,144 @@ enum class AppFeatureKey(
     }
 }
 
+enum class AdminPermissionCategory(val label: String) {
+    DASHBOARD("Dashboard"),
+    USERS("Users"),
+    CONTENT("Content"),
+    COMMUNITIES("Communities"),
+    SUBSCRIPTIONS("Subscriptions"),
+    AI_MANAGEMENT("AI Management"),
+    TEAM_MANAGEMENT("Team Management"),
+    SYSTEM("System")
+}
+
+enum class AdminPermission(
+    val key: String,
+    val label: String,
+    val category: AdminPermissionCategory
+) {
+    // Dashboard
+    DASHBOARD_VIEW("DASHBOARD_VIEW", "View dashboard", AdminPermissionCategory.DASHBOARD),
+    ANALYTICS_VIEW("ANALYTICS_VIEW", "View analytics", AdminPermissionCategory.DASHBOARD),
+
+    // Users
+    USERS_VIEW("USERS_VIEW", "View registered users", AdminPermissionCategory.USERS),
+    USERS_SEARCH("USERS_SEARCH", "Search users", AdminPermissionCategory.USERS),
+    USERS_SUSPEND("USERS_SUSPEND", "Suspend users", AdminPermissionCategory.USERS),
+    USERS_RESTORE("USERS_RESTORE", "Restore users", AdminPermissionCategory.USERS),
+    USERS_REPORTS("USERS_REPORTS", "Manage user reports", AdminPermissionCategory.USERS),
+
+    // Content
+    CONTENT_VIEW("CONTENT_VIEW", "View posts", AdminPermissionCategory.CONTENT),
+    CONTENT_MODERATE("CONTENT_MODERATE", "Moderate posts", AdminPermissionCategory.CONTENT),
+    CONTENT_REMOVE("CONTENT_REMOVE", "Remove violating content", AdminPermissionCategory.CONTENT),
+    CONTENT_STORIES_REELS("CONTENT_STORIES_REELS", "Manage Stories and Reels", AdminPermissionCategory.CONTENT),
+
+    // Communities
+    COMMUNITIES_VIEW("COMMUNITIES_VIEW", "View communities", AdminPermissionCategory.COMMUNITIES),
+    COMMUNITIES_MODERATE("COMMUNITIES_MODERATE", "Moderate communities", AdminPermissionCategory.COMMUNITIES),
+    COMMUNITIES_REPORTS("COMMUNITIES_REPORTS", "Manage community reports", AdminPermissionCategory.COMMUNITIES),
+
+    // Subscriptions
+    SUBSCRIPTIONS_VIEW("SUBSCRIPTIONS_VIEW", "View subscription status", AdminPermissionCategory.SUBSCRIPTIONS),
+    SUBSCRIPTIONS_TRANSACTIONS("SUBSCRIPTIONS_TRANSACTIONS", "View transaction information", AdminPermissionCategory.SUBSCRIPTIONS),
+    SUBSCRIPTIONS_SUPPORT("SUBSCRIPTIONS_SUPPORT", "Manage support cases", AdminPermissionCategory.SUBSCRIPTIONS),
+
+    // AI Management
+    AI_VIEW("AI_VIEW", "View AI creator activity", AdminPermissionCategory.AI_MANAGEMENT),
+    AI_SETTINGS("AI_SETTINGS", "Manage AI simulation settings", AdminPermissionCategory.AI_MANAGEMENT),
+    AI_METRICS("AI_METRICS", "View AI usage metrics", AdminPermissionCategory.AI_MANAGEMENT),
+
+    // Team Management
+    TEAM_VIEW("TEAM_VIEW", "View team members", AdminPermissionCategory.TEAM_MANAGEMENT),
+    TEAM_INVITE("TEAM_INVITE", "Invite teammates", AdminPermissionCategory.TEAM_MANAGEMENT),
+    TEAM_ASSIGN_PERMS("TEAM_ASSIGN_PERMS", "Assign permissions", AdminPermissionCategory.TEAM_MANAGEMENT),
+    TEAM_REVOKE("TEAM_REVOKE", "Revoke permissions", AdminPermissionCategory.TEAM_MANAGEMENT),
+
+    // System
+    SYSTEM_HEALTH("SYSTEM_HEALTH", "View backend health", AdminPermissionCategory.SYSTEM),
+    AUDIT_LOGS("AUDIT_LOGS", "View audit logs", AdminPermissionCategory.SYSTEM),
+    SYSTEM_SETTINGS("SYSTEM_SETTINGS", "Manage system settings", AdminPermissionCategory.SYSTEM);
+
+    companion object {
+        val ALL_KEYS: Set<String> = entries.map { it.key }.toSet()
+
+        fun byCategory(): Map<AdminPermissionCategory, List<AdminPermission>> =
+            entries.groupBy { it.category }
+
+        /** Maps legacy permission tags (e.g. ANALYTICS, USERS, FEATURES, TEAM_MANAGE) to canonical granular permissions. */
+        fun expandLegacyPermissions(rawPermissions: Collection<String>): Set<String> {
+            val out = mutableSetOf<String>()
+            rawPermissions.forEach { raw ->
+                val norm = raw.trim().uppercase()
+                when (norm) {
+                    "ALL" -> out.addAll(ALL_KEYS)
+                    "ANALYTICS" -> out.addAll(listOf(DASHBOARD_VIEW.key, ANALYTICS_VIEW.key, AI_METRICS.key))
+                    "USERS" -> out.addAll(listOf(USERS_VIEW.key, USERS_SEARCH.key, USERS_SUSPEND.key, USERS_RESTORE.key, USERS_REPORTS.key))
+                    "FEATURES" -> out.addAll(listOf(SYSTEM_SETTINGS.key, CONTENT_VIEW.key, CONTENT_MODERATE.key))
+                    "PRICING", "PROMOTIONS" -> out.addAll(listOf(SUBSCRIPTIONS_VIEW.key, SYSTEM_SETTINGS.key))
+                    "COMMUNITIES" -> out.addAll(listOf(COMMUNITIES_VIEW.key, COMMUNITIES_MODERATE.key, COMMUNITIES_REPORTS.key))
+                    "ANNOUNCEMENTS" -> out.addAll(listOf(CONTENT_VIEW.key, SYSTEM_SETTINGS.key))
+                    "SUPPORT" -> out.addAll(listOf(USERS_VIEW.key, USERS_SEARCH.key, SUBSCRIPTIONS_VIEW.key, SUBSCRIPTIONS_SUPPORT.key))
+                    "TEAM_MANAGE" -> out.addAll(listOf(TEAM_VIEW.key, TEAM_INVITE.key, TEAM_ASSIGN_PERMS.key, TEAM_REVOKE.key))
+                    else -> if (norm in ALL_KEYS) out.add(norm)
+                }
+            }
+            return out
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RegisteredUserLookup(
+    val uid: String = "",
+    val email: String = "",
+    val username: String = "",
+    val displayName: String = "",
+    val activeProfileId: String = "primary",
+    val subscriptionTier: String = "FREE",
+    val suspended: Boolean = false
+)
+
+enum class AccountDeletionStatus(val label: String) {
+    IDLE("Idle"),
+    REQUESTED("Deletion Requested"),
+    BACKUP_PENDING("Creating Backup"),
+    DELETION_PENDING("Deletion Pending"),
+    CLEANING_DATA("Cleaning Account Data"),
+    CLEANING_MEDIA("Cleaning Local & Cloud Media"),
+    AUTHENTICATION_REMOVAL("Finalizing Account Removal"),
+    COMPLETED("Account Deleted"),
+    FAILED_REQUIRES_RETRY("Deletion Interrupted — Tap Retry");
+
+    companion object {
+        fun fromId(raw: String?): AccountDeletionStatus =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: IDLE
+    }
+}
+
+data class AccountDeletionUiState(
+    val status: AccountDeletionStatus = AccountDeletionStatus.IDLE,
+    val progressFraction: Float = 0f,
+    val statusMessage: String = "",
+    val backupFilePath: String? = null,
+    val backupRequested: Boolean = false,
+    val activeSubscriptionNotice: String? = null,
+    val canRetry: Boolean = false,
+    val lastError: String? = null
+) {
+    val isInProgress: Boolean
+        get() = status in setOf(
+            AccountDeletionStatus.REQUESTED,
+            AccountDeletionStatus.BACKUP_PENDING,
+            AccountDeletionStatus.DELETION_PENDING,
+            AccountDeletionStatus.CLEANING_DATA,
+            AccountDeletionStatus.CLEANING_MEDIA,
+            AccountDeletionStatus.AUTHENTICATION_REMOVAL
+        )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class FeatureFlagConfig(
@@ -119,7 +257,9 @@ data class AdminSession(
     @DocumentId val id: String = "",
     val uid: String = "",
     val adminEmail: String = "",
-    val role: String = "SUPER_ADMIN",
+    val role: String = "ADMIN",
+    val permissions: List<String> = emptyList(),
+    val isFounderCeo: Boolean = false,
     val active: Boolean = false,
     val issuedAtEpochMs: Long = 0L,
     val expiresAtEpochMs: Long = 0L,
@@ -127,6 +267,16 @@ data class AdminSession(
 ) {
     fun isValidAt(nowMs: Long = System.currentTimeMillis()): Boolean =
         active && expiresAtEpochMs > nowMs
+
+    fun effectivePermissions(): Set<String> {
+        if (isFounderCeo || role.equals("CEO", ignoreCase = true)) {
+            return AdminPermission.ALL_KEYS
+        }
+        return AdminPermission.expandLegacyPermissions(permissions)
+    }
+
+    fun hasPermission(permission: AdminPermission): Boolean =
+        isFounderCeo || role.equals("CEO", ignoreCase = true) || permission.key in effectivePermissions()
 }
 
 @Keep
@@ -157,6 +307,7 @@ data class AdminAuditLogEntry(
 @IgnoreExtraProperties
 data class AdminUserSummary(
     val uid: String = "",
+    val email: String = "",
     val username: String = "",
     val displayName: String = "",
     val subscriptionTier: String = "FREE",
@@ -166,5 +317,6 @@ data class AdminUserSummary(
     val reportedCount: Int = 0,
     val suspended: Boolean = false,
     val suspensionReason: String = "",
-    val activeProfileId: String = "primary"
+    val activeProfileId: String = "primary",
+    val accountDeletionStatus: String = ""
 )

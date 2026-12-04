@@ -17,12 +17,64 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Zero-trust server-enforced administrator allowlist (Phase 3)
-    function isAuthorizedAdmin() {
+    // Zero-trust server-enforced Founder CEO & RBAC Team Admin helpers (Phases 4 & 5)
+    function normalizedAuthEmail() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isFounderCeo() {
+      return isSignedIn() && normalizedAuthEmail() == 'ishwer1920@gmail.com';
+    }
+
+    function hasTeamRecord(uid) {
+      return exists(/databases/$(database)/documents/adminTeam/$(uid));
+    }
+
+    function teamRecord(uid) {
+      return get(/databases/$(database)/documents/adminTeam/$(uid)).data;
+    }
+
+    function isActiveTeamMember() {
       return isSignedIn() &&
-             'email' in request.auth.token &&
-             request.auth.token.email is string &&
-             request.auth.token.email.lower() == 'ishwer1920@gmail.com';
+             hasTeamRecord(request.auth.uid) &&
+             teamRecord(request.auth.uid).active == true &&
+             teamRecord(request.auth.uid).status == 'ACTIVE' &&
+             teamRecord(request.auth.uid).email.lower() == normalizedAuthEmail();
+    }
+
+    function isCeo() {
+      return isFounderCeo() ||
+             (isActiveTeamMember() && teamRecord(request.auth.uid).rolePreset == 'CEO');
+    }
+
+    function isAuthorizedAdmin() {
+      return isFounderCeo() || isActiveTeamMember();
+    }
+
+    function hasTeamAnyPerm(rec, perms) {
+      return rec.active == true &&
+             rec.status == 'ACTIVE' &&
+             rec.email.lower() == normalizedAuthEmail() &&
+             (
+               rec.rolePreset == 'CEO' ||
+               ('ALL' in rec.permissions) ||
+               rec.permissions.hasAny(perms)
+             );
+    }
+
+    function hasAnyAdminPermission(perms) {
+      return isFounderCeo() ||
+             (
+               isSignedIn() &&
+               hasTeamRecord(request.auth.uid) &&
+               hasTeamAnyPerm(teamRecord(request.auth.uid), perms)
+             );
+    }
+
+    function hasAdminPermission(perm) {
+      return hasAnyAdminPermission([perm]);
     }
 
     function isValidId(id) {
@@ -374,8 +426,8 @@ service cloud.firestore {
     // --- COLLECTION RULES ---
 
     match /users/{userId} {
-      allow get: if (isOwner(userId) || isAuthorizedAdmin()) && isValidId(userId);
-      allow list: if isAuthorizedAdmin();
+      allow get: if (isOwner(userId) || hasAnyAdminPermission(['USERS_VIEW', 'DASHBOARD_VIEW'])) && isValidId(userId);
+      allow list: if hasAnyAdminPermission(['USERS_VIEW', 'USERS_SEARCH', 'TEAM_INVITE', 'DASHBOARD_VIEW']);
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -385,7 +437,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'username', 'displayName', 'bio', 'website', 'category',
+                         'userId', 'emailLower', 'username', 'displayName', 'bio', 'website', 'category',
                          'avatarPreset', 'coverBannerPreset', 'coverOffsetY', 'profileTheme', 'profileLayout', 'darkMode',
                          'privateAccount', 'followerCount', 'purchasedFollowers', 'followingCount', 'coins',
                          'purchasedCoins', 'totalCoinsEarned', 'totalCoinsSpent',
@@ -399,7 +451,7 @@ service cloud.firestore {
                          'prioritizeCelebrities', 'prioritizeNewCreators',
                          'premiumPromoDismissedCount', 'premiumPromoLastShownEpochMs',
                          'liveViewerCap', 'storyTopViewersCount',
-                         'activeProfileId', 'accountSuspended', 'suspensionReason',
+                         'activeProfileId', 'accountSuspended', 'suspensionReason', 'accountDeletionStatus',
                          'lastWorldSyncEpochMs', 'worldSpeedMultiplier',
                          'verifiedBadge', 'creatorBadgeTier',
                          'totalLikes', 'totalComments', 'totalShares', 'totalReach',
@@ -408,8 +460,10 @@ service cloud.firestore {
                          'growthHistory', 'quotaDmTimestamps', 'quotaPostTimestamps', 'quotaStoryTimestamps',
                          'quotaLikeTimestamps', 'quotaCommentTimestamps', 'savedDirectoryPostIds',
                          'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
-                         'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'closeFriendsIds', 'createdAt', 'updatedAt'
+                         'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'closeFriendsIds',
+                         'bioCommunityId', 'bioCommunityName', 'createdAt', 'updatedAt'
                        ]) &&
+                       (!('emailLower' in incoming()) || incoming().emailLower == normalizedAuthEmail()) &&
                        isFreeDefaultEntitlements(incoming()) &&
                        incoming().get('purchasedCoins', 0) == 0 &&
                        incoming().get('accountSuspended', false) == false &&
@@ -432,8 +486,15 @@ service cloud.firestore {
                (
                  (
                    entitlementsSame &&
+                   (!('emailLower' in data) || data.emailLower == normalizedAuthEmail()) &&
+                   (!('accountDeletionStatus' in data) || data.accountDeletionStatus in [
+                     'IDLE', 'REQUESTED', 'BACKUP_PENDING', 'DELETION_PENDING',
+                     'CLEANING_DATA', 'CLEANING_MEDIA', 'AUTHENTICATION_REMOVAL',
+                     'COMPLETED', 'FAILED_REQUIRES_RETRY'
+                   ]) &&
                    changed.hasOnly([
-                     'username', 'displayName', 'bio', 'website', 'category',
+                     'username', 'displayName', 'bio', 'website', 'category', 'emailLower',
+                     'bioCommunityId', 'bioCommunityName', 'accountDeletionStatus',
                      'avatarPreset', 'coverBannerPreset', 'coverOffsetY', 'profileTheme', 'profileLayout', 'darkMode',
                      'privateAccount', 'verifiedBadge', 'creatorBadgeTier', 'highlights', 'activeProfileId',
                      'onboardingCompleted', 'onboardingStep', 'dateOfBirth', 'genderOptional', 'countryRegion',
@@ -485,15 +546,24 @@ service cloud.firestore {
       }
 
       allow update: if (
-                       isAuthorizedAdmin() &&
                        isValidId(userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'accountSuspended', 'suspensionReason',
-                         'isPremium', 'subscriptionTier', 'premiumPurchaseState', 'premiumSubscriptionStatus',
-                         'premiumSource', 'premiumExpiresAtEpochMs',
-                         'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
-                         'sandboxSource', 'sandboxExpiresAtEpochMs', 'updatedAt'
-                       ])
+                       (
+                         (
+                           (hasAdminPermission('USERS_SUSPEND') || hasAdminPermission('USERS_RESTORE')) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'accountSuspended', 'suspensionReason', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           hasAdminPermission('SUBSCRIPTIONS_SUPPORT') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'isPremium', 'subscriptionTier', 'premiumPurchaseState', 'premiumSubscriptionStatus',
+                             'premiumSource', 'premiumExpiresAtEpochMs',
+                             'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
+                             'sandboxSource', 'sandboxExpiresAtEpochMs', 'updatedAt'
+                           ])
+                         )
+                       )
                      ) || (
                        isOwner(userId) &&
                        isValidId(userId) &&
@@ -608,10 +678,11 @@ service cloud.firestore {
                            'relationshipLevel', 'lastMessage', 'unreadCount', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'contactId', 'contactName', 'contactHandle', 'contactRole',
+                           'userId', 'profileId', 'contactId', 'contactName', 'contactHandle', 'contactRole',
                            'relationshipLevel', 'lastMessage', 'unreadCount', 'pinned', 'archived',
                            'isRequest', 'memorySummary', 'createdAt', 'updatedAt'
                          ]) &&
+                         isOptionalString(incoming(), 'profileId', 64) &&
                          isValidChatThread(incoming(), userId, contactId);
 
                         allow update: if isOwner(userId) &&
@@ -677,11 +748,12 @@ service cloud.firestore {
                            'status', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'brandName', 'category', 'campaignTitle', 'description',
+                           'userId', 'profileId', 'brandName', 'category', 'campaignTitle', 'description',
                            'deliverableType', 'requiredPosts', 'completedPosts', 'rewardCoins',
                            'reputationBoost', 'minFollowers', 'minReputation', 'deadlineDays',
                            'status', 'createdAt', 'updatedAt'
                          ]) &&
+                         isOptionalString(incoming(), 'profileId', 64) &&
                          isValidBrandSponsorship(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -711,7 +783,8 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(txId) &&
                          incoming().keys().hasAll(['userId', 'title', 'category', 'amount', 'balanceAfter', 'createdAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'category', 'amount', 'balanceAfter', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'title', 'category', 'amount', 'balanceAfter', 'createdAt']) &&
+                         isOptionalString(incoming(), 'profileId', 64) &&
                          isValidCoinTransaction(incoming(), userId);
 
         allow update: if false;
@@ -932,27 +1005,28 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
 
-      // --- AI CHARACTER MEMORY & PREFERENCES SUBCOLLECTION (STAGE 2) ---
-      match /aiCharacterMemory/{characterId} {
+      // --- AI CHARACTER MEMORY & PREFERENCES SUBCOLLECTION (STAGE 2 + MULTI-PROFILE) ---
+      match /aiCharacterMemory/{memoryDocId} {
         allow get, list: if isOwner(userId);
         allow create, update: if isOwner(userId) &&
-                                 isValidId(characterId) &&
-                                 incoming().characterId == characterId &&
+                                 isValidId(memoryDocId) &&
+                                 incoming().characterId is string && incoming().characterId.size() >= 1 && incoming().characterId.size() <= 80 &&
                                  incoming().userId == userId &&
+                                 isOptionalString(incoming(), 'profileId', 80) &&
                                  isOptionalBool(incoming(), 'followed') &&
                                  isOptionalBool(incoming(), 'muted') &&
                                  isOptionalBool(incoming(), 'memoryEnabled') &&
                                  isOptionalString(incoming(), 'memorySummary', 1000) &&
                                  isOptionalStringList(incoming(), 'rememberedFacts', 30) &&
                                  isValidTimestamp(incoming().updatedAt);
-        allow delete: if isOwner(userId) && isValidId(characterId);
+        allow delete: if isOwner(userId) && isValidId(memoryDocId);
       }
     }
 
     // --- FAMEGRAM AI WORLD: AI CHARACTERS (STAGE 2) ---
     match /ai_characters/{characterId} {
       allow get, list: if isSignedIn();
-      allow create, update: if isAuthorizedAdmin() &&
+      allow create, update: if hasAnyAdminPermission(['AI_SETTINGS', 'AI_MANAGE_CHARACTERS']) &&
                                isValidId(characterId) &&
                                incoming().characterId == characterId &&
                                incoming().displayName is string && incoming().displayName.size() >= 2 && incoming().displayName.size() <= 60 &&
@@ -960,7 +1034,7 @@ service cloud.firestore {
                                incoming().isAi == true &&
                                incoming().aiIdentityLabel is string && incoming().aiIdentityLabel.size() >= 2 && incoming().aiIdentityLabel.size() <= 40 &&
                                incoming().status in ['ACTIVE', 'PAUSED', 'DISABLED'];
-      allow delete: if isAuthorizedAdmin() && isValidId(characterId);
+      allow delete: if hasAnyAdminPermission(['AI_SETTINGS', 'AI_MANAGE_CHARACTERS']) && isValidId(characterId);
     }
 
     // --- COMMUNITIES & COMMUNITY POSTS ---
@@ -1008,39 +1082,40 @@ service cloud.firestore {
       }
     }
 
-    // --- ZERO-TRUST ADMIN COLLECTIONS (PHASE 3 & 10) ---
+    // --- ZERO-TRUST ADMIN COLLECTIONS (GRANULAR RBAC + CEO PROTECTION) ---
     match /adminConfig/{docId} {
-      // Public-safe global feature flags & ordering readable by signed-in users; security hash readable ONLY by admin
+      // Public-safe global feature flags & ordering readable by signed-in users; security hash readable ONLY by authorized admins
       allow get: if (docId == 'global' && isSignedIn()) || (docId == 'security' && isAuthorizedAdmin());
       allow list: if false;
-      allow create, update: if isAuthorizedAdmin() && docId in ['global', 'security'];
+      allow create, update: if (docId == 'global' && hasAnyAdminPermission(['SYSTEM_SETTINGS', 'SYSTEM_CONFIG', 'AI_SETTINGS', 'AI_CONTROL_ACTIVITY', 'FEATURES'])) ||
+                               (docId == 'security' && isFounderCeo());
       allow delete: if false;
     }
 
     match /adminSessions/{uid} {
-      allow get: if isAuthorizedAdmin() && request.auth.uid == uid;
-      allow list: if false;
+      allow get: if (isAuthorizedAdmin() && request.auth.uid == uid) || hasAdminPermission('TEAM_VIEW');
+      allow list: if hasAdminPermission('TEAM_VIEW');
       allow create, update: if isAuthorizedAdmin() &&
                                request.auth.uid == uid &&
                                incoming().uid == uid &&
-                               incoming().role in ['CEO', 'SUPER_ADMIN', 'TEAM_ADMIN', 'SUB_ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                               incoming().role in ['CEO', 'SUPER_ADMIN', 'ADMIN', 'TEAM_ADMIN', 'SUB_ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
                                incoming().active is bool;
-      allow delete: if isAuthorizedAdmin() && request.auth.uid == uid;
+      allow delete: if isOwner(uid) || hasAdminPermission('TEAM_REVOKE');
     }
 
     match /adminAccessState/{uid} {
-      allow get: if isOwner(uid) || isAuthorizedAdmin();
-      allow list: if isAuthorizedAdmin();
+      allow get: if isOwner(uid) || hasAdminPermission('SYSTEM_HEALTH');
+      allow list: if hasAdminPermission('SYSTEM_HEALTH');
       allow create, update: if (isOwner(uid) || isAuthorizedAdmin()) &&
                                incoming().uid == uid &&
                                incoming().failedAttempts is int &&
                                incoming().failedAttempts >= 0 &&
                                incoming().failedAttempts <= 20;
-      allow delete: if isAuthorizedAdmin();
+      allow delete: if isOwner(uid) || isAuthorizedAdmin();
     }
 
     match /adminAuditLogs/{logId} {
-      allow get, list: if isAuthorizedAdmin();
+      allow get, list: if hasAnyAdminPermission(['AUDIT_LOGS', 'SYSTEM_AUDIT_LOGS', 'TEAM_VIEW']);
       allow create: if isAuthorizedAdmin() &&
                        (incoming().get('actorUid', '') == request.auth.uid || incoming().get('adminUid', '') == request.auth.uid) &&
                        incoming().action is string && incoming().action.size() >= 1 && incoming().action.size() <= 80 &&
@@ -1050,19 +1125,44 @@ service cloud.firestore {
     }
 
     match /adminTeam/{memberId} {
-      allow get, list: if isAuthorizedAdmin();
-      allow create, update: if isAuthorizedAdmin() &&
-                               isValidId(memberId) &&
-                               incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
-                               incoming().rolePreset is string &&
-                               incoming().active is bool;
-      // Soft-revoke via active=false for audit integrity
+      // Invited/assigned user can read ONLY their own record (by UID) to verify eligibility & accept invitation
+      allow get: if (isSignedIn() && request.auth.uid == memberId) || hasAdminPermission('TEAM_VIEW');
+      allow list: if hasAdminPermission('TEAM_VIEW');
+      allow create: if hasAdminPermission('TEAM_INVITE') &&
+                       isValidId(memberId) &&
+                       incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
+                       incoming().rolePreset in ['CEO', 'SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                       incoming().active is bool &&
+                       (incoming().rolePreset != 'CEO' || isFounderCeo());
+      allow update: if isValidId(memberId) &&
+                       (
+                         // Admin with TEAM_ASSIGN_PERMS / TEAM_EDIT_ROLES / TEAM_REVOKE updating teammate (non-Founder can NEVER touch CEO role)
+                         (
+                           hasAnyAdminPermission(['TEAM_ASSIGN_PERMS', 'TEAM_EDIT_ROLES', 'TEAM_REVOKE', 'TEAM_INVITE']) &&
+                           incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
+                           incoming().rolePreset in ['CEO', 'SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                           incoming().active is bool &&
+                           (incoming().rolePreset != 'CEO' || isFounderCeo()) &&
+                           (existing().rolePreset != 'CEO' || isFounderCeo())
+                         ) ||
+                         // Invited or active teammate accepting invitation / stamping own lastLoginEpochMs ONLY
+                         (
+                           isSignedIn() &&
+                           request.auth.uid == memberId &&
+                           existing().active == true &&
+                           existing().get('status', 'ACTIVE') in ['INVITED', 'ACTIVE'] &&
+                           existing().email.lower() == normalizedAuthEmail() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAtEpochMs', 'lastLoginEpochMs', 'updatedAtEpochMs']) &&
+                           incoming().get('status', 'ACTIVE') == 'ACTIVE'
+                         )
+                       );
+      // Soft-revoke via active=false / status=REVOKED for audit integrity
       allow delete: if false;
     }
 
     match /adminAnnouncements/{announcementId} {
-      allow get, list: if isAuthorizedAdmin();
-      allow create: if isAuthorizedAdmin() &&
+      allow get, list: if hasAnyAdminPermission(['SYSTEM_SETTINGS', 'SYSTEM_ANNOUNCEMENTS', 'CONTENT_VIEW']);
+      allow create: if hasAnyAdminPermission(['SYSTEM_SETTINGS', 'SYSTEM_ANNOUNCEMENTS']) &&
                        isValidId(announcementId) &&
                        incoming().createdByUid == request.auth.uid &&
                        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 100 &&
@@ -1072,9 +1172,23 @@ service cloud.firestore {
     }
 
     match /notificationDiagnostics/{diagId} {
-      allow get, list: if isAuthorizedAdmin();
+      allow get, list: if hasAdminPermission('SYSTEM_HEALTH');
       // Written exclusively by Cloud Functions Admin SDK
       allow create, update, delete: if false;
+    }
+
+    // --- FAST & COMPLETE ACCOUNT DELETION REQUEST LIFECYCLE ---
+    match /accountDeletionRequests/{uid} {
+      allow get: if isOwner(uid) || hasAdminPermission('SYSTEM_HEALTH');
+      allow list: if hasAdminPermission('SYSTEM_HEALTH');
+      allow create, update: if isOwner(uid) &&
+                               incoming().uid == uid &&
+                               incoming().status in [
+                                 'REQUESTED', 'BACKUP_PENDING', 'DELETION_PENDING',
+                                 'CLEANING_DATA', 'CLEANING_MEDIA', 'AUTHENTICATION_REMOVAL',
+                                 'COMPLETED', 'FAILED_REQUIRES_RETRY'
+                               ];
+      allow delete: if isOwner(uid) || isFounderCeo();
     }
 
     match /purchaseTokens/{tokenHash} {

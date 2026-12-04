@@ -9,8 +9,10 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -119,9 +121,16 @@ class FirebaseAiTextTransport : AiTextTransport {
             modelName = modelName,
             systemInstruction = content { text(systemPrompt) },
             generationConfig = generationConfig {
-                temperature = 0.85f
+                temperature = 0.82f
                 topP = 0.92f
-                maxOutputTokens = 380
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = if (modelName == AiChatRepository.FALLBACK_MODEL) {
+                        ThinkingLevel.MINIMAL
+                    } else {
+                        ThinkingLevel.LOW
+                    }
+                }
             }
         )
 
@@ -180,9 +189,11 @@ class AiChatRepository(
 ) {
 
     companion object {
-        const val PRIMARY_MODEL = "gemini-3.8-flash"
+        const val PRIMARY_MODEL = "gemini-4-hydrogen"
         const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-        const val DEFAULT_REQUEST_TIMEOUT_MS = 45_000L
+        const val PRIMARY_TIMEOUT_MS = 25_000L
+        const val FALLBACK_TIMEOUT_MS = 35_000L
+        const val DEFAULT_REQUEST_TIMEOUT_MS = 25_000L
         const val DEFAULT_RETRY_DELAY_MS = 750L
         const val MAX_HISTORY_MESSAGES = 16
         const val MAX_MEMORY_LENGTH = 380
@@ -407,6 +418,11 @@ class AiChatRepository(
         var lastError: Throwable? = null
 
         for (modelName in modelsToTry) {
+            val activeTimeoutMs = if (modelName == FALLBACK_MODEL) {
+                maxOf(requestTimeoutMs, FALLBACK_TIMEOUT_MS)
+            } else {
+                requestTimeoutMs.coerceAtMost(PRIMARY_TIMEOUT_MS)
+            }
             for (attempt in 0..1) {
                 try {
                     val buffer = StringBuilder()
@@ -414,7 +430,7 @@ class AiChatRepository(
 
                     // 1. Primary path: real-time streaming response
                     try {
-                        withTimeout(requestTimeoutMs) {
+                        withTimeout(activeTimeoutMs) {
                             transport.generateStream(
                                 modelName = modelName,
                                 systemPrompt = systemPrompt,
@@ -515,6 +531,44 @@ class AiChatRepository(
         }
 
         emit(AiStreamEvent.Error(humanReadableAiError(lastError)))
+    }
+
+    /**
+     * Generates a short, authentic, personality-aligned post caption for an AI creator
+     * using the centralized Firebase AI Logic transport (bounded single-shot with failover).
+     */
+    suspend fun generateAiCreatorPostCaption(
+        persona: DirectoryPersona,
+        topic: String,
+        mediaType: String
+    ): Result<String> {
+        val systemPrompt = buildString {
+            appendLine("You are ${persona.name} (@${persona.handle}), a fictional AI creator in ${persona.niche}.")
+            appendLine("Personality: ${persona.personalityPrompt}")
+            appendLine("Style: ${persona.communicationStyle}")
+            appendLine("Write one natural, engaging 1-2 sentence social media caption for a $mediaType post about: $topic.")
+            appendLine("Avoid clichés, avoid excessive emojis, never impersonate real private individuals.")
+        }.trim()
+        val prompt = "Write a fresh $mediaType caption matching your niche (${persona.niche}) on the topic: $topic."
+        for (modelName in listOf(PRIMARY_MODEL, FALLBACK_MODEL)) {
+            val timeout = if (modelName == FALLBACK_MODEL) FALLBACK_TIMEOUT_MS else PRIMARY_TIMEOUT_MS
+            try {
+                val reply = withTimeout(timeout) {
+                    transport.generateUnary(
+                        modelName = modelName,
+                        systemPrompt = systemPrompt,
+                        history = emptyList(),
+                        userMessage = prompt
+                    )
+                }.trim()
+                if (reply.isNotBlank()) return Result.success(reply.take(300))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (isNonRetryableNetworkOrAuthFailure(e)) return Result.failure(e)
+            }
+        }
+        return Result.failure(IllegalStateException("Unable to generate AI creator caption right now."))
     }
 
     private fun safeLogW(message: String) {

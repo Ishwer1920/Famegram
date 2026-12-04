@@ -367,7 +367,8 @@ object QuotaAndLoyaltyEngine {
     ): Boolean {
         val hasPaidFlag = profile.isPremium || SubscriptionTier.fromId(profile.subscriptionTier) != SubscriptionTier.FREE
         if (!hasPaidFlag) return false
-        if (profile.premiumSubscriptionStatus == "EXPIRED") return false
+        val status = profile.premiumSubscriptionStatus.trim().uppercase()
+        if (status in setOf("EXPIRED", "ON_HOLD", "PAUSED", "REVOKED")) return false
         return profile.premiumExpiresAtEpochMs == 0L || profile.premiumExpiresAtEpochMs > nowMillis
     }
 
@@ -376,10 +377,8 @@ object QuotaAndLoyaltyEngine {
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         if (!profile.sandboxUnlimited) return false
-        if (profile.sandboxSubscriptionStatus == "EXPIRED" &&
-            profile.sandboxExpiresAtEpochMs > 0L &&
-            nowMillis > profile.sandboxExpiresAtEpochMs
-        ) {
+        val status = profile.sandboxSubscriptionStatus.trim().uppercase()
+        if (status in setOf("EXPIRED", "ON_HOLD", "PAUSED", "REVOKED")) {
             return false
         }
         return profile.sandboxExpiresAtEpochMs == 0L || profile.sandboxExpiresAtEpochMs > nowMillis

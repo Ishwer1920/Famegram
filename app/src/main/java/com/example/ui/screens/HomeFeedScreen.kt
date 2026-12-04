@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
@@ -75,8 +76,16 @@ import com.example.ui.components.LiveBadgePill
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandLiveRed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +95,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,34 +111,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
+import com.example.engine.AiCreatorPublishingEngine
 import com.example.engine.CelebrityCatalog
+import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.ContentDiscoveryEngine
+import com.example.engine.CreatorRecommendationEngine
+import com.example.engine.FeedSectionPage
+import com.example.engine.StorySequenceEngine
+import com.example.model.AiCharacter
+import com.example.model.BrandSponsorship
+import com.example.model.ChatThread
+import com.example.model.CollaborationInvite
 import com.example.model.CreatorPost
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
+import com.example.model.GroupChatThread
 import com.example.model.PlayerProfile
-import com.example.ui.components.CoinBalancePill
 import com.example.ui.components.CreatorAvatar
+import com.example.ui.components.ExoReelPlayer
 import com.example.ui.components.FictionalSimulationBadge
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.VerifiedBadgeIcon
-import androidx.compose.foundation.Image
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import com.example.R
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandApertureMagenta
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
-import com.example.ui.theme.BrandObsidianInk
 import com.example.ui.theme.BrandRoyalPurple
 import com.example.ui.theme.BrandStarGold
 import com.example.ui.theme.BrandSunsetCoral
-import com.example.ui.theme.FameLogoGradient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 data class OfficialAnnouncementBannerItem(
     val id: String,
@@ -189,11 +205,29 @@ fun HomeFeedScreen(
     officialAnnouncements: List<OfficialAnnouncementBannerItem> = emptyList(),
     onOpenAnnouncementDeepLink: (String) -> Unit = {},
     onOpenHashtag: (String) -> Unit = { onOpenExplore() },
-    onEngageComment: (CreatorPost, String) -> Unit = { _, _ -> }
+    onEngageComment: (CreatorPost, String) -> Unit = { _, _ -> },
+    aiCharacters: List<AiCharacter> = emptyList(),
+    followedAiIds: Set<String> = emptySet(),
+    chatThreads: List<ChatThread> = emptyList(),
+    groupChats: List<GroupChatThread> = emptyList(),
+    onOpenChat: (DirectoryPersona) -> Unit = {},
+    onOpenGroupChat: (GroupChatThread) -> Unit = {},
+    onCreateGroupChat: (String, List<DirectoryPersona>) -> Unit = { _, _ -> },
+    onOpenCallHistory: () -> Unit = {},
+    onTogglePinThread: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleArchiveThread: (String, Boolean) -> Unit = { _, _ -> },
+    pendingCollabs: List<CollaborationInvite> = emptyList(),
+    pendingSponsorships: List<BrandSponsorship> = emptyList(),
+    onAcceptCollab: (CollaborationInvite) -> Unit = {},
+    onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
+    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {}
 ) {
-    var feedSegment by remember { mutableIntStateOf(0) } // 0 = For You, 1 = Following, 2 = Communities
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
-    androidx.compose.runtime.LaunchedEffect(pagerState.currentPage) {
+    var feedSegment by remember { mutableIntStateOf(FeedSectionPage.INITIAL_PAGE.index) } // 0=For You, 1=Following, 2=Communities, 3=Messages
+    val pagerState = rememberPagerState(
+        initialPage = FeedSectionPage.INITIAL_PAGE.index,
+        pageCount = { FeedSectionPage.PAGE_COUNT }
+    )
+    LaunchedEffect(pagerState.currentPage) {
         feedSegment = pagerState.currentPage
     }
     var commentTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -231,226 +265,222 @@ fun HomeFeedScreen(
     val topAnnouncement = combinedAnnouncements.firstOrNull()
     val topAnnouncementKey = topAnnouncement?.let { "${it.id}:${it.message}" }
 
+    var isFeedVideoMuted by remember { mutableStateOf(false) }
+    var seenAiPostIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
     val activeStories = remember(stories) {
-        val now = System.currentTimeMillis()
-        stories.filter { it.expiresAtEpochMs > now }
+        StorySequenceEngine.eligibleActiveOwnStories(stories)
     }
 
     val unblockedDirectory = remember(profile.blockedAccountIds) {
         CelebrityCatalog.DIRECTORY.filter { it.id !in profile.blockedAccountIds }
     }
 
-    val storyDirectory = remember(unblockedDirectory) {
-        val priority = listOf("bestfriend_maya", "friend_riya", "rival_dev", "inf_arjun", "celeb_virat", "celeb_cristiano", "celeb_alia", "celeb_mrbeast", "brand_nova")
-        priority.mapNotNull { id -> unblockedDirectory.firstOrNull { it.id == id } }
+    // Phase 7 & 8: Story tray strictly shows ONLY own Story + followed creators (never random unfollowed accounts)
+    val storyDirectory = remember(profile, unblockedDirectory, aiCharacters, followedAiIds) {
+        StorySequenceEngine.followedStoryPersonas(
+            profile = profile,
+            allPersonas = unblockedDirectory,
+            aiCharacters = aiCharacters,
+            followedAiIds = followedAiIds
+        )
     }
 
-    val feedDirectory = remember(
+    val recommendedCreators = remember(profile, unblockedDirectory, aiCharacters) {
+        CreatorRecommendationEngine.rankRecommendedCreators(
+            profile = profile,
+            personas = unblockedDirectory,
+            aiCharacters = aiCharacters,
+            excludeFollowed = false,
+            limit = 10
+        )
+    }
+
+    val scheduledAiPosts = remember(unblockedDirectory, aiCharacters, profile, refreshSeed) {
+        AiCreatorPublishingEngine.generateScheduledAiPosts(
+            personas = unblockedDirectory,
+            aiCharacters = aiCharacters,
+            profile = profile,
+            refreshSeed = refreshSeed,
+            maxPosts = 16
+        )
+    }
+
+    val forYouAiPosts = remember(scheduledAiPosts, profile, seenAiPostIds, refreshSeed) {
+        AiCreatorPublishingEngine.rankForYouAiPosts(
+            posts = scheduledAiPosts,
+            profile = profile,
+            seenPostIds = seenAiPostIds,
+            refreshSeed = refreshSeed,
+            followingOnly = false
+        )
+    }
+
+    val followingAiPosts = remember(scheduledAiPosts, profile, seenAiPostIds, refreshSeed) {
+        AiCreatorPublishingEngine.rankForYouAiPosts(
+            posts = scheduledAiPosts,
+            profile = profile,
+            seenPostIds = seenAiPostIds,
+            refreshSeed = refreshSeed,
+            followingOnly = true
+        )
+    }
+
+    val forYouDirectory = remember(
         unblockedDirectory,
-        feedSegment,
         profile.followingIds,
         profile.interests,
         profile.notInterestedIds,
         visibleDirectoryLimit,
         refreshSeed
     ) {
-        val ranked = ContentDiscoveryEngine.rankDirectoryFeed(
+        ContentDiscoveryEngine.rankDirectoryFeed(
             personas = unblockedDirectory,
             profile = profile,
             seenIds = seenPersonaIds,
             refreshSeed = refreshSeed
-        )
-        val base = when (feedSegment) {
-            1 -> ranked.filter { it.id in profile.followingIds }
-            2 -> ranked.filter { it.category.contains("Creator", true) || it.category.contains("Gaming", true) || it.category.contains("Music", true) || it.category.contains("Travel", true) || it.category.contains("Brand", true) }
-            else -> ranked
-        }
-        base.take(visibleDirectoryLimit)
+        ).take(visibleDirectoryLimit)
     }
 
-    val suggestedAccounts = remember(unblockedDirectory, profile.followingIds) {
-        unblockedDirectory.filter { it.id !in profile.followingIds }.take(8)
+    val followingDirectory = remember(
+        unblockedDirectory,
+        profile.followingIds,
+        profile.notInterestedIds,
+        refreshSeed
+    ) {
+        ContentDiscoveryEngine.rankDirectoryFeed(
+            personas = unblockedDirectory,
+            profile = profile,
+            seenIds = seenPersonaIds,
+            refreshSeed = refreshSeed
+        ).filter { it.id in profile.followingIds }
+    }
+
+    val followedHandles = remember(profile.followingIds, unblockedDirectory) {
+        unblockedDirectory.filter { it.id in profile.followingIds }.map { it.handle }.toSet()
+    }
+
+    val pagerMotionPosition = remember {
+        derivedStateOf {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, (FeedSectionPage.PAGE_COUNT - 1).toFloat())
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Final UI Direction Top Header: For You • Following • Communities + action buttons
-        Row(
+        // Phase 2 & 3 Clean Editorial Top Header:
+        // Left: Animated top-left page-position motion indicator + 4 swipeable section tabs
+        // Right: Notifications + Messages shortcut (duplicate Search icon removed!)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FeedTopTab("For You", selected = feedSegment == 0) {
-                    feedSegment = 0
-                    scope.launch { pagerState.animateScrollToPage(0) }
-                }
-                FeedTopTab("Following", selected = feedSegment == 1) {
-                    feedSegment = 1
-                    scope.launch { pagerState.animateScrollToPage(1) }
-                }
-                FeedTopTab("Communities", selected = feedSegment == 2) {
-                    feedSegment = 2
-                    scope.launch { pagerState.animateScrollToPage(2) }
-                }
-            }
-
-            Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(36.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    IconButton(onClick = onOpenExplore, modifier = Modifier.testTag("home_search_button")) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search & Explore",
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    IconButton(
-                        onClick = onOpenNotifications,
-                        modifier = Modifier.testTag("home_notifications_button")
+                    // Smooth animated top-left page-position motion indicator synced to HorizontalPager
+                    AnimatedTopLeftPageIndicator(
+                        position = pagerMotionPosition.value,
+                        pageCount = FeedSectionPage.PAGE_COUNT,
+                        modifier = Modifier.testTag("feed_top_left_motion_indicator")
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (unreadNotifications > 0) {
-                                    Badge(containerColor = BrandCoral) {
-                                        Text(unreadNotifications.coerceAtMost(99).toString(), fontSize = 9.sp)
-                                    }
-                                }
+                        items(FeedSectionPage.entries, key = { it.name }) { section ->
+                            FeedTopTab(
+                                label = section.label,
+                                selected = feedSegment == section.index,
+                                testTagName = "feed_tab_${section.name.lowercase()}"
+                            ) {
+                                feedSegment = section.index
+                                scope.launch { pagerState.animateScrollToPage(section.index) }
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = "Notifications",
-                                modifier = Modifier.size(19.dp)
-                            )
                         }
                     }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(36.dp)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(
-                        onClick = onOpenDms,
-                        modifier = Modifier.testTag("home_dm_button")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(40.dp)
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (unreadDms > 0) {
-                                    Badge(containerColor = BrandCoral) {
-                                        Text(unreadDms.coerceAtMost(99).toString(), fontSize = 9.sp)
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("home_notifications_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadNotifications > 0) {
+                                        Badge(containerColor = BrandCoral) {
+                                            Text(unreadNotifications.coerceAtMost(99).toString(), fontSize = 9.sp)
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notifications",
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (feedSegment == FeedSectionPage.MESSAGES.index) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(FeedSectionPage.MESSAGES.index) }
+                            },
+                            modifier = Modifier.testTag("home_dm_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Direct Messages",
-                                modifier = Modifier.size(18.dp)
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (unreadDms > 0) {
+                                        Badge(containerColor = BrandCoral) {
+                                            Text(unreadDms.coerceAtMost(99).toString(), fontSize = 9.sp)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Messages Inbox",
+                                    tint = if (feedSegment == FeedSectionPage.MESSAGES.index) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Secondary compact bar: FameGram Brand + Coins + Premium Crown
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(BrandObsidianInk)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_launcher_mark),
-                        contentDescription = "FameGram Logo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Fame",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Gram",
-                        style = MaterialTheme.typography.titleLarge.copy(brush = FameLogoGradient),
-                        fontWeight = FontWeight.Black
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CoinBalancePill(
-                    coins = profile.coins,
-                    unlimited = profile.sandboxUnlimited,
-                    onClick = onOpenCoinWallet
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (profile.isPremium) BrandGold.copy(alpha = 0.2f) else BrandRoyalPurple.copy(alpha = 0.25f),
-                    border = BorderStroke(1.dp, if (profile.isPremium) BrandGold else BrandAmber.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenPremium)
-                        .testTag("home_premium_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "FameGram Premium",
-                            tint = BrandGold,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (profile.isPremium) "VIP" else "PRO",
-                            color = BrandGold,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
-            }
-        }
-
-        // Live Official EVOKIN STUDIOS / Admin Announcement Broadcast Banner (Phase 6)
+        // Live Official EVOKIN STUDIOS / Admin Announcement Broadcast Banner
         if (topAnnouncement != null && dismissedAnnouncementKey != topAnnouncementKey) {
             val priorityAccent = when (topAnnouncement.priority.uppercase()) {
                 "URGENT" -> BrandLiveRed
@@ -464,7 +494,7 @@ fun HomeFeedScreen(
                 border = BorderStroke(1.dp, priorityAccent.copy(alpha = 0.48f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
                     .testTag("home_official_announcement_banner")
             ) {
                 Row(
@@ -541,531 +571,623 @@ fun HomeFeedScreen(
             CompactPremiumPromoBanner(
                 onExplorePremium = onOpenPremium,
                 onDismiss = onDismissPremiumPromoBanner,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
             )
         }
 
-        // 3-Tab Swipeable Feed Pager (For You | Following | Communities)
+        // 4-Page Swipeable Feed Pager: For You (0) | Following (1) | Communities (2) | Messages (3)
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .testTag("home_feed_horizontal_pager")
         ) { page ->
-            if (page == 2) {
-                val activePid = profile.activeProfileId.ifBlank { "primary" }
-                val createdCommunities = remember(communities, profile.userId, activePid) {
-                    communities.filter {
-                        it.ownerUserId == profile.userId &&
-                            (it.ownerProfileId.isBlank() || it.ownerProfileId == activePid)
-                    }
+            when (FeedSectionPage.fromIndex(page)) {
+                FeedSectionPage.MESSAGES -> {
+                    // Direct connection to real DirectMessagesInboxScreen (no duplicate messaging system!)
+                    DirectMessagesInboxScreen(
+                        profile = profile,
+                        threads = chatThreads,
+                        groupChats = groupChats,
+                        onBack = {
+                            scope.launch { pagerState.animateScrollToPage(FeedSectionPage.FOR_YOU.index) }
+                        },
+                        onOpenChat = onOpenChat,
+                        onOpenGroupChat = onOpenGroupChat,
+                        onCreateGroupChat = onCreateGroupChat,
+                        onOpenCallHistory = onOpenCallHistory,
+                        onTogglePin = onTogglePinThread,
+                        onToggleArchive = onToggleArchiveThread,
+                        onOpenPremium = onOpenPremium,
+                        pendingCollabs = pendingCollabs,
+                        pendingSponsorships = pendingSponsorships,
+                        onAcceptCollab = onAcceptCollab,
+                        onAcceptSponsorship = onAcceptSponsorship,
+                        onNegotiateSponsorship = onNegotiateSponsorship,
+                        embeddedInFeed = true
+                    )
                 }
-                val createdIds = remember(createdCommunities) { createdCommunities.map { it.id }.toSet() }
-                val joinedCommunities = remember(communities, profile.joinedCommunityIds, createdIds) {
-                    communities.filter { it.id in profile.joinedCommunityIds && it.id !in createdIds }
-                }
-                val discoverCommunities = remember(communities, profile.joinedCommunityIds, createdIds) {
-                    communities.filter { it.id !in createdIds && it.id !in profile.joinedCommunityIds }
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item(key = "comm_tab_header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Creator Communities",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "Discover, join, and manage communities for @${profile.username}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Button(
-                                onClick = onOpenCommunities,
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandSunsetCoral),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text("Hub", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (createdCommunities.isNotEmpty()) {
-                        item(key = "comm_created_header") {
-                            Text("Created by You (${createdCommunities.size})", fontWeight = FontWeight.Bold, color = BrandAmber)
-                        }
-                        items(createdCommunities, key = { "home_created_${it.id}" }) { comm ->
-                            HomeCommunityCard(
-                                community = comm,
-                                isJoined = true,
-                                isOwner = true,
-                                onOpen = { onOpenCommunity(comm.id) },
-                                onToggleJoin = { onToggleJoinCommunity(comm) }
-                            )
-                        }
-                    }
-                    if (joinedCommunities.isNotEmpty()) {
-                        item(key = "comm_joined_header") {
-                            Text("Joined (${joinedCommunities.size})", fontWeight = FontWeight.Bold, color = BrandEmerald)
-                        }
-                        items(joinedCommunities, key = { "home_joined_${it.id}" }) { comm ->
-                            HomeCommunityCard(
-                                community = comm,
-                                isJoined = true,
-                                isOwner = false,
-                                onOpen = { onOpenCommunity(comm.id) },
-                                onToggleJoin = { onToggleJoinCommunity(comm) }
-                            )
-                        }
-                    }
-                    item(key = "comm_discover_header") {
-                        Text("Discover Communities (${discoverCommunities.size})", fontWeight = FontWeight.Bold)
-                    }
-                    items(discoverCommunities, key = { "home_disc_${it.id}" }) { comm ->
-                        HomeCommunityCard(
-                            community = comm,
-                            isJoined = false,
-                            isOwner = false,
-                            onOpen = { onOpenCommunity(comm.id) },
-                            onToggleJoin = { onToggleJoinCommunity(comm) }
+
+                FeedSectionPage.COMMUNITIES -> {
+                    val rankedCommunities = remember(communities, profile, followedHandles) {
+                        CommunityDiscoveryEngine.rankCommunities(
+                            communities = communities,
+                            profile = profile,
+                            followedHandles = followedHandles
                         )
                     }
-                }
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = isRefreshing,
-                    onRefresh = {
-                        scope.launch {
-                            isRefreshing = true
-                            delay(550)
-                            seenPersonaIds = (seenPersonaIds.toList() + feedDirectory.take(4).map { it.id }).takeLast(24).toSet()
-                            refreshSeed += 1
-                            visibleDirectoryLimit = (visibleDirectoryLimit + 4).coerceAtMost(unblockedDirectory.size)
-                            isRefreshing = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 104.dp)
-            ) {
-                // Story Tray
-                item(key = "story_tray") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    val createdCommunities = remember(rankedCommunities) {
+                        rankedCommunities.filter { it.isOwner }
+                    }
+                    val joinedCommunities = remember(rankedCommunities) {
+                        rankedCommunities.filter { it.isJoined && !it.isOwner }
+                    }
+                    val discoverCommunities = remember(rankedCommunities) {
+                        rankedCommunities.filter { !it.isJoined && !it.isOwner }
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("home_communities_page"),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 108.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item(key = "your_story") {
-                            val latestActive = activeStories.firstOrNull()
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(70.dp)
-                                    .clickable {
-                                        if (latestActive != null) onOpenOwnStory(latestActive) else onOpenCreateStory()
-                                    }
-                                    .testTag("your_story_item")
-                            ) {
-                                Box(contentAlignment = Alignment.BottomEnd) {
-                                    CreatorAvatar(
-                                        initials = profile.displayName.take(2),
-                                        mediaKey = profile.avatarPreset,
-                                        size = 60.dp,
-                                        showStoryRing = latestActive != null
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(BrandAmber)
-                                            .clickable(onClick = onOpenCreateStory),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Add story",
-                                            tint = Color(0xFF1A1002),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Text(
-                                    text = if (latestActive != null) "Your story" else "Add Story",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        items(storyDirectory, key = { "story_${it.id}" }) { persona ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(70.dp)
-                                    .clickable { onOpenPersonaStory(persona) }
-                                    .testTag("story_${persona.id}")
-                            ) {
-                                CreatorAvatar(
-                                    initials = persona.initials,
-                                    colorHex = persona.avatarColorHex,
-                                    accentHex = persona.accentColorHex,
-                                    size = 60.dp,
-                                    showStoryRing = true
-                                )
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Text(
-                                    text = persona.handle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Starter Creator Banner if player has 0 posts
-                if (posts.isEmpty()) {
-                    item(key = "first_post_banner") {
-                        Card(
-                            shape = RoundedCornerShape(24.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Start Your Influencer Journey",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "You're at ${formatCompactCount(profile.followerCount)} followers. Publish your first Photo, Reel, or 24h Story to trigger live organic discovery and earn Creator Coins!",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(
-                                    onClick = onOpenCreatePost,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandAmber, contentColor = Color(0xFF1A1002)),
-                                    modifier = Modifier.testTag("home_create_first_post_button")
-                                ) {
-                                    Text("Create First Post", fontWeight = FontWeight.ExtraBold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Active Live Streams Strip if any live stream is broadcasting
-                val activeLives = liveSessions.filter { it.status == "LIVE" }
-                if (activeLives.isNotEmpty()) {
-                    item(key = "home_active_lives") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(activeLives, key = { "live_${it.id}" }) { session ->
-                                Surface(
-                                    onClick = onOpenGoLive,
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.6f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        LiveBadgePill(text = "LIVE")
-                                        Text(
-                                            text = session.title,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (feedSegment == 2) {
-                    item(key = "communities_hub_shortcut") {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                .clickable(onClick = onOpenCommunities)
-                                .testTag("home_open_communities_hub")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.Groups, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(28.dp))
-                                    Column {
-                                        Text("Explore All Creator Communities", fontWeight = FontWeight.Bold)
-                                        Text(
-                                            "Join clubs, vote in polls, RSVP to events, or launch your own community.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Button(
-                                    onClick = onOpenCommunities,
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandAmber, contentColor = Color(0xFF1A1002))
-                                ) { Text("Open", fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                    }
-                }
-
-                // v6.0 Trend Radar & Clout Wars Strip (For You Feed)
-                if (page == 0) {
-                    item(key = "v6_trend_radar_row") {
-                        val trends = remember { com.example.engine.ViralGameplayEngine.getActiveTrends() }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        item(key = "comm_tab_header") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Trend Radar",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = com.example.ui.theme.NeonCyan
-                                )
-                                TextButton(
-                                    onClick = onTriggerCloutWar,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Creator Communities",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Curated by your niche & interests for @${profile.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = onOpenCommunities,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Clout Wars ⚡", color = com.example.ui.theme.ElectricViolet, fontWeight = FontWeight.Bold)
+                                    Text("Hub", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(trends, key = { it.id }) { trend ->
-                                    val badgeColor = when (trend.status) {
-                                        com.example.engine.ViralGameplayEngine.TrendStatus.PEAK -> com.example.ui.theme.NeonCyan
-                                        com.example.engine.ViralGameplayEngine.TrendStatus.RISING -> com.example.ui.theme.ElectricViolet
-                                        com.example.engine.ViralGameplayEngine.TrendStatus.FADING -> Color(0xFF9CA3AF)
-                                    }
-                                    Surface(
-                                        onClick = onOpenCreatePost,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = com.example.ui.theme.BentoCardSurface,
-                                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
-                                    ) {
+                        }
+                        if (createdCommunities.isNotEmpty()) {
+                            item(key = "comm_created_header") {
+                                Text("Created by You (${createdCommunities.size})", fontWeight = FontWeight.Bold, color = BrandAmber)
+                            }
+                            items(createdCommunities, key = { "home_created_${it.community.id}" }) { item ->
+                                HomeCommunityCard(
+                                    community = item.community,
+                                    relevanceReason = item.reason,
+                                    isJoined = true,
+                                    isOwner = true,
+                                    onOpen = { onOpenCommunity(item.community.id) },
+                                    onToggleJoin = { onToggleJoinCommunity(item.community) }
+                                )
+                            }
+                        }
+                        if (joinedCommunities.isNotEmpty()) {
+                            item(key = "comm_joined_header") {
+                                Text("Joined (${joinedCommunities.size})", fontWeight = FontWeight.Bold, color = BrandEmerald)
+                            }
+                            items(joinedCommunities, key = { "home_joined_${it.community.id}" }) { item ->
+                                HomeCommunityCard(
+                                    community = item.community,
+                                    relevanceReason = item.reason,
+                                    isJoined = true,
+                                    isOwner = false,
+                                    onOpen = { onOpenCommunity(item.community.id) },
+                                    onToggleJoin = { onToggleJoinCommunity(item.community) }
+                                )
+                            }
+                        }
+                        item(key = "comm_discover_header") {
+                            Text("Recommended Communities (${discoverCommunities.size})", fontWeight = FontWeight.Bold)
+                        }
+                        items(discoverCommunities, key = { "home_disc_${it.community.id}" }) { item ->
+                            HomeCommunityCard(
+                                community = item.community,
+                                relevanceReason = item.reason,
+                                isJoined = false,
+                                isOwner = false,
+                                onOpen = { onOpenCommunity(item.community.id) },
+                                onToggleJoin = { onToggleJoinCommunity(item.community) }
+                            )
+                        }
+                    }
+                }
+
+                FeedSectionPage.FOR_YOU,
+                FeedSectionPage.FOLLOWING -> {
+                    val isForYou = page == FeedSectionPage.FOR_YOU.index
+                    val pageListState = rememberLazyListState()
+                    val pageAiPosts = if (isForYou) forYouAiPosts else followingAiPosts
+                    val pageDirectory = if (isForYou) forYouDirectory else followingDirectory
+
+                    val playableVideoKeys = remember(posts, pageAiPosts) {
+                        buildSet {
+                            posts.forEach { p ->
+                                if ((p.mediaType == "REEL" || p.mediaType == "VIDEO") && p.videoUrl.isNotBlank()) {
+                                    add("own_${p.id}")
+                                }
+                            }
+                            pageAiPosts.forEach { aiPost ->
+                                if (aiPost.format == AiCreatorPublishingEngine.AiPostFormat.REEL && aiPost.videoUrl.isNotBlank()) {
+                                    add("ai_${aiPost.id}")
+                                }
+                            }
+                        }
+                    }
+
+                    // Single active visible video lock: only ONE visible Reel/Video plays at any time, and pauses on swipe away!
+                    val activeVideoItemKey by remember(pageListState, playableVideoKeys, page) {
+                        derivedStateOf {
+                            if (pagerState.currentPage != page) return@derivedStateOf null
+                            val layout = pageListState.layoutInfo
+                            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+                            layout.visibleItemsInfo
+                                .filter { it.key in playableVideoKeys }
+                                .minByOrNull { info ->
+                                    val itemCenter = info.offset + info.size / 2
+                                    abs(itemCenter - viewportCenter)
+                                }
+                                ?.key as? String
+                        }
+                    }
+
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            scope.launch {
+                                isRefreshing = true
+                                delay(480)
+                                seenPersonaIds = (seenPersonaIds.toList() + pageDirectory.take(4).map { it.id }).takeLast(24).toSet()
+                                seenAiPostIds = (seenAiPostIds.toList() + pageAiPosts.take(6).map { it.id }).takeLast(32).toSet()
+                                refreshSeed += 1
+                                visibleDirectoryLimit = (visibleDirectoryLimit + 4).coerceAtMost(unblockedDirectory.size)
+                                isRefreshing = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LazyColumn(
+                            state = pageListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag(if (isForYou) "home_for_you_list" else "home_following_list"),
+                            contentPadding = PaddingValues(bottom = 108.dp)
+                        ) {
+                            // Followed-Only Story Tray (Your Story + followed creators ONLY — never random unfollowed accounts)
+                            item(key = "story_tray") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    item(key = "your_story") {
+                                        val latestActive = activeStories.firstOrNull()
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(72.dp)
+                                                .clickable {
+                                                    if (latestActive != null) onOpenOwnStory(latestActive) else onOpenCreateStory()
+                                                }
+                                                .testTag("your_story_item")
                                         ) {
-                                            Text(
-                                                text = "${trend.hashtag} • ${trend.status.label}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = badgeColor
-                                            )
-                                            Text(
-                                                text = "${trend.audioHook} (${trend.formatHint})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFFA6A3BD)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (activeCloutWar != null) {
-                        item(key = "v6_clout_war_card") {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = com.example.ui.theme.BentoCardSurface,
-                                border = BorderStroke(1.2.dp, com.example.ui.theme.VioletCyanGradient),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "CLOUT WARS EVENT",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Black,
-                                        color = com.example.ui.theme.NeonCyan
-                                    )
-                                    Text(
-                                        text = activeCloutWar.prompt,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        com.example.engine.ViralGameplayEngine.CloutWarChoice.entries.forEach { choice ->
-                                            OutlinedButton(
-                                                onClick = { onResolveCloutWar(choice) },
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    text = choice.label.substringBefore(" "),
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1
+                                            Box(contentAlignment = Alignment.BottomEnd) {
+                                                CreatorAvatar(
+                                                    initials = profile.displayName.take(2),
+                                                    mediaKey = profile.avatarPreset,
+                                                    size = 62.dp,
+                                                    showStoryRing = latestActive != null
                                                 )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.primary)
+                                                        .clickable(onClick = onOpenCreateStory),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Add,
+                                                        contentDescription = "Add story",
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
                                             }
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            Text(
+                                                text = if (latestActive != null) "Your story" else "Add Story",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
 
-                // Player's Own Posts (Editorial Rounded Cards)
-                items(posts, key = { "own_${it.id}" }) { post ->
-                    EditorialOwnPostCard(
-                        profile = profile,
-                        post = post,
-                        isPromoted = post.id in activePromotedPostIds,
-                        onLike = { onLikeOwnPost(post) },
-                        onCommentClick = {
-                            commentTargetPost = post
-                            commentDraft = ""
-                        },
-                        onShare = { onShareOwnPost(post) },
-                        onSave = { onSaveOwnPost(post) },
-                        onEdit = {
-                            editTargetPost = post
-                            editCaptionDraft = post.caption
-                            editLocationDraft = post.location
-                        },
-                        onPromote = { onPromoteOwnPost(post) },
-                        onDelete = { onDeleteOwnPost(post) },
-                        onOpenDetail = { detailPost = post },
-                        onOpenPromotedCommunity = onOpenCommunity,
-                        onOpenHashtag = onOpenHashtag
-                    )
-                }
-
-                // Suggested Accounts Carousel
-                if (suggestedAccounts.isNotEmpty() && feedSegment == 0) {
-                    item(key = "suggested_accounts_row") {
-                        Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Suggested Creators",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                TextButton(onClick = onOpenExplore) {
-                                    Text("See All", color = BrandAmber, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(suggestedAccounts, key = { "sug_${it.id}" }) { persona ->
-                                    Card(
-                                        shape = RoundedCornerShape(20.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                                        modifier = Modifier
-                                            .width(152.dp)
-                                            .clickable { onOpenPersonaProfile(persona) }
-                                    ) {
+                                    items(storyDirectory, key = { "story_${it.id}" }) { persona ->
                                         Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .width(72.dp)
+                                                .clickable { onOpenPersonaStory(persona) }
+                                                .testTag("story_${persona.id}")
                                         ) {
                                             CreatorAvatar(
                                                 initials = persona.initials,
                                                 colorHex = persona.avatarColorHex,
                                                 accentHex = persona.accentColorHex,
-                                                size = 54.dp,
+                                                mediaKey = persona.samplePostMediaKey.ifBlank { null },
+                                                size = 62.dp,
                                                 showStoryRing = true
                                             )
-                                            Spacer(Modifier.height(8.dp))
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = persona.name,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 13.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (persona.verifiedSimulated) {
-                                                    Spacer(Modifier.width(3.dp))
-                                                    VerifiedBadgeIcon(size = 13.dp)
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            Text(
+                                                text = persona.handle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (storyDirectory.isEmpty()) {
+                                        item(key = "follow_for_stories_hint") {
+                                            Surface(
+                                                onClick = onOpenExplore,
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .height(62.dp)
+                                                    .testTag("follow_for_stories_hint")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column {
+                                                        Text(
+                                                            text = "Follow creators",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = "Their active stories appear here",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Starter Creator Banner if player has 0 posts (For You only)
+                            if (isForYou && posts.isEmpty()) {
+                                item(key = "first_post_banner") {
+                                    Card(
+                                        shape = RoundedCornerShape(24.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
                                             Text(
-                                                text = "${formatCompactCount(persona.simulatedFollowers)} fans",
-                                                fontSize = 11.sp,
+                                                text = "Start Your Creator Journey",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "You're at ${formatCompactCount(profile.followerCount)} followers. Publish your first Photo, Reel, or 24h Story to reach the For You feed.",
+                                                style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            Spacer(Modifier.height(8.dp))
                                             Button(
-                                                onClick = { onToggleFollowPersona(persona) },
+                                                onClick = onOpenCreatePost,
                                                 shape = RoundedCornerShape(14.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(34.dp)
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                modifier = Modifier.testTag("home_create_first_post_button")
                                             ) {
-                                                Text("Follow", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text("Create First Post", fontWeight = FontWeight.ExtraBold)
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Active Live Streams Strip
+                            val activeLives = liveSessions.filter { it.status == "LIVE" }
+                            if (activeLives.isNotEmpty()) {
+                                item(key = "home_active_lives") {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        items(activeLives, key = { "live_${it.id}" }) { session ->
+                                            Surface(
+                                                onClick = onOpenGoLive,
+                                                shape = RoundedCornerShape(18.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.6f))
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    LiveBadgePill(text = "LIVE")
+                                                    Text(
+                                                        text = session.title,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Player's Own Posts & Playable Reels
+                            items(posts, key = { "own_${it.id}" }) { post ->
+                                val itemKey = "own_${post.id}"
+                                EditorialOwnPostCard(
+                                    profile = profile,
+                                    post = post,
+                                    isPromoted = post.id in activePromotedPostIds,
+                                    isVideoActive = activeVideoItemKey == itemKey,
+                                    isVideoMuted = isFeedVideoMuted,
+                                    onToggleVideoMute = { isFeedVideoMuted = !isFeedVideoMuted },
+                                    onLike = { onLikeOwnPost(post) },
+                                    onCommentClick = {
+                                        commentTargetPost = post
+                                        commentDraft = ""
+                                    },
+                                    onShare = { onShareOwnPost(post) },
+                                    onSave = { onSaveOwnPost(post) },
+                                    onEdit = {
+                                        editTargetPost = post
+                                        editCaptionDraft = post.caption
+                                        editLocationDraft = post.location
+                                    },
+                                    onPromote = { onPromoteOwnPost(post) },
+                                    onDelete = { onDeleteOwnPost(post) },
+                                    onOpenDetail = { detailPost = post },
+                                    onOpenPromotedCommunity = onOpenCommunity,
+                                    onOpenHashtag = onOpenHashtag
+                                )
+                            }
+
+                            // Active AI Creator Posts (Image, Text, and Playable Reels — Phase 12)
+                            items(pageAiPosts, key = { "ai_${it.id}" }) { aiPost ->
+                                val itemKey = "ai_${aiPost.id}"
+                                val isLiked = aiPost.id in likedDirectoryPosts
+                                val isSaved = aiPost.id in savedDirectoryPosts
+                                val isFollowing = aiPost.persona.id in profile.followingIds
+                                EditorialAiPublishedPostCard(
+                                    post = aiPost,
+                                    isLiked = isLiked,
+                                    isSaved = isSaved,
+                                    isFollowing = isFollowing,
+                                    isVideoActive = activeVideoItemKey == itemKey,
+                                    isVideoMuted = isFeedVideoMuted,
+                                    onToggleVideoMute = { isFeedVideoMuted = !isFeedVideoMuted },
+                                    onOpenProfile = { onOpenPersonaProfile(aiPost.persona) },
+                                    onToggleFollow = { onToggleFollowPersona(aiPost.persona) },
+                                    onToggleLike = { onToggleLikeDirectoryPost(aiPost.id) },
+                                    onToggleSave = { onToggleSaveDirectoryPost(aiPost.id) },
+                                    onNotInterested = { onNotInterested(aiPost.id) },
+                                    onOpenHashtag = onOpenHashtag
+                                )
+                            }
+
+                            // Separate Recommended Creators Discovery Section (For You only, never in followed Story tray!)
+                            if (isForYou && recommendedCreators.isNotEmpty()) {
+                                item(key = "recommended_creators_row") {
+                                    Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = "Recommended Creators",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = "Ranked by niche fit, activity & engagement quality",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(onClick = onOpenExplore) {
+                                                Text("Explore", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(recommendedCreators, key = { "rec_${it.persona.id}" }) { rec ->
+                                                val persona = rec.persona
+                                                val isFollowing = persona.id in profile.followingIds
+                                                Card(
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier
+                                                        .width(168.dp)
+                                                        .clickable { onOpenPersonaProfile(persona) }
+                                                        .testTag("recommended_creator_${persona.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        CreatorAvatar(
+                                                            initials = persona.initials,
+                                                            colorHex = persona.avatarColorHex,
+                                                            accentHex = persona.accentColorHex,
+                                                            mediaKey = persona.samplePostMediaKey.ifBlank { null },
+                                                            size = 56.dp,
+                                                            showStoryRing = isFollowing
+                                                        )
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Text(
+                                                                text = persona.name,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 13.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (persona.verifiedSimulated) {
+                                                                Spacer(Modifier.width(3.dp))
+                                                                VerifiedBadgeIcon(size = 13.dp)
+                                                            }
+                                                        }
+                                                        Text(
+                                                            text = "@${persona.handle} • AI",
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = rec.reason,
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Button(
+                                                            onClick = { onToggleFollowPersona(persona) },
+                                                            shape = RoundedCornerShape(14.dp),
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = if (isFollowing) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
+                                                                contentColor = if (isFollowing) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
+                                                            ),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(34.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (isFollowing) "Following" else "Follow",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Empty Following state
+                            if (!isForYou && pageDirectory.isEmpty() && pageAiPosts.isEmpty()) {
+                                item(key = "empty_following") {
+                                    Card(
+                                        shape = RoundedCornerShape(20.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text("Your Following feed is quiet", fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                "Follow creators in Explore or Recommended Creators to see their posts, reels, and stories here.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(Modifier.height(10.dp))
+                                            Button(onClick = onOpenExplore) { Text("Explore Creators") }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Curated Community & Creator Feed Posts
+                            items(pageDirectory, key = { "dir_${it.id}" }) { persona ->
+                                val isLiked = persona.id in likedDirectoryPosts
+                                val isSaved = persona.id in savedDirectoryPosts || persona.id in profile.savedDirectoryPostIds
+                                val isFollowing = persona.id in profile.followingIds
+                                EditorialDirectoryPostCard(
+                                    persona = persona,
+                                    isLiked = isLiked,
+                                    isSaved = isSaved,
+                                    isFollowing = isFollowing,
+                                    onOpenProfile = { onOpenPersonaProfile(persona) },
+                                    onToggleFollow = { onToggleFollowPersona(persona) },
+                                    onToggleLike = { onToggleLikeDirectoryPost(persona.id) },
+                                    onToggleSave = { onToggleSaveDirectoryPost(persona.id) },
+                                    onNotInterested = { onNotInterested(persona.id) },
+                                    onReport = { onReportContent("post_${persona.id}", "Reported Post") },
+                                    onBlock = { onBlockAccount(persona.id, persona.handle) }
+                                )
+                            }
+
+                            // Load More Discovery Footer
+                            if (isForYou && visibleDirectoryLimit < unblockedDirectory.size) {
+                                item(key = "load_more_feed") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { visibleDirectoryLimit = (visibleDirectoryLimit + 6).coerceAtMost(unblockedDirectory.size) },
+                                            shape = RoundedCornerShape(20.dp)
+                                        ) {
+                                            Text("Load More Discovery Posts")
                                         }
                                     }
                                 }
@@ -1073,76 +1195,7 @@ fun HomeFeedScreen(
                         }
                     }
                 }
-
-                // Empty Following state
-                if (feedSegment == 1 && feedDirectory.isEmpty()) {
-                    item(key = "empty_following") {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("You're not following any creators yet", fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    "Follow celebrities, influencers, and rivals in Explore to build your personalized Following feed.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Button(onClick = onOpenExplore) { Text("Explore Creators") }
-                            }
-                        }
-                    }
-                }
-
-                // Curated Community & Celebrity Feed Posts
-                items(feedDirectory, key = { "dir_${it.id}" }) { persona ->
-                    val isLiked = persona.id in likedDirectoryPosts
-                    val isSaved = persona.id in savedDirectoryPosts || persona.id in profile.savedDirectoryPostIds
-                    val isFollowing = persona.id in profile.followingIds
-                    EditorialDirectoryPostCard(
-                        persona = persona,
-                        isLiked = isLiked,
-                        isSaved = isSaved,
-                        isFollowing = isFollowing,
-                        onOpenProfile = { onOpenPersonaProfile(persona) },
-                        onToggleFollow = { onToggleFollowPersona(persona) },
-                        onToggleLike = { onToggleLikeDirectoryPost(persona.id) },
-                        onToggleSave = { onToggleSaveDirectoryPost(persona.id) },
-                        onNotInterested = { onNotInterested(persona.id) },
-                        onReport = { onReportContent("post_${persona.id}", "Reported Post") },
-                        onBlock = { onBlockAccount(persona.id, persona.handle) }
-                    )
-                }
-
-                // Infinite Scroll / Load More Discovery Footer
-                if (page == 0 && visibleDirectoryLimit < unblockedDirectory.size) {
-                    item(key = "load_more_feed") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            OutlinedButton(
-                                onClick = { visibleDirectoryLimit = (visibleDirectoryLimit + 6).coerceAtMost(unblockedDirectory.size) },
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Text("Load More Discovery Posts")
-                            }
-                        }
-                    }
-                }
             }
-        }
-        }
         }
     }
 
@@ -1367,28 +1420,69 @@ fun HomeFeedScreen(
 }
 
 @Composable
-private fun FeedTopTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun AnimatedTopLeftPageIndicator(
+    position: Float,
+    pageCount: Int,
+    modifier: Modifier = Modifier
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
+    Canvas(
+        modifier = modifier
+            .width(86.dp)
+            .height(5.dp)
+    ) {
+        val count = pageCount.coerceAtLeast(1)
+        val gap = 4.dp.toPx()
+        val segW = (size.width - gap * (count - 1)) / count
+        val radius = CornerRadius(size.height / 2f, size.height / 2f)
+        for (i in 0 until count) {
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(i * (segW + gap), 0f),
+                size = Size(segW, size.height),
+                cornerRadius = radius
+            )
+        }
+        val clamped = position.coerceIn(0f, (count - 1).toFloat())
+        val activeX = clamped * (segW + gap)
+        drawRoundRect(
+            color = activeColor,
+            topLeft = Offset(activeX, 0f),
+            size = Size(segW, size.height),
+            cornerRadius = radius
+        )
+    }
+}
+
+@Composable
+private fun FeedTopTab(
+    label: String,
+    selected: Boolean,
+    testTagName: String = "",
+    onClick: () -> Unit
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .then(if (testTagName.isNotBlank()) Modifier.testTag(testTagName) else Modifier)
     ) {
         Text(
             text = label,
-            fontSize = if (selected) 16.sp else 14.sp,
+            fontSize = if (selected) 15.sp else 13.sp,
             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
-        Spacer(Modifier.height(3.dp))
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(BrandAmber)
-            )
-        } else {
-            Spacer(Modifier.height(5.dp))
-        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .width(if (selected) 18.dp else 0.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+        )
     }
 }
 
@@ -1413,6 +1507,9 @@ private fun EditorialOwnPostCard(
     profile: PlayerProfile,
     post: CreatorPost,
     isPromoted: Boolean = false,
+    isVideoActive: Boolean = false,
+    isVideoMuted: Boolean = false,
+    onToggleVideoMute: () -> Unit = {},
     onLike: () -> Unit,
     onCommentClick: () -> Unit,
     onShare: () -> Unit,
@@ -1426,10 +1523,19 @@ private fun EditorialOwnPostCard(
 ) {
     var showHeartOverlay by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var isUserPaused by remember(post.id) { mutableStateOf(false) }
+    var replayNonce by remember(post.id) { mutableIntStateOf(0) }
+    val isPlayableVideo = (post.mediaType == "REEL" || post.mediaType == "VIDEO") && post.videoUrl.isNotBlank()
     val carouselImages = remember(post.mediaKey, post.mediaKeys) {
         if (post.mediaKeys.size > 1) post.mediaKeys else listOf(post.mediaKey)
     }
     val pagerState = rememberPagerState(pageCount = { carouselImages.size })
+
+    LaunchedEffect(isVideoActive) {
+        if (!isVideoActive) {
+            isUserPaused = false
+        }
+    }
 
     LaunchedEffect(showHeartOverlay) {
         if (showHeartOverlay) {
@@ -1447,23 +1553,102 @@ private fun EditorialOwnPostCard(
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Column {
-            // Rounded Hero Media with Frosted Author Pill + Multi-Image Pager + Right Engagement Rail
+            // Rounded Hero Media with Frosted Author Pill + Inline ExoReelPlayer for Reels/Videos + Multi-Image Pager
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(if (post.mediaType == "REEL") 0.88f else 0.96f)
+                    .aspectRatio(if (post.mediaType == "REEL") 0.82f else 0.96f)
                     .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .pointerInput(post.id, post.likedByPlayer) {
+                    .pointerInput(post.id, post.likedByPlayer, isPlayableVideo) {
                         detectTapGestures(
                             onDoubleTap = {
                                 if (!post.likedByPlayer) onLike()
                                 showHeartOverlay = true
                             },
-                            onTap = { onOpenDetail() }
+                            onTap = {
+                                if (isPlayableVideo) {
+                                    isUserPaused = !isUserPaused
+                                } else {
+                                    onOpenDetail()
+                                }
+                            }
                         )
                     }
             ) {
-                if (carouselImages.size > 1) {
+                if (isPlayableVideo) {
+                    ExoReelPlayer(
+                        videoUrl = post.videoUrl,
+                        thumbnailMediaKey = post.mediaKey,
+                        isActive = isVideoActive,
+                        isUserPaused = isUserPaused,
+                        isMuted = isVideoMuted || !post.keepOriginalAudio,
+                        replayNonce = replayNonce,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("feed_reel_player_${post.id}")
+                    )
+                    if (isUserPaused || !isVideoActive) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.52f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                    }
+                    // Video Audio Mute/Unmute & Replay controls
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                isUserPaused = false
+                                replayNonce += 1
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Replay,
+                                    contentDescription = "Replay reel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onToggleVideoMute,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("feed_reel_mute_${post.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                    contentDescription = if (isVideoMuted) "Unmute reel" else "Mute reel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                } else if (carouselImages.size > 1) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                         MediaArtwork(
                             mediaKey = carouselImages[page],
@@ -2200,8 +2385,321 @@ private fun OfficialAnnouncementsFeedSheet(
 }
 
 @Composable
+private fun EditorialAiPublishedPostCard(
+    post: AiCreatorPublishingEngine.AiPublishedFeedPost,
+    isLiked: Boolean,
+    isSaved: Boolean,
+    isFollowing: Boolean,
+    isVideoActive: Boolean,
+    isVideoMuted: Boolean,
+    onToggleVideoMute: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onToggleFollow: () -> Unit,
+    onToggleLike: () -> Unit,
+    onToggleSave: () -> Unit,
+    onNotInterested: () -> Unit,
+    onOpenHashtag: (String) -> Unit
+) {
+    val persona = post.persona
+    var isUserPaused by remember(post.id) { mutableStateOf(false) }
+    var replayNonce by remember(post.id) { mutableIntStateOf(0) }
+    val isReel = post.format == AiCreatorPublishingEngine.AiPostFormat.REEL && post.videoUrl.isNotBlank()
+    val isTextOnly = post.format == AiCreatorPublishingEngine.AiPostFormat.TEXT
+
+    LaunchedEffect(isVideoActive) {
+        if (!isVideoActive) isUserPaused = false
+    }
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag("ai_feed_post_${post.id}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Author Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenProfile)
+                ) {
+                    CreatorAvatar(
+                        initials = persona.initials,
+                        colorHex = persona.avatarColorHex,
+                        accentHex = persona.accentColorHex,
+                        mediaKey = persona.samplePostMediaKey.ifBlank { null },
+                        size = 38.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = persona.name,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (persona.verifiedSimulated) {
+                                VerifiedBadgeIcon(size = 14.dp)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "AI Creator",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "@${persona.handle} • ${post.publishedAgeHours}h" +
+                                if (post.recommendationReason.isNotBlank()) " • ${post.recommendationReason}" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        onClick = onToggleFollow,
+                        shape = RoundedCornerShape(50),
+                        color = if (isFollowing) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary
+                    ) {
+                        Text(
+                            text = if (isFollowing) "Following" else "Follow",
+                            color = if (isFollowing) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onNotInterested,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ThumbDownOffAlt,
+                            contentDescription = "Not interested",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // Media Area (Playable Reel, Verified Photo, or Editorial Text Card)
+            if (isReel) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.84f)
+                        .clickable { isUserPaused = !isUserPaused }
+                ) {
+                    ExoReelPlayer(
+                        videoUrl = post.videoUrl,
+                        thumbnailMediaKey = post.mediaKey,
+                        isActive = isVideoActive,
+                        isUserPaused = isUserPaused,
+                        isMuted = isVideoMuted,
+                        replayNonce = replayNonce,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("ai_reel_player_${post.id}")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "REEL",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (isUserPaused || !isVideoActive) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.52f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(50.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play AI reel",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                isUserPaused = false
+                                replayNonce += 1
+                            },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Replay, contentDescription = "Replay", tint = Color.White, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                        Surface(
+                            onClick = onToggleVideoMute,
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                    contentDescription = if (isVideoMuted) "Unmute" else "Mute",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!isTextOnly && post.mediaKey.isNotBlank()) {
+                MediaArtwork(
+                    mediaKey = post.mediaKey,
+                    contentDescription = post.caption,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.05f)
+                )
+            }
+
+            // Caption, Hashtags & Actions
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = post.caption,
+                    style = if (isTextOnly) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isTextOnly) FontWeight.Medium else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (post.hashtags.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(post.hashtags) { tag ->
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { onOpenHashtag(tag) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clickable(onClick = onToggleLike)
+                                .testTag("like_ai_post_${post.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Like",
+                                tint = if (isLiked) BrandCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = formatCompactCount(post.likesCount + if (isLiked) 1L else 0L),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.clickable(onClick = onOpenProfile)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ChatBubbleOutline,
+                                contentDescription = "View creator",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = formatCompactCount(post.commentsCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleSave,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = "Save post",
+                            tint = if (isSaved) BrandGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeCommunityCard(
     community: com.example.model.Community,
+    relevanceReason: String = "",
     isJoined: Boolean,
     isOwner: Boolean,
     onOpen: () -> Unit,
@@ -2242,8 +2740,17 @@ private fun HomeCommunityCard(
                     text = "${community.category} • ${formatCompactCount(community.memberCount)} members" +
                         if (community.isPrivate) " • Private" else "",
                     style = MaterialTheme.typography.labelSmall,
-                    color = BrandAmber
+                    color = MaterialTheme.colorScheme.primary
                 )
+                if (relevanceReason.isNotBlank()) {
+                    Text(
+                        text = relevanceReason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (community.description.isNotBlank()) {
                     Text(
                         text = community.description,
@@ -2260,7 +2767,7 @@ private fun HomeCommunityCard(
                     containerColor = when {
                         isOwner -> BrandRoyalPurple
                         isJoined -> MaterialTheme.colorScheme.surface
-                        else -> BrandSunsetCoral
+                        else -> MaterialTheme.colorScheme.primary
                     }
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),

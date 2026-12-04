@@ -1070,6 +1070,197 @@ test("Phase 3 & 4: owner-only community posting & account_archives email backup 
   );
 });
 
+test("Master Update RBAC: Founder CEO, invited teammate self-accept, granular permissions, CEO protection, and revocation", async () => {
+  const CEO_UID = "ceo_founder_uid";
+  const SUPER_UID = "super_admin_uid";
+  const MOD_UID = "mod_team_uid";
+  const REVOKED_UID = "revoked_admin_uid";
+
+  const ceoDb = testEnv.authenticatedContext(CEO_UID, { email: "ishwer1920@gmail.com" }).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID, { email: "super@famegram.app" }).firestore();
+  const modDb = testEnv.authenticatedContext(MOD_UID, { email: "mod@famegram.app" }).firestore();
+  const revokedDb = testEnv.authenticatedContext(REVOKED_UID, { email: "revoked@famegram.app" }).firestore();
+  const regularDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+
+  // 1. Founder CEO invites a Super Admin and a Moderator (keyed by UID)
+  await assertSucceeds(
+    ceoDb.collection("adminTeam").doc(SUPER_UID).set({
+      uid: SUPER_UID,
+      email: "super@famegram.app",
+      displayName: "Super Ops",
+      rolePreset: "SUPER_ADMIN",
+      permissions: ["DASHBOARD_VIEW", "TEAM_VIEW", "TEAM_INVITE", "TEAM_EDIT_ROLES", "TEAM_REVOKE", "USERS_VIEW"],
+      active: true,
+      status: "ACTIVE",
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+
+  await assertSucceeds(
+    ceoDb.collection("adminTeam").doc(MOD_UID).set({
+      uid: MOD_UID,
+      email: "mod@famegram.app",
+      displayName: "Maya Mod",
+      rolePreset: "MODERATOR",
+      permissions: ["DASHBOARD_VIEW", "CONTENT_VIEW", "CONTENT_REMOVE", "COMMUNITIES_MODERATE"],
+      active: true,
+      status: "INVITED",
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+
+  await assertSucceeds(
+    ceoDb.collection("adminTeam").doc(REVOKED_UID).set({
+      uid: REVOKED_UID,
+      email: "revoked@famegram.app",
+      displayName: "Ex Admin",
+      rolePreset: "ADMIN",
+      permissions: ["DASHBOARD_VIEW", "USERS_VIEW"],
+      active: false,
+      status: "REVOKED",
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+
+  // 2. Invited Moderator can read their OWN record and self-accept their invitation (status INVITED -> ACTIVE)
+  await assertSucceeds(modDb.collection("adminTeam").doc(MOD_UID).get());
+  await assertSucceeds(
+    modDb.collection("adminTeam").doc(MOD_UID).update({
+      status: "ACTIVE",
+      acceptedAtEpochMs: Date.now(),
+      lastLoginEpochMs: Date.now(),
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+
+  // 3. Moderator can establish their own adminSession, but CANNOT list adminTeam or invite teammates or escalate role
+  await assertSucceeds(
+    modDb.collection("adminSessions").doc(MOD_UID).set({
+      uid: MOD_UID,
+      adminEmail: "mod@famegram.app",
+      role: "MODERATOR",
+      active: true,
+      issuedAtEpochMs: Date.now(),
+      expiresAtEpochMs: Date.now() + 1800000,
+    })
+  );
+  await assertFails(modDb.collection("adminTeam").get());
+  await assertFails(
+    modDb.collection("adminTeam").doc("someone_else").set({
+      uid: "someone_else",
+      email: "x@example.com",
+      rolePreset: "ADMIN",
+      permissions: ["USERS_VIEW"],
+      active: true,
+      status: "INVITED",
+    })
+  );
+  await assertFails(
+    modDb.collection("adminTeam").doc(MOD_UID).update({
+      rolePreset: "CEO",
+      permissions: ["ALL"],
+    })
+  );
+
+  // 4. Super Admin can invite an ADMIN, but is STRICTLY BLOCKED from promoting anyone to CEO
+  await assertSucceeds(
+    superDb.collection("adminTeam").doc("new_admin_uid").set({
+      uid: "new_admin_uid",
+      email: "ops2@famegram.app",
+      rolePreset: "ADMIN",
+      permissions: ["DASHBOARD_VIEW", "USERS_VIEW"],
+      active: true,
+      status: "INVITED",
+    })
+  );
+  await assertFails(
+    superDb.collection("adminTeam").doc("fake_ceo_uid").set({
+      uid: "fake_ceo_uid",
+      email: "fakeceo@famegram.app",
+      rolePreset: "CEO",
+      permissions: ["ALL"],
+      active: true,
+      status: "ACTIVE",
+    })
+  );
+
+  // 5. Revoked teammate & regular users are strictly DENIED admin sessions and audit logs
+  await assertFails(
+    revokedDb.collection("adminSessions").doc(REVOKED_UID).set({
+      uid: REVOKED_UID,
+      adminEmail: "revoked@famegram.app",
+      role: "ADMIN",
+      active: true,
+    })
+  );
+  await assertFails(regularDb.collection("adminTeam").get());
+  await assertFails(regularDb.collection("adminAuditLogs").get());
+  await assertFails(regularDb.collection("notificationDiagnostics").get());
+});
+
+test("Master Update Multi-Profile & Account Deletion: profileId writes and owner-only accountDeletionRequests", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const ts = new Date();
+
+  // Multi-profile scoped chat, transaction, and AI character memory writes succeed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("chats").doc("prof2_chat").set({
+      userId: ALICE_UID,
+      profileId: "prof_second_1",
+      contactId: "prof2_chat",
+      contactName: "Maya",
+      contactHandle: "maya.ai",
+      contactRole: "FAN",
+      relationshipLevel: 20,
+      lastMessage: "Hey!",
+      unreadCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("aiCharacterMemory").doc("prof_second_1__ai_maya").set({
+      userId: ALICE_UID,
+      characterId: "ai_maya",
+      profileId: "prof_second_1",
+      followed: true,
+      muted: false,
+      memoryEnabled: true,
+      updatedAt: ts,
+    })
+  );
+
+  // Account Deletion Request lifecycle: owner can create/update valid states; invalid state & cross-user rejected
+  await assertSucceeds(
+    aliceDb.collection("accountDeletionRequests").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      status: "DELETION_PENDING",
+      backupCreated: true,
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("accountDeletionRequests").doc(ALICE_UID).update({
+      status: "CLEANING_DATA",
+      updatedAtEpochMs: Date.now(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("accountDeletionRequests").doc(ALICE_UID).update({
+      status: "INVALID_STATE",
+    })
+  );
+  await assertFails(bobDb.collection("accountDeletionRequests").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("accountDeletionRequests").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      status: "COMPLETED",
+    })
+  );
+});
+
+
 
 
 

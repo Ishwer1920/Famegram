@@ -72,6 +72,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,11 +96,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.example.core.copyPickedImageToAppStorage
-import com.example.core.copyPickedMediaToAppStorage
+import com.example.core.persistPickedImageWithValidation
+import com.example.core.persistPickedVideoWithThumbnail
 import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.DemoCommunityAccount
 import com.example.engine.MediaLibraryCatalog
+import com.example.viewmodel.PostPublishState
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
@@ -149,7 +151,8 @@ data class PostPublishPayload(
     val collaboratorHandle: String = "",
     val collaboratorDisplayName: String = "",
     val collaboratorAvatarHex: String = "#DF2C83",
-    val keepOriginalAudio: Boolean = true
+    val keepOriginalAudio: Boolean = true,
+    val submissionNonce: Long = 0L
 )
 
 data class StoryPublishPayload(
@@ -191,6 +194,8 @@ fun CreateContentScreen(
     followers: List<SimulatedFollower> = emptyList(),
     activeSponsorships: List<BrandSponsorship>,
     isPublishing: Boolean,
+    postPublishState: PostPublishState = PostPublishState.Idle,
+    onResetPublishState: () -> Unit = {},
     onPublishPostPayload: (PostPublishPayload) -> Unit,
     onPublishStoryPayload: (StoryPublishPayload) -> Unit,
     onUpdateCloseFriends: (List<String>) -> Unit = {},
@@ -260,35 +265,81 @@ fun CreateContentScreen(
         QuotaAndLoyaltyEngine.evaluate(QuotaAction.STORY, profile.quotaStoryTimestamps, profile.isPremium)
     }
 
-    // Zero-permission multi-photo picker
+    var mediaProcessing by remember { mutableStateOf(false) }
+    var mediaValidationError by remember { mutableStateOf<String?>(null) }
+    var draftSubmissionNonce by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // Clear draft & navigate ONLY after confirmed backend publish success
+    LaunchedEffect(postPublishState) {
+        if (postPublishState is PostPublishState.Success) {
+            caption = ""
+            hashtagsRaw = ""
+            selectedAudio = ""
+            selectedTags = emptyList()
+            selectedCollaborator = null
+            pickedVideoUri = ""
+            mediaValidationError = null
+            draftSubmissionNonce = System.currentTimeMillis()
+            onResetPublishState()
+            onNavigateAfterPublish()
+        }
+    }
+
+    // Zero-permission multi-photo picker with validation & safe compression to durable storage
     val multiPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
     ) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch {
-                val savedPaths = uris.mapNotNull { uri ->
-                    copyPickedImageToAppStorage(context, uri) ?: uri.toString().take(300)
+                mediaProcessing = true
+                mediaValidationError = null
+                onResetPublishState()
+                val savedPaths = mutableListOf<String>()
+                var firstError: String? = null
+                for (uri in uris) {
+                    val res = persistPickedImageWithValidation(context, uri)
+                    if (res.isSuccess && res.mediaUri.isNotBlank()) {
+                        savedPaths += res.mediaUri
+                    } else if (firstError == null) {
+                        firstError = res.errorMessage
+                    }
                 }
                 if (savedPaths.isNotEmpty()) {
                     mediaKey = savedPaths.first()
                     mediaKeys = savedPaths
+                    draftSubmissionNonce = System.currentTimeMillis()
                     if (selectedTab == 3) storyMediaType = "PHOTO"
                 }
+                if (firstError != null) {
+                    mediaValidationError = firstError
+                }
+                mediaProcessing = false
             }
         }
     }
 
-    // Zero-permission Video Picker (preserves original video bytes + audio track intact)
+    // Zero-permission Video Picker (validates, persists bytes + extracts durable cover thumbnail)
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val saved = copyPickedMediaToAppStorage(context, uri, "mp4")
-                if (saved != null) {
-                    pickedVideoUri = saved
+                mediaProcessing = true
+                mediaValidationError = null
+                onResetPublishState()
+                val res = persistPickedVideoWithThumbnail(context, uri)
+                if (res.isSuccess && res.mediaUri.isNotBlank()) {
+                    pickedVideoUri = res.mediaUri
+                    if (res.thumbnailUri.isNotBlank()) {
+                        mediaKey = res.thumbnailUri
+                        mediaKeys = listOf(res.thumbnailUri)
+                    }
+                    draftSubmissionNonce = System.currentTimeMillis()
                     if (selectedTab == 3) storyMediaType = "VIDEO"
+                } else {
+                    mediaValidationError = res.errorMessage ?: "Could not load the selected video."
                 }
+                mediaProcessing = false
             }
         }
     }
@@ -1030,57 +1081,98 @@ fun CreateContentScreen(
                     }
                 }
 
-                // SECTION 5: Publish Action
+                // SECTION 5: Publish Action (Real state-driven progress + Retry on failure)
                 item {
                     val mediaType = when (selectedTab) {
                         1 -> "VIDEO"
                         2 -> "REEL"
-                        else -> "IMAGE"
+                        else -> "PHOTO"
                     }
-                    Button(
-                        onClick = {
-                            if (audience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
-                                showCloseFriendsSheet = true
-                                return@Button
-                            }
-                            onPublishPostPayload(
-                                PostPublishPayload(
-                                    mediaType = mediaType,
-                                    mediaKey = mediaKey,
-                                    mediaKeys = mediaKeys,
-                                    caption = caption,
-                                    hashtagsRaw = hashtagsRaw,
-                                    location = location,
-                                    taggedUsers = selectedTags,
-                                    audioTrack = selectedAudio,
-                                    sponsoredDealId = selectedDealId,
-                                    videoUrl = if (isVideoOrReelTab) pickedVideoUri else "",
-                                    altText = altText,
-                                    audience = audience,
-                                    filterPreset = filterPreset,
-                                    brightnessAdj = brightnessAdj,
-                                    contrastAdj = contrastAdj,
-                                    saturationAdj = saturationAdj,
-                                    trimStartSec = trimStartSec,
-                                    trimEndSec = trimEndSec,
-                                    scheduledForEpochMs = if (isScheduleTab) System.currentTimeMillis() + (scheduleDelayHours * 3_600_000L) else 0L,
-                                    collaboratorHandle = selectedCollaborator?.handle.orEmpty(),
-                                    collaboratorDisplayName = selectedCollaborator?.displayName.orEmpty(),
-                                    collaboratorAvatarHex = selectedCollaborator?.avatarColorHex ?: "#DF2C83",
-                                    keepOriginalAudio = keepOriginalAudio
-                                )
+                    val publishError = (postPublishState as? PostPublishState.Error)?.message ?: mediaValidationError
+                    val publishStage = when {
+                        mediaProcessing -> "Preparing selected media..."
+                        postPublishState is PostPublishState.Publishing -> postPublishState.stage
+                        else -> null
+                    }
+
+                    fun submitCurrentDraft() {
+                        if (audience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
+                            showCloseFriendsSheet = true
+                            return
+                        }
+                        mediaValidationError = null
+                        onPublishPostPayload(
+                            PostPublishPayload(
+                                mediaType = mediaType,
+                                mediaKey = mediaKey,
+                                mediaKeys = mediaKeys,
+                                caption = caption,
+                                hashtagsRaw = hashtagsRaw,
+                                location = location,
+                                taggedUsers = selectedTags,
+                                audioTrack = selectedAudio,
+                                sponsoredDealId = selectedDealId,
+                                videoUrl = if (isVideoOrReelTab) pickedVideoUri else "",
+                                altText = altText,
+                                audience = audience,
+                                filterPreset = filterPreset,
+                                brightnessAdj = brightnessAdj,
+                                contrastAdj = contrastAdj,
+                                saturationAdj = saturationAdj,
+                                trimStartSec = trimStartSec,
+                                trimEndSec = trimEndSec,
+                                scheduledForEpochMs = if (isScheduleTab) System.currentTimeMillis() + (scheduleDelayHours * 3_600_000L) else 0L,
+                                collaboratorHandle = selectedCollaborator?.handle.orEmpty(),
+                                collaboratorDisplayName = selectedCollaborator?.displayName.orEmpty(),
+                                collaboratorAvatarHex = selectedCollaborator?.avatarColorHex ?: "#DF2C83",
+                                keepOriginalAudio = keepOriginalAudio,
+                                submissionNonce = draftSubmissionNonce
                             )
-                            if (postQuota.allowed) {
-                                caption = ""
-                                hashtagsRaw = ""
-                                selectedAudio = ""
-                                selectedTags = emptyList()
-                                selectedCollaborator = null
-                                pickedVideoUri = ""
-                                onNavigateAfterPublish()
+                        )
+                    }
+
+                    if (!publishError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = BrandCoral.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .testTag("publish_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Publish issue",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandCoral
+                                    )
+                                    Text(
+                                        text = publishError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { submitCurrentDraft() },
+                                    enabled = !isPublishing && !mediaProcessing,
+                                    modifier = Modifier.testTag("publish_retry_button")
+                                ) {
+                                    Text("Retry", fontWeight = FontWeight.Bold)
+                                }
                             }
-                        },
-                        enabled = !isPublishing,
+                        }
+                    }
+
+                    Button(
+                        onClick = { submitCurrentDraft() },
+                        enabled = !isPublishing && !mediaProcessing,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1091,8 +1183,22 @@ fun CreateContentScreen(
                             .height(54.dp)
                             .testTag("publish_post_button")
                     ) {
-                        if (isPublishing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        if (isPublishing || mediaProcessing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Text(
+                                    text = publishStage ?: "Publishing...",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         } else {
                             Text(
                                 text = when (selectedTab) {

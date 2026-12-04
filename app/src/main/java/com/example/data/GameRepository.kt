@@ -32,6 +32,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -196,6 +197,18 @@ class GameRepository(
         return uid
     }
 
+    @Volatile
+    var activeProfileIdHint: String = ProfileIsolationEngine.PRIMARY_PROFILE_ID
+
+    private fun resolveWriteProfileId(explicitProfileId: String? = null): String {
+        val cleaned = explicitProfileId?.trim().orEmpty()
+        return if (cleaned.isNotBlank()) {
+            ProfileIsolationEngine.normalizeProfileId(cleaned).take(64)
+        } else {
+            ProfileIsolationEngine.normalizeProfileId(activeProfileIdHint).take(64)
+        }
+    }
+
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
     fun observeCreatorProfiles(userId: String): Flow<List<CreatorProfileSlot>> = flow {
@@ -278,6 +291,7 @@ class GameRepository(
                 "closeFriendsIds" to slot.closeFriendsIds.take(100),
                 "savedDirectoryPostIds" to slot.savedDirectoryPostIds.take(200),
                 "blockedAccountIds" to slot.blockedAccountIds.take(200),
+                "restrictedAccountIds" to slot.restrictedAccountIds.take(200),
                 "reportedContentIds" to slot.reportedContentIds.take(200),
                 "notInterestedIds" to slot.notInterestedIds.take(200),
                 "completedTaskIds" to slot.completedTaskIds.take(100),
@@ -866,7 +880,20 @@ class GameRepository(
         return try {
             val uid = requireUserId(userId)
             val snap = userDoc(uid).get().await()
+            val normalizedEmail = userEmail.trim().lowercase().ifBlank {
+                auth.currentUser?.email?.trim()?.lowercase().orEmpty()
+            }
             if (snap.exists()) {
+                if (normalizedEmail.isNotBlank() && snap.getString("emailLower").isNullOrBlank()) {
+                    runCatching {
+                        userDoc(uid).update(
+                            mapOf(
+                                "emailLower" to normalizedEmail,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
                 return Result.success(ProfileInitOutcome(wasCreated = false))
             }
             val cleanHandle = defaultUsername
@@ -884,6 +911,7 @@ class GameRepository(
 
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
+                "emailLower" to normalizedEmail,
                 "username" to cleanHandle,
                 "displayName" to cleanName,
                 "bio" to "Starting from 0 followers. Building my creator story.",
@@ -1229,6 +1257,7 @@ class GameRepository(
             ref.set(
                 mapOf(
                     "userId" to uid,
+                    "profileId" to resolveWriteProfileId(appeal.profileId),
                     "contactId" to appeal.contactId.take(80),
                     "contactName" to appeal.contactName.take(60),
                     "warningCountAtBlock" to appeal.warningCountAtBlock.coerceIn(1L, 10L),
@@ -1343,11 +1372,63 @@ class GameRepository(
         }
     }
 
-    suspend fun deleteAllUserData(userId: String): Result<Unit> {
+    suspend fun writeAccountDeletionRequestStatus(
+        userId: String,
+        status: com.example.model.AccountDeletionStatus,
+        backupCreated: Boolean = false,
+        errorMessage: String = ""
+    ): Result<Unit> {
+        val path = "accountDeletionRequests/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val nowMs = System.currentTimeMillis()
+            val payload = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "status" to status.name,
+                "backupCreated" to backupCreated,
+                "errorMessage" to errorMessage.take(240),
+                "updatedAtEpochMs" to nowMs
+            )
+            if (status == com.example.model.AccountDeletionStatus.REQUESTED ||
+                status == com.example.model.AccountDeletionStatus.DELETION_PENDING
+            ) {
+                payload["requestedAtEpochMs"] = nowMs
+            }
+            if (status == com.example.model.AccountDeletionStatus.COMPLETED) {
+                payload["completedAtEpochMs"] = nowMs
+            }
+            db.collection("accountDeletionRequests").document(uid)
+                .set(payload, SetOptions.merge())
+                .await()
+            if (status == com.example.model.AccountDeletionStatus.DELETION_PENDING) {
+                runCatching {
+                    userDoc(uid).update(
+                        mapOf(
+                            "accountDeletionStatus" to status.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllUserData(
+        userId: String,
+        userEmail: String = "",
+        onProgress: ((com.example.model.AccountDeletionStatus) -> Unit)? = null
+    ): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             val doc = userDoc(uid)
+            onProgress?.invoke(com.example.model.AccountDeletionStatus.CLEANING_DATA)
 
             // 1. Delete nested subcollections first so no orphaned child documents remain
             val nestedParents = listOf(
@@ -1368,7 +1449,7 @@ class GameRepository(
                 }
             }
 
-            // 2. Delete all remaining top-level user subcollections (including multi-profile slots & FCM tokens)
+            // 2. Delete all remaining top-level user subcollections (preserving billingAudit for legal/billing integrity)
             val subcollections = listOf(
                 "profiles",
                 "posts",
@@ -1382,7 +1463,8 @@ class GameRepository(
                 "preferences",
                 "calls",
                 "moderationAppeals",
-                "promotions"
+                "promotions",
+                "aiCharacterMemory"
             )
             for (sub in subcollections) {
                 val snap = doc.collection(sub).get().await()
@@ -1393,7 +1475,67 @@ class GameRepository(
                 }
             }
 
-            // 3. Delete root user profile document
+            // 3. Delete user-owned public discovery index documents
+            runCatching {
+                val pubSnap = db.collection("public_profiles")
+                    .whereEqualTo("ownerUserId", uid)
+                    .get()
+                    .await()
+                pubSnap.documents.chunked(200).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+
+            // 4. Delete user's account archive if present
+            val normalizedEmail = userEmail.trim().lowercase().ifBlank {
+                auth.currentUser?.email?.trim()?.lowercase().orEmpty()
+            }
+            if (normalizedEmail.isNotBlank()) {
+                runCatching {
+                    val emailHash = com.example.engine.AdminSecurityEngine.sha256Hex(normalizedEmail)
+                    db.collection("account_archives").document(emailHash).delete().await()
+                }
+            }
+
+            // 5. Remove membership from shared communities WITHOUT deleting other users' shared communities/posts
+            runCatching {
+                val memberCommunities = db.collection("communities")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+                for (cDoc in memberCommunities.documents) {
+                    val members = (cDoc.get("memberUids") as? List<*>)
+                        ?.mapNotNull { it?.toString() }
+                        ?.filter { it != uid }
+                        .orEmpty()
+                    val ownerUid = cDoc.getString("ownerUid").orEmpty()
+                    if (ownerUid == uid && members.isEmpty()) {
+                        val postsSnap = cDoc.reference.collection("posts").get().await()
+                        postsSnap.documents.chunked(200).forEach { chunk ->
+                            val batch = db.batch()
+                            chunk.forEach { batch.delete(it.reference) }
+                            batch.commit().await()
+                        }
+                        cDoc.reference.delete().await()
+                    } else {
+                        cDoc.reference.update(
+                            mapOf(
+                                "memberUids" to members,
+                                "memberCount" to members.size.toLong(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+
+            // 6. Clear admin session / attempt lockout records if any
+            runCatching { db.collection("adminSessions").document(uid).delete().await() }
+            runCatching { db.collection("adminAccessState").document(uid).delete().await() }
+
+            // 7. Delete root user profile document
             doc.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1412,10 +1554,11 @@ class GameRepository(
             val uid = requireUserId(userId)
             val docRef = userDoc(uid).collection("posts").document()
             path = docRef.path
+            val normalizedMediaType = com.example.engine.MediaValidationEngine.normalizeMediaType(post.mediaType)
             val payload = mapOf(
                 "userId" to uid,
                 "profileId" to ProfileIsolationEngine.normalizeProfileId(post.profileId).take(64),
-                "mediaType" to post.mediaType,
+                "mediaType" to normalizedMediaType,
                 "mediaKey" to post.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "mediaKeys" to post.mediaKeys.take(10),
                 "videoUrl" to post.videoUrl.take(500),
@@ -1683,11 +1826,13 @@ class GameRepository(
         relationshipLevel: Long,
         lastMessage: String,
         unreadCount: Long,
-        memorySummary: String? = null
+        memorySummary: String? = null,
+        profileId: String = ""
     ): Result<Unit> {
         val path = "users/$userId/chats/$contactId"
         return try {
             val uid = requireUserId(userId)
+            val normProfile = resolveWriteProfileId(profileId)
             val ref = userDoc(uid).collection("chats").document(contactId)
             val existing = ref.get().await()
             if (existing.exists()) {
@@ -1705,6 +1850,7 @@ class GameRepository(
                 ref.set(
                     mapOf(
                         "userId" to uid,
+                        "profileId" to normProfile,
                         "contactId" to contactId,
                         "contactName" to contactName.take(60),
                         "contactHandle" to contactHandle.take(40),
@@ -1881,6 +2027,7 @@ class GameRepository(
             ref.set(
                 mapOf(
                     "userId" to uid,
+                    "profileId" to resolveWriteProfileId(deal.profileId),
                     "brandName" to deal.brandName.take(60),
                     "category" to deal.category.take(30),
                     "campaignTitle" to deal.campaignTitle.take(100),
@@ -1985,7 +2132,8 @@ class GameRepository(
         title: String,
         category: String,
         amount: Long,
-        balanceAfter: Long
+        balanceAfter: Long,
+        profileId: String = ""
     ): Result<Unit> {
         var path = "users/$userId/transactions"
         return try {
@@ -1995,6 +2143,7 @@ class GameRepository(
             ref.set(
                 mapOf(
                     "userId" to uid,
+                    "profileId" to resolveWriteProfileId(profileId),
                     "title" to title.take(100).ifBlank { "Creator Coins" },
                     "category" to category,
                     "amount" to amount,
@@ -2026,6 +2175,7 @@ class GameRepository(
             ref.set(
                 mapOf(
                     "userId" to uid,
+                    "profileId" to resolveWriteProfileId(collab.profileId),
                     "partnerId" to collab.partnerId.take(60),
                     "partnerName" to collab.partnerName.take(60),
                     "partnerHandle" to collab.partnerHandle.take(40),

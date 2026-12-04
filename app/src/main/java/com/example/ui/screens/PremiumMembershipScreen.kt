@@ -115,6 +115,7 @@ fun PremiumMembershipScreen(
     var accessCodeError by remember { mutableStateOf<String?>(null) }
 
     val haptics = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
     val activeTier = remember(
         profile.isPremium,
         profile.subscriptionTier,
@@ -123,9 +124,12 @@ fun PremiumMembershipScreen(
     ) {
         QuotaAndLoyaltyEngine.resolveActiveTier(profile)
     }
-    val isPendingVerification = profile.premiumPurchaseState == "PENDING_VERIFICATION" ||
-        profile.premiumSubscriptionStatus == "PENDING_VERIFICATION" ||
-        billingState.hasPendingPurchase
+    val isPendingUpi = billingState is BillingUiState.PurchasePendingPayment
+    val isPendingVerification = !isPendingUpi && (
+        profile.premiumPurchaseState == "PENDING_VERIFICATION" ||
+            profile.premiumSubscriptionStatus == "PENDING_VERIFICATION" ||
+            billingState is BillingUiState.PendingBackendVerification
+        )
 
     val expiryLabel = remember(profile.premiumExpiresAtEpochMs) {
         if (profile.premiumExpiresAtEpochMs > 0L) {
@@ -135,18 +139,37 @@ fun PremiumMembershipScreen(
         }
     }
 
+    val communityLimitLabel = remember(activeTier) {
+        when (activeTier) {
+            SubscriptionTier.FREE -> "1 community"
+            SubscriptionTier.BASIC -> "Up to 2 communities"
+            SubscriptionTier.PRO, SubscriptionTier.MAX -> "Unlimited communities"
+        }
+    }
+
+    val liveStatusLabel = remember(activeTier, profile.premiumSubscriptionStatus, isPendingUpi, isPendingVerification) {
+        when {
+            isPendingUpi -> "PENDING UPI APPROVAL"
+            isPendingVerification -> "VERIFYING"
+            activeTier != SubscriptionTier.FREE -> when (profile.premiumSubscriptionStatus.uppercase()) {
+                "GRACE_PERIOD" -> "GRACE PERIOD"
+                "CANCELLED" -> "CANCELLED (ACTIVE)"
+                else -> "ACTIVE"
+            }
+            profile.premiumSubscriptionStatus.equals("ON_HOLD", ignoreCase = true) -> "ON HOLD"
+            profile.premiumSubscriptionStatus.equals("EXPIRED", ignoreCase = true) -> "EXPIRED"
+            else -> "FREE PLAN"
+        }
+    }
+
+    val basicPrice = billingState.tierPriceLabels[SubscriptionTier.BASIC] ?: SubscriptionTier.BASIC.priceDisplay
+    val proPrice = billingState.tierPriceLabels[SubscriptionTier.PRO] ?: SubscriptionTier.PRO.priceDisplay
+    val maxPrice = billingState.tierPriceLabels[SubscriptionTier.MAX] ?: SubscriptionTier.MAX.priceDisplay
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF1A120F),
-                        DarkBackground,
-                        Color(0xFF100E12)
-                    )
-                )
-            )
+            .background(cs.background)
             .testTag("premium_membership_screen"),
         contentPadding = PaddingValues(bottom = 110.dp)
     ) {
@@ -165,33 +188,33 @@ fun PremiumMembershipScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = DarkOnSurface
+                        tint = cs.onBackground
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "FameGram Premium",
-                        color = DarkOnSurface,
+                        text = "FameGram Plans",
+                        color = cs.onBackground,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp
+                        fontSize = 19.sp
                     )
                     Text(
-                        text = "1-Month Subscriptions • Basic, Pro & Max",
-                        color = DarkOnSurfaceMuted,
+                        text = "Monthly Creator Subscriptions • UPI & Google Play",
+                        color = cs.onSurfaceVariant,
                         fontSize = 11.sp
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.18f) else BrandCopper.copy(alpha = 0.18f),
+                    color = if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.16f) else cs.surfaceVariant,
                     border = BorderStroke(
                         1.dp,
-                        if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.6f) else BrandCopper.copy(alpha = 0.5f)
+                        if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.55f) else cs.outlineVariant
                     )
                 ) {
                     Text(
-                        text = if (activeTier != SubscriptionTier.FREE) "${activeTier.displayName.uppercase()} ACTIVE" else "1-MONTH PLANS",
-                        color = if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandCopperGlow,
+                        text = if (activeTier != SubscriptionTier.FREE) "${activeTier.displayName.uppercase()} ACTIVE" else "FREE",
+                        color = if (activeTier != SubscriptionTier.FREE) BrandEmerald else cs.onSurfaceVariant,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -200,61 +223,146 @@ fun PremiumMembershipScreen(
             }
         }
 
-        // Current Active Membership Banner / Pending Verification
-        if (activeTier != SubscriptionTier.FREE || isPendingVerification) {
+        // Dedicated Non-Error UPI Pending Approval Card
+        if (isPendingUpi) {
             item {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandAmber
-                    )
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("upi_pending_approval_banner"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = BrandAmber.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.65f))
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (activeTier != SubscriptionTier.FREE) Icons.Filled.Verified else Icons.Filled.Schedule,
-                                contentDescription = null,
-                                tint = if (activeTier != SubscriptionTier.FREE) BrandEmerald else BrandAmber
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = "Payment pending UPI approval",
+                                tint = BrandAmber
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (activeTier != SubscriptionTier.FREE) {
-                                    "Current Plan: FameGram ${activeTier.displayName} (${activeTier.priceDisplay})"
-                                } else {
-                                    "Subscription Pending Server Verification"
-                                },
-                                color = DarkOnSurface,
+                                text = "Awaiting UPI Mandate Confirmation",
+                                color = cs.onSurface,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
                             )
                         }
-                        val statusDetail = if (activeTier != SubscriptionTier.FREE) {
-                            buildString {
-                                append("Status: ${profile.premiumSubscriptionStatus}")
-                                if (profile.premiumSource.isNotBlank() && profile.premiumSource != "NONE") {
-                                    append(" • Source: ${profile.premiumSource}")
-                                }
-                                if (expiryLabel != null) {
-                                    append(" • Valid until $expiryLabel")
-                                }
-                            }
-                        } else {
-                            "Your Google Play monthly purchase token has been submitted securely. Entitlement unlocks once verified by the backend."
-                        }
                         Text(
-                            text = statusDetail,
-                            color = DarkOnSurfaceMuted,
-                            fontSize = 12.sp
+                            text = (billingState as? BillingUiState.PurchasePendingPayment)?.message
+                                ?: com.example.billing.PENDING_UPI_APPROVAL_MESSAGE,
+                            color = cs.onSurface,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
                         )
+                        OutlinedButton(
+                            onClick = onRestoreSubscription,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, BrandAmber),
+                            modifier = Modifier.testTag("check_upi_status_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Check payment status",
+                                tint = BrandAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Check Approval Status",
+                                color = cs.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
+                }
+            }
+        }
+
+        // Live Active Subscription Status Card (Always visible & synced via Firestore snapshot listener)
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("active_subscription_status_card"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        activeTier != SubscriptionTier.FREE -> BrandEmerald.copy(alpha = 0.65f)
+                        isPendingVerification -> BrandAmber.copy(alpha = 0.65f)
+                        else -> cs.outlineVariant
+                    }
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (activeTier != SubscriptionTier.FREE) Icons.Filled.Verified else Icons.Filled.AutoAwesome,
+                                contentDescription = "Current plan status",
+                                tint = if (activeTier != SubscriptionTier.FREE) BrandEmerald else cs.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Current Plan: FameGram ${activeTier.displayName}",
+                                color = cs.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (activeTier != SubscriptionTier.FREE) BrandEmerald.copy(alpha = 0.14f) else cs.surfaceVariant
+                        ) {
+                            Text(
+                                text = liveStatusLabel,
+                                color = if (activeTier != SubscriptionTier.FREE) BrandEmerald else cs.onSurfaceVariant,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    val statusDetail = when {
+                        isPendingVerification ->
+                            "Your Google Play purchase is being verified with our server. Entitlements unlock automatically."
+                        activeTier != SubscriptionTier.FREE -> buildString {
+                            append("Communities: $communityLimitLabel")
+                            if (expiryLabel != null) {
+                                val verb = if (profile.premiumAutoRenewing) "Renews" else "Active until"
+                                append(" • $verb $expiryLabel")
+                            }
+                            if (profile.premiumSubscriptionStatus.equals("GRACE_PERIOD", ignoreCase = true)) {
+                                append(" • Update payment method in Google Play")
+                            }
+                        }
+                        profile.premiumSubscriptionStatus.equals("ON_HOLD", ignoreCase = true) ->
+                            "Payment on hold in Google Play. Fix your payment method to restore your paid perks (your communities & profiles are safe)."
+                        else ->
+                            "Communities: $communityLimitLabel • Upgrade to Basic (2 communities) or Pro/Max (Unlimited communities)."
+                    }
+                    Text(
+                        text = statusDetail,
+                        color = cs.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
                 }
             }
         }
@@ -271,8 +379,8 @@ fun PremiumMembershipScreen(
             val cardBorder = when {
                 isCurrent -> BorderStroke(2.dp, BrandEmerald)
                 tier == SubscriptionTier.MAX -> BorderStroke(1.5.dp, PremiumGoldGradient)
-                isRecommended -> BorderStroke(1.5.dp, BrandCopper)
-                else -> BorderStroke(1.dp, Color(0xFF342E38))
+                isRecommended -> BorderStroke(1.5.dp, cs.primary)
+                else -> BorderStroke(1.dp, cs.outlineVariant)
             }
 
             Card(
@@ -280,8 +388,8 @@ fun PremiumMembershipScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("tier_card_${tier.name.lowercase()}"),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
                 border = cardBorder
             ) {
                 Column(
@@ -300,18 +408,18 @@ fun PremiumMembershipScreen(
                             ) {
                                 Text(
                                     text = "FameGram ${tier.displayName}",
-                                    color = DarkOnSurface,
-                                    fontSize = 20.sp,
+                                    color = cs.onSurface,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 if (isRecommended) {
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = BrandCopper.copy(alpha = 0.22f)
+                                        color = cs.primary.copy(alpha = 0.14f)
                                     ) {
                                         Text(
-                                            text = "POPULAR",
-                                            color = BrandCopperGlow,
+                                            text = "MOST POPULAR",
+                                            color = cs.primary,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -321,7 +429,7 @@ fun PremiumMembershipScreen(
                                 if (tier == SubscriptionTier.MAX) {
                                     Surface(
                                         shape = RoundedCornerShape(999.dp),
-                                        color = BrandGold.copy(alpha = 0.2f)
+                                        color = BrandGold.copy(alpha = 0.18f)
                                     ) {
                                         Text(
                                             text = "ULTIMATE",
@@ -335,12 +443,12 @@ fun PremiumMembershipScreen(
                             }
                             Text(
                                 text = when (tier) {
-                                    SubscriptionTier.BASIC -> "Essential upgrade for active creators"
-                                    SubscriptionTier.PRO -> "Priority AI, deeper analytics & discovery controls"
-                                    SubscriptionTier.MAX -> "Maximum creator power, highest limits & VIP perks"
+                                    SubscriptionTier.BASIC -> "Up to 2 communities & higher daily creator quotas"
+                                    SubscriptionTier.PRO -> "Unlimited communities, priority AI & pro analytics"
+                                    SubscriptionTier.MAX -> "Unlimited communities, maximum limits & VIP perks"
                                     SubscriptionTier.FREE -> ""
                                 },
-                                color = DarkOnSurfaceMuted,
+                                color = cs.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
                         }
@@ -348,41 +456,41 @@ fun PremiumMembershipScreen(
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = priceLabel,
-                                color = if (tier == SubscriptionTier.MAX) BrandGold else BrandCopperSoft,
-                                fontSize = 20.sp,
+                                color = if (tier == SubscriptionTier.MAX) BrandGold else cs.primary,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Black
                             )
                             Text(
-                                text = "1 month only",
-                                color = DarkOnSurfaceMuted,
+                                text = "monthly • cancel anytime",
+                                color = cs.onSurfaceVariant,
                                 fontSize = 10.sp
                             )
                         }
                     }
 
-                    HorizontalDivider(color = Color(0xFF26222B))
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
 
                     val highlights = when (tier) {
                         SubscriptionTier.BASIC -> listOf(
+                            "Create up to 2 Communities (vs 1 on Free)",
                             "${ent.dailyDmLimit} AI Direct Messages / 24h (up from 20)",
                             "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
                             "${ent.dailyLikesLimit} Likes & ${ent.dailyCommentsLimit} Comments / 24h",
-                            "Basic Creator Analytics + Verified Style Badge",
-                            "Standard AI priority & basic discovery controls"
+                            "Standard Creator Analytics + Verified Style Badge"
                         )
                         SubscriptionTier.PRO -> listOf(
+                            "Unlimited Communities — build as many hubs as you want",
                             "${ent.dailyDmLimit} AI Direct Messages / 24h",
                             "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
-                            "Advanced Creator Analytics + Discovery Preferences",
-                            "Priority Gemini AI Responses + Pro Badge",
-                            "Full celebrity & creator persona access"
+                            "Advanced Creator Analytics + Full Discovery Controls",
+                            "Priority Gemini AI Responses + Pro Creator Badge"
                         )
                         SubscriptionTier.MAX -> listOf(
+                            "Unlimited Communities with maximum creator priority",
                             "${ent.dailyDmLimit} AI Direct Messages / 24h (Highest Capacity)",
                             "${ent.dailyPostsLimit} Posts & ${ent.dailyStoriesLimit} Stories / 24h",
-                            "Full Pro Analytics + Top Discovery Controls & Boosts",
-                            "Fastest VIP Gemini AI Priority + Exclusive Gold Max Badge",
-                            "Priority live creator controls & maximum customization"
+                            "Full Analytics + Top Discovery Boosts & VIP Collabs",
+                            "Fastest VIP Gemini AI Priority + Exclusive Gold Max Badge"
                         )
                         SubscriptionTier.FREE -> emptyList()
                     }
@@ -395,12 +503,12 @@ fun PremiumMembershipScreen(
                             Icon(
                                 imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = if (tier == SubscriptionTier.MAX) BrandGold else BrandCopperSoft,
+                                tint = if (tier == SubscriptionTier.MAX) BrandGold else BrandEmerald,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = perk,
-                                color = DarkOnSurface,
+                                color = cs.onSurface,
                                 fontSize = 12.sp
                             )
                         }
@@ -423,7 +531,7 @@ fun PremiumMembershipScreen(
                             containerColor = when {
                                 isCurrent -> BrandEmerald
                                 tier == SubscriptionTier.MAX -> BrandGold
-                                else -> BrandCopper
+                                else -> cs.primary
                             },
                             contentColor = if (tier == SubscriptionTier.MAX && !isCurrent) Color(0xFF1A1002) else Color.White
                         )
@@ -447,7 +555,6 @@ fun PremiumMembershipScreen(
                         )
                     }
 
-                    // Phase 5: Access code option accessible from every plan card
                     TextButton(
                         onClick = { showAccessCodeDialog = true },
                         modifier = Modifier
@@ -457,13 +564,13 @@ fun PremiumMembershipScreen(
                         Icon(
                             imageVector = Icons.Filled.Key,
                             contentDescription = null,
-                            tint = DarkOnSurfaceMuted,
+                            tint = cs.onSurfaceVariant,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Have an access code?",
-                            color = DarkOnSurfaceMuted,
+                            color = cs.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -472,7 +579,7 @@ fun PremiumMembershipScreen(
             }
         }
 
-        // Restore Purchases & Billing Status
+        // Restore Purchases & Live Billing Status Feedback
         item {
             Column(
                 modifier = Modifier
@@ -482,39 +589,44 @@ fun PremiumMembershipScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val statusMsg = billingState.statusMessage
-                if (!statusMsg.isNullOrBlank()) {
+                if (!statusMsg.isNullOrBlank() && !isPendingUpi) {
                     Text(
                         text = statusMsg,
-                        color = BrandCopperGlow,
+                        color = when (billingState) {
+                            is BillingUiState.Verified -> BrandEmerald
+                            is BillingUiState.Error -> BrandCoral
+                            else -> cs.onSurfaceVariant
+                        },
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
                 }
                 OutlinedButton(
                     onClick = onRestoreSubscription,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, Color(0xFF3E3845)),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, cs.outline),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(48.dp)
                         .testTag("restore_purchase_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Restore purchases",
-                        tint = DarkOnSurface,
+                        contentDescription = "Restore Purchases",
+                        tint = cs.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Restore & Resync Purchases",
-                        color = DarkOnSurface,
+                        text = "Restore Purchases",
+                        color = cs.onSurface,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
-        // Phase 7: Full Free | Basic | Pro | Max Entitlement Comparison Table
+        // Full Free | Basic | Pro | Max Entitlement Comparison Table (with live localized prices & Community limits)
         item {
             val freeE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.FREE)
             val basicE = QuotaAndLoyaltyEngine.entitlementsFor(SubscriptionTier.BASIC)
@@ -526,13 +638,13 @@ fun PremiumMembershipScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                border = BorderStroke(1.dp, Color(0xFF2B2730))
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = BorderStroke(1.dp, cs.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = "Compare Monthly Plans",
-                        color = DarkOnSurface,
+                        color = cs.onSurface,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
@@ -545,29 +657,35 @@ fun PremiumMembershipScreen(
                         c4 = "Max",
                         isHeader = true
                     )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFF28242D))
-                    ComparisonRow("Price / mo", "₹0", "₹599", "₹999", "₹1,999")
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = cs.outlineVariant.copy(alpha = 0.6f))
+                    ComparisonRow(
+                        "Price / mo",
+                        "₹0",
+                        basicPrice.substringBefore("/").trim(),
+                        proPrice.substringBefore("/").trim(),
+                        maxPrice.substringBefore("/").trim()
+                    )
+                    ComparisonRow("Communities", "1", "2", "Unlimited", "Unlimited")
                     ComparisonRow("AI Chats/24h", "${freeE.dailyDmLimit}", "${basicE.dailyDmLimit}", "${proE.dailyDmLimit}", "${maxE.dailyDmLimit}")
                     ComparisonRow("Posts/24h", "${freeE.dailyPostsLimit}", "${basicE.dailyPostsLimit}", "${proE.dailyPostsLimit}", "${maxE.dailyPostsLimit}")
                     ComparisonRow("Stories/24h", "${freeE.dailyStoriesLimit}", "${basicE.dailyStoriesLimit}", "${proE.dailyStoriesLimit}", "${maxE.dailyStoriesLimit}")
                     ComparisonRow("Likes/24h", "${freeE.dailyLikesLimit}", "${basicE.dailyLikesLimit}", "${proE.dailyLikesLimit}", "${maxE.dailyLikesLimit}")
                     ComparisonRow("Comments/24h", "${freeE.dailyCommentsLimit}", "${basicE.dailyCommentsLimit}", "${proE.dailyCommentsLimit}", "${maxE.dailyCommentsLimit}")
                     ComparisonRow("Analytics", "Core", "Basic+", "Pro", "Max")
-                    ComparisonRow("Discovery", "Basic", "Basic", "Full", "Full+")
                     ComparisonRow("AI Priority", "Std", "Std+", "Fast", "VIP")
                 }
             }
         }
 
-        // Subscription Transparency Notice (strictly noting Sandbox is separate)
+        // Subscription Transparency Notice (strictly noting Sandbox is separate & UPI AutoPay support)
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant),
-                border = BorderStroke(1.dp, Color(0xFF2D2933))
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+                border = BorderStroke(1.dp, cs.outlineVariant)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -576,21 +694,21 @@ fun PremiumMembershipScreen(
                     Icon(
                         imageVector = Icons.Filled.Shield,
                         contentDescription = "Subscription security",
-                        tint = BrandCopperSoft,
+                        tint = cs.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Monthly Billing & Fair-Play Transparency",
-                            color = DarkOnSurface,
+                            text = "Google Play Billing & UPI Transparency",
+                            color = cs.onSurface,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Basic (₹599/month), Pro (₹999/month), and Max (₹1,999/month) are 1-month recurring Google Play subscriptions verified server-side. Cancel anytime via Google Play Store > Subscriptions. Sandbox Mode is a separate add-on managed only inside Settings.",
-                            color = DarkOnSurfaceMuted,
+                            text = "Basic ($basicPrice), Pro ($proPrice), and Max ($maxPrice) are monthly Google Play subscriptions verified server-side. UPI AutoPay and prepaid approvals unlock automatically once confirmed. Cancel anytime in Google Play Store > Subscriptions. Sandbox Mode is a separate add-on in Settings.",
+                            color = cs.onSurfaceVariant,
                             fontSize = 11.sp,
                             lineHeight = 16.sp
                         )
@@ -608,11 +726,11 @@ fun PremiumMembershipScreen(
                 horizontalArrangement = Arrangement.Center
             ) {
                 TextButton(onClick = { showTermsDialog = true }) {
-                    Text("Terms of Service", color = DarkOnSurfaceMuted, fontSize = 12.sp)
+                    Text("Terms of Service", color = cs.onSurfaceVariant, fontSize = 12.sp)
                 }
-                Text("•", color = DarkOnSurfaceMuted, modifier = Modifier.padding(top = 12.dp))
+                Text("•", color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
                 TextButton(onClick = { showPrivacyDialog = true }) {
-                    Text("Privacy Policy", color = DarkOnSurfaceMuted, fontSize = 12.sp)
+                    Text("Privacy Policy", color = cs.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
         }
@@ -730,6 +848,7 @@ private fun ComparisonRow(
     c4: String,
     isHeader: Boolean = false
 ) {
+    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -738,14 +857,14 @@ private fun ComparisonRow(
     ) {
         Text(
             text = label,
-            color = if (isHeader) DarkOnSurfaceMuted else DarkOnSurface,
+            color = if (isHeader) cs.onSurfaceVariant else cs.onSurface,
             fontSize = 11.sp,
             fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.weight(1.35f)
         )
         Text(
             text = c1,
-            color = DarkOnSurfaceMuted,
+            color = cs.onSurfaceVariant,
             fontSize = 11.sp,
             fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
@@ -753,7 +872,7 @@ private fun ComparisonRow(
         )
         Text(
             text = c2,
-            color = if (isHeader) BrandCopperSoft else DarkOnSurface,
+            color = if (isHeader) cs.primary else cs.onSurface,
             fontSize = 11.sp,
             fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
@@ -761,7 +880,7 @@ private fun ComparisonRow(
         )
         Text(
             text = c3,
-            color = if (isHeader) BrandCopper else BrandCopperSoft,
+            color = cs.primary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,

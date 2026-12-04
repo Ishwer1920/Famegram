@@ -122,6 +122,19 @@ fun ExoReelPlayer(
     onWatchTimeSample: (watchedSeconds: Long, completionPct: Long) -> Unit = { _, _ -> },
     onAudioTrackAvailabilityChanged: (hasAudioTrack: Boolean) -> Unit = {}
 ) {
+    // Phase 2 Performance Engine: NEVER allocate hardware MediaCodec/ExoPlayer instances
+    // for off-screen or inactive feed/reel items. Render lightweight cached thumbnail instead.
+    if (!isActive) {
+        Box(modifier = modifier.background(Color.Black)) {
+            MediaArtwork(
+                mediaKey = thumbnailMediaKey,
+                contentDescription = "Video thumbnail preview",
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -131,6 +144,7 @@ fun ExoReelPlayer(
     var retryNonce by remember { mutableIntStateOf(0) }
     var watchedAccumulatedMs by remember(videoUrl) { mutableLongStateOf(0L) }
     var reportedWatchSample by remember(videoUrl) { mutableStateOf(false) }
+    val playerInitStartMs = remember(videoUrl, retryNonce) { android.os.SystemClock.elapsedRealtime() }
 
     val exoPlayer = remember(videoUrl, retryNonce) {
         val mediaAudioAttrs = AudioAttributes.Builder()
@@ -171,6 +185,10 @@ fun ExoReelPlayer(
             }
 
             override fun onRenderedFirstFrame() {
+                if (!hasRenderedFirstFrame) {
+                    val elapsedMs = (android.os.SystemClock.elapsedRealtime() - playerInitStartMs).coerceAtLeast(0L)
+                    com.example.core.PerformanceMonitor.recordVideoStartup(elapsedMs)
+                }
                 hasRenderedFirstFrame = true
                 isBuffering = false
             }

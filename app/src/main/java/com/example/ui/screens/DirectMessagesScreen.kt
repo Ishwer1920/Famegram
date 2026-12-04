@@ -169,7 +169,8 @@ fun DirectMessagesInboxScreen(
     pendingSponsorships: List<BrandSponsorship> = emptyList(),
     onAcceptCollab: (CollaborationInvite) -> Unit = {},
     onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
-    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {}
+    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {},
+    embeddedInFeed: Boolean = false
 ) {
     var roleFilter by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
@@ -226,50 +227,101 @@ fun DirectMessagesInboxScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Chats", fontWeight = FontWeight.Black, fontSize = 22.sp) },
-            navigationIcon = {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("dm_inbox_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        if (!embeddedInFeed) {
+            TopAppBar(
+                title = { Text("Chats", fontWeight = FontWeight.Black, fontSize = 22.sp) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("dm_inbox_back")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (dmQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (dmQuota.remaining == 0) ChatSentCoral else BrandAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clickable(onClick = onOpenPremium)
+                    ) {
+                        Text(
+                            text = if (dmQuota.isUnlimited) "VIP ∞" else "${dmQuota.remaining}/${dmQuota.limit} DMs",
+                            color = if (dmQuota.isUnlimited) BrandGold else if (dmQuota.remaining == 0) ChatSentCoral else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenCallHistory,
+                        modifier = Modifier.testTag("dm_call_history_button")
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = "Call history")
+                    }
+                    IconButton(
+                        onClick = { showCreateGroupSheet = true },
+                        modifier = Modifier.testTag("dm_create_group_button")
+                    ) {
+                        Icon(Icons.Default.GroupAdd, contentDescription = "Create group chat", tint = BrandAmber)
+                    }
+                    IconButton(
+                        onClick = { showNewMessageSheet = true },
+                        modifier = Modifier.testTag("dm_new_message_button")
+                    ) {
+                        Icon(Icons.Default.AddComment, contentDescription = "New message", tint = ChatSentCoral)
+                    }
                 }
-            },
-            actions = {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (dmQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, if (dmQuota.remaining == 0) ChatSentCoral else BrandAmber.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .clickable(onClick = onOpenPremium)
-                ) {
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
                     Text(
-                        text = if (dmQuota.isUnlimited) "VIP ∞" else "${dmQuota.remaining}/${dmQuota.limit} DMs",
-                        color = if (dmQuota.isUnlimited) BrandGold else if (dmQuota.remaining == 0) ChatSentCoral else MaterialTheme.colorScheme.onSurface,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        text = "Messages",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "${threads.size} active conversations • AI & creator chats",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(
-                    onClick = onOpenCallHistory,
-                    modifier = Modifier.testTag("dm_call_history_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(Icons.Default.History, contentDescription = "Call history")
-                }
-                IconButton(
-                    onClick = { showCreateGroupSheet = true },
-                    modifier = Modifier.testTag("dm_create_group_button")
-                ) {
-                    Icon(Icons.Default.GroupAdd, contentDescription = "Create group chat", tint = BrandAmber)
-                }
-                IconButton(
-                    onClick = { showNewMessageSheet = true },
-                    modifier = Modifier.testTag("dm_new_message_button")
-                ) {
-                    Icon(Icons.Default.AddComment, contentDescription = "New message", tint = ChatSentCoral)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (dmQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (dmQuota.remaining == 0) ChatSentCoral else BrandAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier.clickable(onClick = onOpenPremium)
+                    ) {
+                        Text(
+                            text = if (dmQuota.isUnlimited) "VIP ∞" else "${dmQuota.remaining}/${dmQuota.limit}",
+                            color = if (dmQuota.isUnlimited) BrandGold else if (dmQuota.remaining == 0) ChatSentCoral else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenCallHistory, modifier = Modifier.testTag("dm_call_history_button")) {
+                        Icon(Icons.Default.History, contentDescription = "Call history")
+                    }
+                    IconButton(onClick = { showCreateGroupSheet = true }, modifier = Modifier.testTag("dm_create_group_button")) {
+                        Icon(Icons.Default.GroupAdd, contentDescription = "Create group chat", tint = BrandAmber)
+                    }
+                    IconButton(onClick = { showNewMessageSheet = true }, modifier = Modifier.testTag("dm_new_message_button")) {
+                        Icon(Icons.Default.AddComment, contentDescription = "New message", tint = ChatSentCoral)
+                    }
                 }
             }
-        )
+        }
 
         OutlinedTextField(
             value = searchQuery,
@@ -316,7 +368,7 @@ fun DirectMessagesInboxScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = if (embeddedInFeed) 108.dp else 96.dp)
         ) {
             val openCollabs = pendingCollabs.filter { it.status == "INVITED" }
             val openDeals = pendingSponsorships.filter { it.status == "OFFERED" }

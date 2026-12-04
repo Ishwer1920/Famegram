@@ -1,7 +1,10 @@
 package com.example.engine
 
 import com.example.model.AdminAccessAttemptState
+import com.example.model.AdminPermission
+import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
+import com.example.model.AdminTeamMember
 import com.example.model.AppFeatureKey
 import com.example.model.FeatureAvailabilityState
 import com.example.model.GlobalAdminConfig
@@ -9,7 +12,14 @@ import java.security.MessageDigest
 import kotlin.math.abs
 
 sealed interface AdminVerificationOutcome {
-    data class Approved(val sessionExpiresAtEpochMs: Long) : AdminVerificationOutcome
+    data class Approved(
+        val sessionExpiresAtEpochMs: Long,
+        val resolvedRole: String = "CEO",
+        val resolvedPermissions: Set<String> = AdminPermission.ALL_KEYS,
+        val isFounderCeo: Boolean = true,
+        val acceptedInvitation: Boolean = false
+    ) : AdminVerificationOutcome
+
     data class RateLimited(val remainingSeconds: Long, val message: String) : AdminVerificationOutcome
     data class Denied(val message: String, val remainingAttempts: Int) : AdminVerificationOutcome
 }
@@ -22,23 +32,28 @@ data class FeatureAccessResolution(
 )
 
 /**
- * Pure zero-trust security, rate-limiting, session TTL, and feature-rollout evaluator (Phase 3).
+ * Pure zero-trust admin authentication, RBAC permission resolution, rate-limiting,
+ * session TTL, and feature-rollout evaluator (Phases 4 & 5).
  *
  * Security design:
  * - Never stores any plaintext admin passcode in the APK.
- * - Uses salted SHA-256 verification backed by server/Firestore `/adminConfig/security`
- *   AND strict allowlisted admin identity enforced in `firestore.rules` and Cloud Functions.
- * - Enforces exponential/fixed failed-attempt lockout and automatic session expiry.
+ * - Uses salted SHA-256 verification backed by server `/adminConfig/security`
+ *   AND strict server-verified identity enforced in `firestore.rules` & Cloud Functions.
+ * - Supports BOTH Founder CEO (`ishwer1920@gmail.com`) AND backend-verified `/adminTeam/{uid}`
+ *   teammates (CEO, SUPER_ADMIN, ADMIN, MODERATOR, SUPPORT, CUSTOM).
+ * - Protects CEO role against unauthorized promotion or modification.
+ * - Enforces failed-attempt lockout and automatic 30-minute session expiry.
  */
 object AdminSecurityEngine {
 
+    const val FOUNDER_CEO_EMAIL = "ishwer1920@gmail.com"
     const val MAX_FAILED_ATTEMPTS = 5L
     const val LOCKOUT_DURATION_MS = 15L * 60L * 1000L // 15 minutes
     const val SESSION_TTL_MS = 30L * 60L * 1000L // 30 minutes
     const val DEFAULT_DIGEST_SALT = "fg_admin_v2_salt_2026"
 
     // Default salted SHA-256 digest used ONLY when server `/adminConfig/security` has not yet been seeded;
-    // backend `firestore.rules` still strictly enforces the allowlisted admin email identity.
+    // backend `firestore.rules` still strictly enforces Founder CEO / active `/adminTeam/{uid}` identity.
     // Plaintext passphrase is NEVER present anywhere in the APK.
     const val FALLBACK_VERIFIER_DIGEST = "a704f8c12df007e58e0656a2aa031634b9bb9c373d1e6af32d6642e7ab0f70dc"
 
@@ -47,6 +62,8 @@ object AdminSecurityEngine {
             .digest(input.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
+
+    fun normalizeEmail(email: String?): String = email?.trim()?.lowercase().orEmpty()
 
     fun computeSaltedDigest(rawPasscode: String, salt: String = DEFAULT_DIGEST_SALT): String {
         val normalized = rawPasscode.trim().lowercase()
@@ -62,9 +79,59 @@ object AdminSecurityEngine {
         return diff == 0
     }
 
-    fun isAllowlistedAdminEmail(email: String?): Boolean {
-        val clean = email?.trim()?.lowercase().orEmpty()
-        return clean == "ishwer1920@gmail.com"
+    fun isAllowlistedAdminEmail(email: String?): Boolean =
+        normalizeEmail(email) == FOUNDER_CEO_EMAIL
+
+    /**
+     * Checks whether a teammate assignment belongs to the authenticated user (UID + normalized email)
+     * and is eligible for admin access (`ACTIVE` or pending `INVITED` awaiting acceptance).
+     */
+    fun isTeamMemberEligible(
+        member: AdminTeamMember?,
+        uid: String,
+        email: String?
+    ): Boolean {
+        if (member == null || uid.isBlank()) return false
+        val cleanEmail = normalizeEmail(email)
+        val memberEmail = normalizeEmail(member.email)
+        if (cleanEmail.isEmpty() || cleanEmail != memberEmail) return false
+        if (member.uid.isNotBlank() && member.uid != uid) return false
+        val st = member.status.trim().uppercase()
+        return when (st) {
+            "ACTIVE" -> member.active
+            "INVITED" -> member.active
+            else -> false // SUSPENDED, REVOKED, etc.
+        }
+    }
+
+    /**
+     * Resolves whether an actor is allowed to assign or modify a target role.
+     * Hard-blocks non-Founder admins from granting or mutating CEO access.
+     */
+    fun canAssignOrModifyRole(
+        actorSession: AdminSession?,
+        targetRole: AdminRolePreset,
+        existingTargetRole: AdminRolePreset? = null
+    ): Boolean {
+        if (actorSession == null || !actorSession.isValidAt()) return false
+        val actorIsFounder = actorSession.isFounderCeo || isAllowlistedAdminEmail(actorSession.adminEmail)
+        if (targetRole == AdminRolePreset.CEO || existingTargetRole == AdminRolePreset.CEO) {
+            return actorIsFounder
+        }
+        return actorSession.hasPermission(AdminPermission.TEAM_ASSIGN_PERMS) ||
+            actorSession.hasPermission(AdminPermission.TEAM_INVITE)
+    }
+
+    fun resolveEffectivePermissions(
+        isFounderCeo: Boolean,
+        teamMember: AdminTeamMember?
+    ): Set<String> {
+        if (isFounderCeo) return AdminPermission.ALL_KEYS
+        if (teamMember == null) return emptySet()
+        val preset = AdminRolePreset.fromId(teamMember.rolePreset.ifBlank { teamMember.roleId })
+        if (preset == AdminRolePreset.CEO) return AdminPermission.ALL_KEYS
+        val expanded = AdminPermission.expandLegacyPermissions(teamMember.permissions)
+        return if (expanded.isNotEmpty()) expanded else preset.defaultPermissions
     }
 
     fun evaluateAttempt(
@@ -73,7 +140,9 @@ object AdminSecurityEngine {
         attemptState: AdminAccessAttemptState,
         expectedDigest: String,
         salt: String = DEFAULT_DIGEST_SALT,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        uid: String = "",
+        teamMember: AdminTeamMember? = null
     ): AdminVerificationOutcome {
         if (attemptState.lockedUntilEpochMs > nowMs) {
             val remSec = ((attemptState.lockedUntilEpochMs - nowMs + 999L) / 1000L).coerceAtLeast(1L)
@@ -82,24 +151,55 @@ object AdminSecurityEngine {
                 message = "Too many failed admin attempts. Try again in ${formatLockoutTime(remSec)}."
             )
         }
-        if (!isAllowlistedAdminEmail(email)) {
-            val nextFails = attemptState.failedAttempts + 1L
-            val remaining = (MAX_FAILED_ATTEMPTS - nextFails).coerceAtLeast(0L).toInt()
-            return AdminVerificationOutcome.Denied(
-                message = "Admin access denied. This Google account is not authorized as a FameGram administrator.",
-                remainingAttempts = remaining
-            )
+
+        val isFounder = isAllowlistedAdminEmail(email)
+        val memberStatus = teamMember?.status?.trim()?.uppercase().orEmpty()
+        if (!isFounder) {
+            if (teamMember != null && (memberStatus == "REVOKED" || !teamMember.active)) {
+                return AdminVerificationOutcome.Denied(
+                    message = "Your administrator access has been revoked. Contact the FameGram CEO.",
+                    remainingAttempts = 0
+                )
+            }
+            if (teamMember != null && memberStatus == "SUSPENDED") {
+                return AdminVerificationOutcome.Denied(
+                    message = "Your administrator access is currently suspended.",
+                    remainingAttempts = 0
+                )
+            }
+            if (!isTeamMemberEligible(teamMember, uid, email)) {
+                val nextFails = attemptState.failedAttempts + 1L
+                val remaining = (MAX_FAILED_ATTEMPTS - nextFails).coerceAtLeast(0L).toInt()
+                return AdminVerificationOutcome.Denied(
+                    message = "You don't have permission to access this section.",
+                    remainingAttempts = remaining
+                )
+            }
         }
+
         val cleanInput = rawPasscode.trim()
         if (cleanInput.isEmpty()) {
             return AdminVerificationOutcome.Denied(
-                message = "Enter your administrator access credential.",
+                message = "Enter your administrator access code.",
                 remainingAttempts = (MAX_FAILED_ATTEMPTS - attemptState.failedAttempts).coerceAtLeast(0L).toInt()
             )
         }
+
         val actualDigest = computeSaltedDigest(cleanInput, salt)
         return if (constantTimeEquals(actualDigest, expectedDigest.trim().lowercase())) {
-            AdminVerificationOutcome.Approved(sessionExpiresAtEpochMs = nowMs + SESSION_TTL_MS)
+            val resolvedRole = if (isFounder) {
+                AdminRolePreset.CEO.id
+            } else {
+                AdminRolePreset.fromId(teamMember?.rolePreset?.ifBlank { teamMember.roleId }).id
+            }
+            val resolvedPerms = resolveEffectivePermissions(isFounder, teamMember)
+            AdminVerificationOutcome.Approved(
+                sessionExpiresAtEpochMs = nowMs + SESSION_TTL_MS,
+                resolvedRole = resolvedRole,
+                resolvedPermissions = resolvedPerms,
+                isFounderCeo = isFounder,
+                acceptedInvitation = !isFounder && memberStatus == "INVITED"
+            )
         } else {
             val nextFails = attemptState.failedAttempts + 1L
             if (nextFails >= MAX_FAILED_ATTEMPTS) {
@@ -110,7 +210,7 @@ object AdminSecurityEngine {
             } else {
                 val remaining = (MAX_FAILED_ATTEMPTS - nextFails).toInt()
                 AdminVerificationOutcome.Denied(
-                    message = "Invalid administrator credential. $remaining attempt(s) remaining.",
+                    message = "Invalid administrator access code. $remaining attempt(s) remaining.",
                     remainingAttempts = remaining
                 )
             }
@@ -133,15 +233,26 @@ object AdminSecurityEngine {
         )
     }
 
-    fun isSessionActive(session: AdminSession?, nowMs: Long = System.currentTimeMillis()): Boolean {
+    /**
+     * Checks whether an [AdminSession] is valid and active at [nowMs].
+     * Works for Founder CEO AND verified active teammates (and honors live revocation via [teamMember]).
+     */
+    fun isSessionActive(
+        session: AdminSession?,
+        nowMs: Long = System.currentTimeMillis(),
+        teamMember: AdminTeamMember? = null
+    ): Boolean {
         if (session == null) return false
-        return session.active && session.expiresAtEpochMs > nowMs && isAllowlistedAdminEmail(session.adminEmail)
+        if (!session.active || session.expiresAtEpochMs <= nowMs) return false
+        if (isAllowlistedAdminEmail(session.adminEmail)) return true
+        // For non-founder teammates, verify the live team record isn't revoked/suspended when supplied
+        if (teamMember != null) {
+            return teamMember.active && teamMember.status.equals("ACTIVE", ignoreCase = true)
+        }
+        return session.uid.isNotBlank() && session.adminEmail.isNotBlank() &&
+            session.role.uppercase() in setOf("CEO", "SUPER_ADMIN", "ADMIN", "TEAM_ADMIN", "MODERATOR", "SUPPORT", "CUSTOM")
     }
 
-    /**
-     * Resolves whether a given user can access a feature based on live remote [GlobalAdminConfig]
-     * including rollout percentage bucketing and maintenance/construction notices.
-     */
     fun resolveFeatureAccess(
         config: GlobalAdminConfig,
         feature: AppFeatureKey,

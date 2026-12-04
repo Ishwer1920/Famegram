@@ -141,6 +141,12 @@ fun SettingsAndSandboxScreen(
     onSignOut: () -> Unit,
     onDeleteActiveProfileOnly: () -> Unit = {},
     onDeleteAccount: () -> Unit = {},
+    accountDeletionState: com.example.model.AccountDeletionUiState = com.example.model.AccountDeletionUiState(),
+    onCreatePreDeletionBackup: (onResult: (Boolean) -> Unit) -> Unit = { it(false) },
+    onConfirmAccountDeletion: (backupCreated: Boolean) -> Unit = { onDeleteAccount() },
+    onDismissAccountDeletionError: () -> Unit = {},
+    pendingAdminInvitation: com.example.model.AdminTeamMember? = null,
+    onAcceptAdminInvitation: () -> Unit = {},
     lastBackupEpochMs: Long = 0L,
     onBackupNow: () -> Unit = {},
     onImportBackupFile: () -> Unit = {},
@@ -168,7 +174,10 @@ fun SettingsAndSandboxScreen(
     var showGuidelinesDialog by remember { mutableStateOf(false) }
     var showPrivacyTermsDialog by remember { mutableStateOf(false) }
     var showSurrenderWarningStep1 by remember { mutableStateOf(false) }
-    var showSurrenderConfirmStep2 by remember { mutableStateOf(false) }
+    var showBackupChoiceStep2 by remember { mutableStateOf(false) }
+    var showSurrenderConfirmStep3 by remember { mutableStateOf(false) }
+    var preDeletionBackupCompleted by remember { mutableStateOf(false) }
+    var isCreatingPreDeletionBackup by remember { mutableStateOf(false) }
     var showAdminAccessDialog by remember { mutableStateOf(false) }
     var adminCredentialInput by remember { mutableStateOf("") }
     var adminError by remember { mutableStateOf<String?>(null) }
@@ -200,6 +209,47 @@ fun SettingsAndSandboxScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (pendingAdminInvitation != null) {
+                item(key = "pending_admin_invitation") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = BrandEmerald.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_admin_invitation_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = BrandEmerald)
+                                Text(
+                                    text = "Admin Invitation Pending",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "You have been invited as ${pendingAdminInvitation.customRoleName.ifBlank { pendingAdminInvitation.rolePreset }} by ${pendingAdminInvitation.invitedByEmail.ifBlank { "FameGram Admin" }}.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Button(
+                                onClick = onAcceptAdminInvitation,
+                                enabled = !isAdminBusy,
+                                modifier = Modifier.testTag("accept_admin_invitation_btn")
+                            ) {
+                                Text("Accept Admin Role")
+                            }
+                        }
+                    }
+                }
+            }
+
             // FameGram Premium Banner
             item(key = "premium_banner") {
                 Box(
@@ -1300,12 +1350,13 @@ fun SettingsAndSandboxScreen(
                 Button(
                     onClick = {
                         showSurrenderWarningStep1 = false
-                        showSurrenderConfirmStep2 = true
+                        preDeletionBackupCompleted = false
+                        showBackupChoiceStep2 = true
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
                     modifier = Modifier.testTag("surrender_step1_continue")
                 ) {
-                    Text("Delete Entire Account", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Continue", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1319,9 +1370,101 @@ fun SettingsAndSandboxScreen(
         )
     }
 
-    if (showSurrenderConfirmStep2) {
+    // Step 2: Optional Backup Choice before Permanent Account Deletion
+    if (showBackupChoiceStep2) {
         AlertDialog(
-            onDismissRequest = { showSurrenderConfirmStep2 = false },
+            onDismissRequest = { if (!isCreatingPreDeletionBackup) showBackupChoiceStep2 = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = BrandAmber,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Back Up Your Data First?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Before permanently deleting your account, you can save an offline backup copy of your profiles, posts, stories, and communities to your device."
+                    )
+                    if (isCreatingPreDeletionBackup) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Creating your backup...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (preDeletionBackupCompleted) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BrandEmerald.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Backup saved safely (${accountDeletionState.backupFilePath.orEmpty().ifBlank { "Documents/FameGram" }}). You can now proceed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandEmerald,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            isCreatingPreDeletionBackup = true
+                            onCreatePreDeletionBackup { ok ->
+                                isCreatingPreDeletionBackup = false
+                                preDeletionBackupCompleted = ok
+                                if (ok) {
+                                    showBackupChoiceStep2 = false
+                                    showSurrenderConfirmStep3 = true
+                                }
+                            }
+                        },
+                        enabled = !isCreatingPreDeletionBackup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_backup_first_btn")
+                    ) {
+                        Text("Create a backup first", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            preDeletionBackupCompleted = false
+                            showBackupChoiceStep2 = false
+                            showSurrenderConfirmStep3 = true
+                        },
+                        enabled = !isCreatingPreDeletionBackup,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_continue_without_backup_btn")
+                    ) {
+                        Text("Continue without backup")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showBackupChoiceStep2 = false },
+                    enabled = !isCreatingPreDeletionBackup
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Step 3: Exact Final Confirmation Dialog
+    if (showSurrenderConfirmStep3) {
+        AlertDialog(
+            onDismissRequest = { showSurrenderConfirmStep3 = false },
             icon = {
                 Icon(
                     imageVector = Icons.Default.Flag,
@@ -1332,34 +1475,106 @@ fun SettingsAndSandboxScreen(
             },
             title = {
                 Text(
-                    text = "Final Confirmation & Re-Auth",
+                    text = "Are you sure you want to permanently delete this account?",
                     color = BrandCoral,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
-                Text(
-                    text = "You will be asked to confirm your Google Sign-In before permanent deletion. Your entire FameGram account will be erased and the app will restart from 0."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "This action permanently erases your FameGram profiles, posts, reels, stories, messages, and notifications. Google Play subscriptions must be cancelled separately in Google Play Store."
+                    )
+                    if (preDeletionBackupCompleted) {
+                        Text(
+                            text = "Backup created: ${accountDeletionState.backupFilePath.orEmpty().ifBlank { "Documents/FameGram" }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BrandEmerald
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showSurrenderConfirmStep2 = false
-                        onDeleteAccount()
+                        showSurrenderConfirmStep3 = false
+                        onConfirmAccountDeletion(preDeletionBackupCompleted)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
                     modifier = Modifier.testTag("surrender_step2_confirm")
                 ) {
-                    Text("Verify & Delete Forever", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Yes, Delete Account", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showSurrenderConfirmStep2 = false },
+                    onClick = { showSurrenderConfirmStep3 = false },
                     modifier = Modifier.testTag("surrender_step2_cancel")
                 ) {
-                    Text("Keep My Account")
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Live Account Deletion Progress & Retry Dialog
+    if (accountDeletionState.isInProgress || accountDeletionState.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+        AlertDialog(
+            onDismissRequest = {
+                if (accountDeletionState.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+                    onDismissAccountDeletionError()
+                }
+            },
+            title = {
+                Text(
+                    text = if (accountDeletionState.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+                        "Deletion Needs Retry"
+                    } else {
+                        "Deleting Account"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (accountDeletionState.isInProgress) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Text(
+                                text = accountDeletionState.statusMessage.ifBlank {
+                                    "Your account deletion is being processed."
+                                }
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = accountDeletionState.lastError.orEmpty().ifBlank {
+                                "Connection problem. Please try again."
+                            },
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (accountDeletionState.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+                    Button(
+                        onClick = { onConfirmAccountDeletion(accountDeletionState.backupRequested) },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                        modifier = Modifier.testTag("account_deletion_retry_btn")
+                    ) {
+                        Text("Retry Deletion", color = Color.White)
+                    }
+                }
+            },
+            dismissButton = {
+                if (accountDeletionState.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+                    TextButton(onClick = onDismissAccountDeletionError) {
+                        Text("Close")
+                    }
                 }
             }
         )

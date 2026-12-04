@@ -16,9 +16,11 @@ import com.example.engine.AccessCodeGrant
 import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
 import com.example.engine.CollaboratorAccessEngine
+import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.DemoCommunityAccounts
 import com.example.engine.FollowerSimulationEngine
 import com.example.engine.MediaLibraryCatalog
+import com.example.engine.MediaValidationEngine
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.ModerationEngine
 import com.example.engine.ProfileIsolationEngine
@@ -105,6 +107,13 @@ data class AiChatUiState(
     val moderationWarningBanner: String? = null
 )
 
+sealed interface PostPublishState {
+    data object Idle : PostPublishState
+    data class Publishing(val stage: String = "Publishing...") : PostPublishState
+    data class Success(val postId: String, val nonce: Long) : PostPublishState
+    data class Error(val message: String, val nonce: Long) : PostPublishState
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class GameViewModel(
     private val repository: GameRepository,
@@ -144,11 +153,23 @@ class GameViewModel(
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
 
+    private val _postPublishState = MutableStateFlow<PostPublishState>(PostPublishState.Idle)
+    val postPublishState: StateFlow<PostPublishState> = _postPublishState.asStateFlow()
+
+    private var lastPublishedPostNonce: Long = 0L
+
+    fun resetPostPublishState() {
+        _postPublishState.value = PostPublishState.Idle
+    }
+
     private val _quotaLimitPrompt = MutableStateFlow<QuotaStatus?>(null)
     val quotaLimitPrompt: StateFlow<QuotaStatus?> = _quotaLimitPrompt.asStateFlow()
 
     private val _isDeletingAccount = MutableStateFlow(false)
     val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
+
+    private val _accountDeletionState = MutableStateFlow(com.example.model.AccountDeletionUiState())
+    val accountDeletionState: StateFlow<com.example.model.AccountDeletionUiState> = _accountDeletionState.asStateFlow()
 
     // Per-contact duplicate guard and active streaming coroutine handles
     private val lastDmSendByContact = mutableMapOf<String, Pair<String, Long>>()
@@ -219,10 +240,37 @@ class GameViewModel(
 
     private val activeProfileIdFlow: StateFlow<String> = profileState
         .map { state ->
-            ProfileIsolationEngine.normalizeProfileId((state as? UiState.Success)?.data?.activeProfileId)
+            val resolved = ProfileIsolationEngine.normalizeProfileId((state as? UiState.Success)?.data?.activeProfileId)
+            repository.activeProfileIdHint = resolved
+            resolved
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+
+    private var lastObservedPaidTier: SubscriptionTier? = null
+    private var lastObservedSandboxActive: Boolean? = null
+
+    init {
+        viewModelScope.launch {
+            profileState.collect { state ->
+                val profile = (state as? UiState.Success)?.data ?: return@collect
+                val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
+                val sandboxActive = QuotaAndLoyaltyEngine.hasActiveSandboxEntitlement(profile)
+                val prevTier = lastObservedPaidTier
+                val prevSandbox = lastObservedSandboxActive
+                if (prevTier != null && activeTier != SubscriptionTier.FREE && activeTier.ordinal > prevTier.ordinal) {
+                    _premiumUnlockedEvent.value = true
+                    _snackbarEvents.tryEmit("FameGram ${activeTier.displayName} is now active on your account!")
+                }
+                if (prevSandbox == false && sandboxActive) {
+                    _sandboxUnlockedEvent.value = true
+                    _snackbarEvents.tryEmit("FameGram Sandbox Monthly is now active!")
+                }
+                lastObservedPaidTier = activeTier
+                lastObservedSandboxActive = sandboxActive
+            }
+        }
+    }
 
     val posts: StateFlow<List<CreatorPost>> = combine(
         repository.observePosts(currentUserId)
@@ -253,14 +301,21 @@ class GameViewModel(
             .catch { emit(AiWorldCatalog.SEEDED_CHARACTERS) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AiWorldCatalog.SEEDED_CHARACTERS)
 
-    val userAiCharacterStates: StateFlow<Map<String, UserAiCharacterState>> =
-        (aiWorldRepository?.observeUserAiStates(currentUserId) ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
-            .catch { emit(emptyMap()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+    val userAiCharacterStates: StateFlow<Map<String, UserAiCharacterState>> = activeProfileIdFlow
+        .flatMapLatest { activePid ->
+            (aiWorldRepository?.observeUserAiStates(currentUserId, activePid)
+                ?: kotlinx.coroutines.flow.flowOf(emptyMap()))
+                .catch { emit(emptyMap()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
 
-    val chatThreads: StateFlow<List<ChatThread>> = repository.observeChats(currentUserId)
-        .catch { error -> handleStreamError("chats", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val chatThreads: StateFlow<List<ChatThread>> = combine(
+        repository.observeChats(currentUserId)
+            .catch { error -> handleStreamError("chats", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val activeMessages: StateFlow<List<ChatMessage>> = _activeContactId
         .flatMapLatest { contactId ->
@@ -273,13 +328,21 @@ class GameViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val sponsorships: StateFlow<List<BrandSponsorship>> = repository.observeSponsorships(currentUserId)
-        .catch { error -> handleStreamError("sponsorships", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val sponsorships: StateFlow<List<BrandSponsorship>> = combine(
+        repository.observeSponsorships(currentUserId)
+            .catch { error -> handleStreamError("sponsorships", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val transactions: StateFlow<List<CoinTransaction>> = repository.observeTransactions(currentUserId)
-        .catch { error -> handleStreamError("transactions", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val transactions: StateFlow<List<CoinTransaction>> = combine(
+        repository.observeTransactions(currentUserId)
+            .catch { error -> handleStreamError("transactions", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val notifications: StateFlow<List<AppNotification>> = combine(
         repository.observeNotifications(currentUserId)
@@ -289,17 +352,25 @@ class GameViewModel(
         list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.relatedProfileId, activePid) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val collaborations: StateFlow<List<CollaborationInvite>> = repository.observeCollaborations(currentUserId)
-        .catch { error -> handleStreamError("collaborations", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val collaborations: StateFlow<List<CollaborationInvite>> = combine(
+        repository.observeCollaborations(currentUserId)
+            .catch { error -> handleStreamError("collaborations", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val notificationPreferences: StateFlow<NotificationPreferences> = repository.observeNotificationPreferences(currentUserId)
         .catch { error -> handleStreamError("notification_preferences", error) { emit(NotificationPreferences(userId = currentUserId)) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), NotificationPreferences(userId = currentUserId))
 
-    val moderationAppeals: StateFlow<List<ModerationAppeal>> = repository.observeModerationAppeals(currentUserId)
-        .catch { error -> handleStreamError("moderation_appeals", error) { emit(emptyList()) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val moderationAppeals: StateFlow<List<ModerationAppeal>> = combine(
+        repository.observeModerationAppeals(currentUserId)
+            .catch { error -> handleStreamError("moderation_appeals", error) { emit(emptyList()) } },
+        activeProfileIdFlow
+    ) { list, activePid ->
+        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val creatorProfiles: StateFlow<List<CreatorProfileSlot>> = repository.observeCreatorProfiles(currentUserId)
         .catch { emit(emptyList()) }
@@ -739,7 +810,7 @@ class GameViewModel(
     // --- CONTENT CREATION: PHOTO POSTS & REELS ---
 
     fun publishPost(
-        mediaType: String, // "PHOTO", "VIDEO", or "REEL"
+        mediaType: String, // "PHOTO", "VIDEO", or "REEL" (normalizes legacy "IMAGE" -> "PHOTO")
         mediaKey: String,
         caption: String,
         hashtagsRaw: String,
@@ -761,18 +832,58 @@ class GameViewModel(
         collaboratorHandle: String = "",
         collaboratorDisplayName: String = "",
         collaboratorAvatarHex: String = "#DF2C83",
-        keepOriginalAudio: Boolean = true
+        keepOriginalAudio: Boolean = true,
+        submissionNonce: Long = 0L
     ) {
-        val profile = currentProfile() ?: return
-        if (_isPublishing.value) return
-        val cleanAudience = audience.ifBlank { "PUBLIC" }
-        if (cleanAudience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
-            _snackbarEvents.tryEmit("Add at least one account to your Close Friends list before sharing to Close Friends.")
+        val profile = currentProfile() ?: run {
+            _postPublishState.value = PostPublishState.Error("Your creator profile is still loading. Please try again.", submissionNonce)
             return
         }
+        if (_isPublishing.value) return
+        if (submissionNonce != 0L && submissionNonce == lastPublishedPostNonce) {
+            return
+        }
+        val cleanAudience = audience.ifBlank { "PUBLIC" }
+        if (cleanAudience == "CLOSE_FRIENDS" && profile.closeFriendsIds.isEmpty()) {
+            val msg = "Add at least one account to your Close Friends list before sharing to Close Friends."
+            _postPublishState.value = PostPublishState.Error(msg, submissionNonce)
+            _snackbarEvents.tryEmit(msg)
+            return
+        }
+
+        val normalizedType = MediaValidationEngine.normalizeMediaType(mediaType)
+        val resolvedMediaKey = mediaKey.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+        val resolvedMediaKeys = if (mediaKeys.isNotEmpty()) mediaKeys.take(10) else listOf(resolvedMediaKey)
+        val isReel = normalizedType == "REEL"
+        val isVideo = normalizedType == "VIDEO" || isReel
+        val resolvedVideoUrl = if (isVideo) {
+            videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(resolvedMediaKey) }
+        } else {
+            ""
+        }
+
+        val validation = MediaValidationEngine.validatePostPublish(
+            rawMediaType = normalizedType,
+            mediaKey = resolvedMediaKey,
+            mediaKeys = resolvedMediaKeys,
+            videoUrl = resolvedVideoUrl
+        )
+        val validMedia = when (validation) {
+            is MediaValidationEngine.ValidationResult.Valid -> validation
+            is MediaValidationEngine.ValidationResult.Invalid -> {
+                _postPublishState.value = PostPublishState.Error(validation.reason, submissionNonce)
+                _snackbarEvents.tryEmit(validation.reason)
+                return
+            }
+        }
+
         viewModelScope.launch {
-            if (!checkAndConsumeQuota(profile, QuotaAction.POST)) return@launch
+            if (!checkAndConsumeQuota(profile, QuotaAction.POST)) {
+                _postPublishState.value = PostPublishState.Error("Daily post limit reached on your current plan.", submissionNonce)
+                return@launch
+            }
             _isPublishing.value = true
+            _postPublishState.value = PostPublishState.Publishing("Preparing media & metadata...")
             try {
                 val hashtags = hashtagsRaw
                     .split(" ", ",", "\n")
@@ -782,8 +893,6 @@ class GameViewModel(
                     .distinct()
                     .take(15)
 
-                val isReel = mediaType == "REEL"
-                val isVideo = mediaType == "VIDEO" || isReel
                 val knownHandles = followers.value.map { it.username }
                 val sim = FollowerSimulationEngine.simulatePostEngagement(
                     currentFollowers = profile.followerCount,
@@ -812,27 +921,20 @@ class GameViewModel(
                     _snackbarEvents.tryEmit("Collaborator invites require Pro or Max. Published without collaborator.")
                 }
 
-                val resolvedMediaKey = mediaKey.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
-                val resolvedMediaKeys = if (mediaKeys.isNotEmpty()) mediaKeys.take(10) else listOf(resolvedMediaKey)
-                val resolvedVideoUrl = if (isVideo) {
-                    videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(resolvedMediaKey) }
-                } else {
-                    ""
-                }
                 val nowMs = System.currentTimeMillis()
                 val isScheduled = scheduledForEpochMs > nowMs + 60_000L
                 val netFollowerTarget = (sim.gainedFollowers - sim.unfollowedCount).coerceAtLeast(1L)
                 val newPost = CreatorPost(
                     userId = currentUserId,
                     profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
-                    mediaType = mediaType,
-                    mediaKey = resolvedMediaKey,
-                    mediaKeys = resolvedMediaKeys,
-                    videoUrl = resolvedVideoUrl,
+                    mediaType = validMedia.normalizedMediaType,
+                    mediaKey = validMedia.primaryMediaKey,
+                    mediaKeys = validMedia.mediaKeys,
+                    videoUrl = validMedia.videoUrl,
                     caption = caption.trim().ifBlank {
                         when {
                             isReel -> "New reel drop! Watch till the end."
-                            mediaType == "VIDEO" -> "Fresh creator video cut."
+                            validMedia.normalizedMediaType == "VIDEO" -> "Fresh creator video cut."
                             else -> "Fresh creator frame."
                         }
                     },
@@ -881,11 +983,20 @@ class GameViewModel(
                     lastSimulatedEpochMs = nowMs
                 )
 
+                _postPublishState.value = PostPublishState.Publishing("Publishing to FameGram...")
                 val createRes = repository.createPost(currentUserId, newPost)
                 val postId = createRes.getOrNull()
                 if (createRes.isFailure || postId.isNullOrBlank()) {
-                    _snackbarEvents.tryEmit("Couldn't publish post. Please try again.")
+                    val err = createRes.exceptionOrNull()
+                    Log.e(TAG, "publishPost failed for mediaType=${newPost.mediaType}", err)
+                    val friendly = MediaValidationEngine.humanReadablePublishError(err)
+                    _postPublishState.value = PostPublishState.Error(friendly, submissionNonce)
+                    _snackbarEvents.tryEmit(friendly)
                     return@launch
+                }
+
+                if (submissionNonce != 0L) {
+                    lastPublishedPostNonce = submissionNonce
                 }
 
                 if (collabAllowed) {
@@ -946,9 +1057,17 @@ class GameViewModel(
                     )
                 )
 
+                _postPublishState.value = PostPublishState.Success(postId = postId, nonce = submissionNonce)
                 _snackbarEvents.tryEmit(
                     "Published! +${sim.coinReward} coins • Engagement will grow naturally over the coming hours and days."
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected publishPost exception", e)
+                val friendly = MediaValidationEngine.humanReadablePublishError(e)
+                _postPublishState.value = PostPublishState.Error(friendly, submissionNonce)
+                _snackbarEvents.tryEmit(friendly)
             } finally {
                 _isPublishing.value = false
             }
@@ -2133,10 +2252,11 @@ class GameViewModel(
 
     fun toggleFollowAiCharacter(character: AiCharacter) {
         val repo = aiWorldRepository ?: return
+        val activePid = activeProfileIdFlow.value
         val currentlyFollowing = userAiCharacterStates.value[character.characterId]?.followed == true
         val nextFollowed = !currentlyFollowing
         viewModelScope.launch {
-            val res = repo.setFollowAiCharacter(currentUserId, character.characterId, nextFollowed)
+            val res = repo.setFollowAiCharacter(currentUserId, character.characterId, nextFollowed, activePid)
             if (res.isSuccess) {
                 _snackbarEvents.tryEmit(
                     if (nextFollowed) "Following ${character.displayName} (AI)" else "Unfollowed @${character.username}"
@@ -2147,10 +2267,11 @@ class GameViewModel(
 
     fun toggleMuteAiCharacter(character: AiCharacter) {
         val repo = aiWorldRepository ?: return
+        val activePid = activeProfileIdFlow.value
         val currentlyMuted = userAiCharacterStates.value[character.characterId]?.muted == true
         val nextMuted = !currentlyMuted
         viewModelScope.launch {
-            val res = repo.setMuteAiCharacter(currentUserId, character.characterId, nextMuted)
+            val res = repo.setMuteAiCharacter(currentUserId, character.characterId, nextMuted, activePid)
             if (res.isSuccess) {
                 _snackbarEvents.tryEmit(
                     if (nextMuted) "Muted @${character.username} (AI)" else "Unmuted @${character.username}"
@@ -2161,8 +2282,9 @@ class GameViewModel(
 
     fun setAiMemoryEnabled(character: AiCharacter, enabled: Boolean) {
         val repo = aiWorldRepository ?: return
+        val activePid = activeProfileIdFlow.value
         viewModelScope.launch {
-            val res = repo.setAiMemoryEnabled(currentUserId, character.characterId, enabled)
+            val res = repo.setAiMemoryEnabled(currentUserId, character.characterId, enabled, activePid)
             if (res.isSuccess) {
                 _snackbarEvents.tryEmit(
                     if (enabled) "Conversation memory enabled for ${character.displayName}"
@@ -2174,8 +2296,9 @@ class GameViewModel(
 
     fun clearAiConversationAndMemory(character: AiCharacter) {
         val repo = aiWorldRepository ?: return
+        val activePid = activeProfileIdFlow.value
         viewModelScope.launch {
-            val res = repo.clearConversationAndMemory(currentUserId, character.characterId)
+            val res = repo.clearConversationAndMemory(currentUserId, character.characterId, activePid)
             if (res.isSuccess) {
                 _aiChatStatesByContact.update { it - character.characterId }
                 _snackbarEvents.tryEmit("Cleared conversation & memory with ${character.displayName}")
@@ -2514,6 +2637,7 @@ class GameViewModel(
         viewModelScope.launch {
             val appeal = ModerationAppeal(
                 userId = currentUserId,
+                profileId = activeProfileIdFlow.value,
                 contactId = thread.contactId,
                 contactName = thread.contactName,
                 warningCountAtBlock = thread.warningCount.coerceAtLeast(3L),
@@ -2777,6 +2901,17 @@ class GameViewModel(
         submitPendingSandboxMonthlySubscription(purchaseToken, autoRenewing = true)
     }
 
+    fun onPlaySubscriptionVerified(productId: String, tierLabel: String) {
+        if (productId == QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID) {
+            _sandboxUnlockedEvent.value = true
+            _snackbarEvents.tryEmit("FameGram Sandbox verified! Unlocking unlimited sandbox tools...")
+        } else {
+            _premiumUnlockedEvent.value = true
+            val label = tierLabel.ifBlank { SubscriptionTier.fromProductId(productId)?.displayName ?: "Premium" }
+            _snackbarEvents.tryEmit("FameGram $label verified! Entitlements synced live.")
+        }
+    }
+
     fun redeemAccessCode(code: String, onError: (String) -> Unit) {
         if (currentProfile() == null) return
         when (val result = QuotaAndLoyaltyEngine.validateAccessCode(code, BuildConfig.DEBUG)) {
@@ -2954,6 +3089,7 @@ class GameViewModel(
                         "closeFriendsIds" to target.closeFriendsIds,
                         "savedDirectoryPostIds" to target.savedDirectoryPostIds,
                         "blockedAccountIds" to target.blockedAccountIds,
+                        "restrictedAccountIds" to target.restrictedAccountIds,
                         "reportedContentIds" to target.reportedContentIds,
                         "notInterestedIds" to target.notInterestedIds,
                         "completedTaskIds" to target.completedTaskIds,
@@ -2967,8 +3103,12 @@ class GameViewModel(
                     )
                 )
                 repository.syncPublicProfileIndex(currentUserId, target)
-                // 4. Clear transient in-memory UI caches so previous account state never leaks
+                // 4. Clear transient in-memory UI caches & active AI jobs so previous account state never leaks
+                activeAiJobs.values.forEach { it.cancel() }
+                activeAiJobs.clear()
                 _activeContactId.value = null
+                _activeCommunityId.value = null
+                _searchProfileResults.value = emptyList()
                 _aiChatStatesByContact.value = emptyMap()
                 _likedDirectoryPosts.value = emptySet()
                 _savedDirectoryPosts.value = target.savedDirectoryPostIds.toSet()
@@ -3000,37 +3140,148 @@ class GameViewModel(
         }
     }
 
+    fun dismissAccountDeletionError() {
+        if (_accountDeletionState.value.status == com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY) {
+            _accountDeletionState.value = com.example.model.AccountDeletionUiState()
+        }
+    }
+
+    suspend fun createPreDeletionBackup(
+        context: android.content.Context,
+        themeModeId: String = "EDITORIAL_WHITE"
+    ): Result<String> {
+        val profile = currentProfile() ?: return Result.failure(IllegalStateException("Profile not loaded"))
+        _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+            status = com.example.model.AccountDeletionStatus.BACKUP_PENDING,
+            progressFraction = 0.2f,
+            statusMessage = "Creating backup before deletion...",
+            backupRequested = true
+        )
+        repository.writeAccountDeletionRequestStatus(
+            userId = currentUserId,
+            status = com.example.model.AccountDeletionStatus.BACKUP_PENDING,
+            backupCreated = false
+        )
+        val nowMs = System.currentTimeMillis()
+        val email = userEmail.ifBlank { profile.username }
+        val snapshot = com.example.data.PersistentBackupManager.FameGramBackupSnapshot(
+            savedAtEpochMs = nowMs,
+            emailHash = com.example.data.PersistentBackupManager.hashEmail(email),
+            linkedEmail = userEmail,
+            firebaseUid = currentUserId,
+            activeProfileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
+            themeMode = themeModeId.ifBlank { "EDITORIAL_WHITE" },
+            primaryProfile = profile,
+            creatorProfiles = creatorProfiles.value,
+            posts = posts.value,
+            stories = stories.value,
+            communities = communities.value.filter { it.ownerUserId == currentUserId },
+            promotions = promotions.value
+        )
+        val localRes = com.example.data.PersistentBackupManager.writeBackupToPhoneStorage(context, snapshot)
+        return if (localRes.isSuccess) {
+            val savedPath = localRes.getOrNull()?.toString().orEmpty().ifBlank { "Documents/FameGram" }
+            _lastBackupEpochMs.value = nowMs
+            _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                status = com.example.model.AccountDeletionStatus.REQUESTED,
+                progressFraction = 0.35f,
+                backupRequested = true,
+                backupFilePath = savedPath,
+                statusMessage = "Backup saved safely to $savedPath"
+            )
+            Result.success(savedPath)
+        } else {
+            val errMsg = localRes.exceptionOrNull()?.message ?: "Could not save local backup file."
+            _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                status = com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY,
+                lastError = errMsg,
+                canRetry = true
+            )
+            Result.failure(localRes.exceptionOrNull() ?: IllegalStateException(errMsg))
+        }
+    }
+
     fun deleteAccountAndData(
         localFilesDir: File? = null,
+        backupCreated: Boolean = false,
         onDeleted: () -> Unit
     ) {
         if (_isDeletingAccount.value) return
         viewModelScope.launch {
             _isDeletingAccount.value = true
             try {
+                // Immediate UI responsiveness + state lock so user cannot trigger duplicate actions
+                _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                    status = com.example.model.AccountDeletionStatus.DELETION_PENDING,
+                    progressFraction = 0.25f,
+                    backupRequested = backupCreated,
+                    statusMessage = "Your account deletion is being processed."
+                )
+                repository.writeAccountDeletionRequestStatus(
+                    userId = currentUserId,
+                    status = com.example.model.AccountDeletionStatus.DELETION_PENDING,
+                    backupCreated = backupCreated
+                )
+
                 activeAiJobs.values.forEach { it.cancel() }
                 activeAiJobs.clear()
                 _aiChatStatesByContact.value = emptyMap()
                 _localOnboardingOverride.value = null
 
-                // Check active subscription strictly for transparent Play Billing notice (never email-only grant!)
+                // Check active subscription strictly for transparent Google Play Billing notice
                 val activePlanLabel = repository.getActiveSubscriptionNoticeBeforeDelete(currentUserId)
 
-                // Permanently wipe the entire Firestore account, profiles, FCM tokens & all subcollections
-                val dataRes = repository.deleteAllUserData(currentUserId)
+                // Step 1: Complete cloud data cleanup (all subcollections, public profiles, communities, archive, admin state)
+                val dataRes = repository.deleteAllUserData(
+                    userId = currentUserId,
+                    userEmail = userEmail
+                ) { stage ->
+                    _accountDeletionState.value = _accountDeletionState.value.copy(
+                        status = stage,
+                        progressFraction = 0.55f,
+                        statusMessage = when (stage) {
+                            com.example.model.AccountDeletionStatus.CLEANING_DATA -> "Removing account data & profiles..."
+                            com.example.model.AccountDeletionStatus.CLEANING_MEDIA -> "Cleaning uploaded media..."
+                            else -> "Your account deletion is being processed."
+                        }
+                    )
+                }
                 if (dataRes.isFailure) {
-                    _snackbarEvents.tryEmit("Could not delete account right now. Please check your connection and try again.")
+                    val err = com.example.core.UserFacingErrorMapper.messageFor(dataRes.exceptionOrNull())
+                    repository.writeAccountDeletionRequestStatus(
+                        userId = currentUserId,
+                        status = com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY,
+                        backupCreated = backupCreated,
+                        errorMessage = err
+                    )
+                    _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                        status = com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY,
+                        backupRequested = backupCreated,
+                        lastError = err,
+                        canRetry = true
+                    )
+                    _snackbarEvents.tryEmit(err)
                     return@launch
                 }
 
-                // Wipe app-private creator media, voice notes & captured clips from device
+                // Step 2: Clean local app-private media, voice notes & captured clips
+                _accountDeletionState.value = _accountDeletionState.value.copy(
+                    status = com.example.model.AccountDeletionStatus.CLEANING_MEDIA,
+                    progressFraction = 0.78f,
+                    statusMessage = "Removing local media files..."
+                )
                 if (localFilesDir != null) {
                     listOf("creator_media", "voice_notes", "captured_media").forEach { dirName ->
                         runCatching { File(localFilesDir, dirName).deleteRecursively() }
                     }
                 }
 
-                // Permanently delete Firebase Auth user (reauthentication performed prior to this call)
+                // Step 3: Remove Firebase Auth account (reauthentication performed prior to this call)
+                _accountDeletionState.value = _accountDeletionState.value.copy(
+                    status = com.example.model.AccountDeletionStatus.AUTHENTICATION_REMOVAL,
+                    progressFraction = 0.92f,
+                    statusMessage = "Closing authentication account..."
+                )
                 try {
                     Firebase.auth.currentUser?.delete()?.await()
                 } catch (e: CancellationException) {
@@ -3039,10 +3290,26 @@ class GameViewModel(
                     Log.w(TAG, "Auth delete requires recent login; cloud account already erased.", e)
                 }
 
+                runCatching {
+                    repository.writeAccountDeletionRequestStatus(
+                        userId = currentUserId,
+                        status = com.example.model.AccountDeletionStatus.COMPLETED,
+                        backupCreated = backupCreated
+                    )
+                }
+
+                _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                    status = com.example.model.AccountDeletionStatus.COMPLETED,
+                    progressFraction = 1f,
+                    backupRequested = backupCreated,
+                    activeSubscriptionNotice = activePlanLabel,
+                    statusMessage = "Account permanently deleted."
+                )
+
                 val toastMsg = if (activePlanLabel != null) {
-                    "Account deleted. Manage billing in Google Play, or tap Restore Purchases on a new account to verify Play ownership."
+                    "Account deleted. Manage or cancel $activePlanLabel in Google Play Subscriptions."
                 } else {
-                    "Account deleted permanently. Restarting FameGram from zero..."
+                    "Account deleted permanently."
                 }
                 _snackbarEvents.tryEmit(toastMsg)
                 onDeleted()
@@ -3662,7 +3929,7 @@ class GameViewModel(
         }
         val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
         val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
-        val ownedCount = communities.value.count { it.ownerUserId == currentUserId }
+        val ownedCount = CommunityDiscoveryEngine.countOwnedByActiveProfile(communities.value, profile)
         if (!QuotaAndLoyaltyEngine.canCreateAdditionalCommunity(ownedCount, activeTier)) {
             val limit = QuotaAndLoyaltyEngine.maxCommunitiesForTier(activeTier)
             _snackbarEvents.tryEmit(
@@ -3927,17 +4194,37 @@ class GameViewModel(
 
     fun toggleJoinCommunity(community: Community) {
         val profile = currentProfile() ?: return
-        val isJoined = community.id in profile.joinedCommunityIds || currentUserId in community.memberIds
+        val repo = communityRepository
+        if (repo == null) {
+            _snackbarEvents.tryEmit("Communities service unavailable right now.")
+            return
+        }
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+        val isJoined = CommunityDiscoveryEngine.isProfileMember(community, profile)
         val joining = !isJoined
         viewModelScope.launch {
-            communityRepository?.joinOrLeaveCommunity(community, currentlyJoined = isJoined)
-            val nextJoined = if (joining) {
-                (profile.joinedCommunityIds + community.id).distinct().take(60)
-            } else {
-                profile.joinedCommunityIds - community.id
+            repo.joinOrLeaveCommunity(
+                community = community,
+                currentlyJoined = isJoined,
+                activeProfileId = activePid
+            ).onSuccess { nowJoined ->
+                val nextJoined = if (nowJoined) {
+                    (profile.joinedCommunityIds + community.id).distinct().take(60)
+                } else {
+                    profile.joinedCommunityIds - community.id
+                }
+                repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
+                _snackbarEvents.tryEmit(
+                    if (nowJoined) "Joined ${community.name}!"
+                    else if (!joining) "Left ${community.name}"
+                    else "Updated membership for ${community.name}"
+                )
+            }.onFailure { err ->
+                Log.e(TAG, "toggleJoinCommunity failed for ${community.id}", err)
+                _snackbarEvents.tryEmit(
+                    err.localizedMessage ?: "Couldn't update community membership. Please try again."
+                )
             }
-            repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
-            _snackbarEvents.tryEmit(if (joining) "Joined ${community.name}!" else "Left ${community.name}")
         }
     }
 

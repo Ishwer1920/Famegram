@@ -215,7 +215,7 @@ data class CommunityPost(
     @get:Exclude val eventDateLabel: String get() = eventTimeLabel
 }
 
-// --- PHASE 11: CEO & ADMIN TEAM RBAC ---
+// --- PHASE 5: CEO & ADMIN TEAM RBAC ---
 
 enum class AdminRolePreset(
     val id: String,
@@ -226,66 +226,112 @@ enum class AdminRolePreset(
     CEO(
         id = "CEO",
         title = "CEO",
-        summary = "Full administrative authority, team invites, role creation & platform governance",
+        summary = "Full administrative access across every module, team governance, and system administration",
+        defaultPermissions = AdminPermission.ALL_KEYS
+    ),
+    SUPER_ADMIN(
+        id = "SUPER_ADMIN",
+        title = "Super Admin",
+        summary = "Broad administrative access according to assigned permissions (cannot promote to CEO)",
         defaultPermissions = setOf(
-            "ALL", "ANALYTICS", "FEATURES", "PRICING", "USERS", "COMMUNITIES",
-            "PROMOTIONS", "ANNOUNCEMENTS", "SUPPORT", "TEAM_MANAGE", "SYSTEM_HEALTH", "AUDIT_LOGS"
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.ANALYTICS_VIEW.key,
+            AdminPermission.USERS_VIEW.key,
+            AdminPermission.USERS_SEARCH.key,
+            AdminPermission.USERS_SUSPEND.key,
+            AdminPermission.USERS_RESTORE.key,
+            AdminPermission.USERS_REPORTS.key,
+            AdminPermission.CONTENT_VIEW.key,
+            AdminPermission.CONTENT_MODERATE.key,
+            AdminPermission.CONTENT_REMOVE.key,
+            AdminPermission.CONTENT_STORIES_REELS.key,
+            AdminPermission.COMMUNITIES_VIEW.key,
+            AdminPermission.COMMUNITIES_MODERATE.key,
+            AdminPermission.COMMUNITIES_REPORTS.key,
+            AdminPermission.SUBSCRIPTIONS_VIEW.key,
+            AdminPermission.SUBSCRIPTIONS_TRANSACTIONS.key,
+            AdminPermission.SUBSCRIPTIONS_SUPPORT.key,
+            AdminPermission.AI_VIEW.key,
+            AdminPermission.AI_SETTINGS.key,
+            AdminPermission.AI_METRICS.key,
+            AdminPermission.TEAM_VIEW.key,
+            AdminPermission.TEAM_INVITE.key,
+            AdminPermission.TEAM_ASSIGN_PERMS.key,
+            AdminPermission.TEAM_REVOKE.key,
+            AdminPermission.SYSTEM_HEALTH.key,
+            AdminPermission.AUDIT_LOGS.key
         )
     ),
-    CTO(
-        id = "CTO",
-        title = "CTO",
-        summary = "Backend configuration, feature flags, system health & notification diagnostics",
-        defaultPermissions = setOf("ANALYTICS", "FEATURES", "SYSTEM_HEALTH", "AUDIT_LOGS", "ANNOUNCEMENTS")
+    ADMIN(
+        id = "ADMIN",
+        title = "Admin",
+        summary = "Access strictly limited to assigned operational modules",
+        defaultPermissions = setOf(
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.ANALYTICS_VIEW.key,
+            AdminPermission.USERS_VIEW.key,
+            AdminPermission.USERS_SEARCH.key,
+            AdminPermission.CONTENT_VIEW.key,
+            AdminPermission.CONTENT_MODERATE.key,
+            AdminPermission.COMMUNITIES_VIEW.key,
+            AdminPermission.AI_VIEW.key,
+            AdminPermission.AI_METRICS.key
+        )
     ),
-    CONTENT_MANAGER(
-        id = "CONTENT_MANAGER",
-        title = "Content Manager",
-        summary = "Featured creators, content categories & platform announcements",
-        defaultPermissions = setOf("ANALYTICS", "ANNOUNCEMENTS", "FEATURES")
+    MODERATOR(
+        id = "MODERATOR",
+        title = "Moderator",
+        summary = "Content moderation, user reports, and assigned community safety controls",
+        defaultPermissions = setOf(
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.USERS_VIEW.key,
+            AdminPermission.USERS_SEARCH.key,
+            AdminPermission.USERS_REPORTS.key,
+            AdminPermission.CONTENT_VIEW.key,
+            AdminPermission.CONTENT_MODERATE.key,
+            AdminPermission.CONTENT_REMOVE.key,
+            AdminPermission.CONTENT_STORIES_REELS.key,
+            AdminPermission.COMMUNITIES_VIEW.key,
+            AdminPermission.COMMUNITIES_MODERATE.key,
+            AdminPermission.COMMUNITIES_REPORTS.key
+        )
     ),
-    COMMUNITY_MANAGER(
-        id = "COMMUNITY_MANAGER",
-        title = "Community Manager",
-        summary = "Community moderation, safety reports & member governance",
-        defaultPermissions = setOf("COMMUNITIES", "USERS", "AUDIT_LOGS")
+    SUPPORT(
+        id = "SUPPORT",
+        title = "Support",
+        summary = "Customer support tools, user lookups, and subscription support cases only",
+        defaultPermissions = setOf(
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.USERS_VIEW.key,
+            AdminPermission.USERS_SEARCH.key,
+            AdminPermission.USERS_REPORTS.key,
+            AdminPermission.SUBSCRIPTIONS_VIEW.key,
+            AdminPermission.SUBSCRIPTIONS_SUPPORT.key
+        )
     ),
-    MARKETING_MANAGER(
-        id = "MARKETING_MANAGER",
-        title = "Marketing Manager",
-        summary = "Promotions, coin campaigns, creator discovery & targeted announcements",
-        defaultPermissions = setOf("ANALYTICS", "PROMOTIONS", "PRICING", "ANNOUNCEMENTS")
-    ),
-    SUPPORT_MANAGER(
-        id = "SUPPORT_MANAGER",
-        title = "Support Manager",
-        summary = "User assistance, appeal review & account support tools",
-        defaultPermissions = setOf("USERS", "SUPPORT")
-    ),
-    ANALYST(
-        id = "ANALYST",
-        title = "Analyst",
-        summary = "Read-only platform, promotion, coin economy & notification analytics",
-        defaultPermissions = setOf("ANALYTICS", "AUDIT_LOGS")
+    CUSTOM(
+        id = "CUSTOM",
+        title = "Custom Role",
+        summary = "Individually selected granular permissions per category",
+        defaultPermissions = setOf(AdminPermission.DASHBOARD_VIEW.key)
     );
 
     companion object {
-        val ALL_PERMISSIONS = listOf(
-            "ANALYTICS" to "View Analytics & Economy",
-            "FEATURES" to "Manage Feature Flags & Maintenance",
-            "PRICING" to "Configure Promotion Prices & Rewards",
-            "USERS" to "Manage Users & Suspensions",
-            "COMMUNITIES" to "Moderate Communities & Reports",
-            "PROMOTIONS" to "View & Manage Promotions",
-            "ANNOUNCEMENTS" to "Send Targeted Announcements",
-            "SUPPORT" to "Handle User Support & Appeals",
-            "TEAM_MANAGE" to "Invite & Revoke Team Members",
-            "SYSTEM_HEALTH" to "System Health & FCM Diagnostics",
-            "AUDIT_LOGS" to "View Audit & Technical Logs"
-        )
+        val ALL_PERMISSIONS: List<Pair<String, String>> =
+            AdminPermission.entries.map { it.key to it.label }
 
-        fun fromId(raw: String?): AdminRolePreset =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: ANALYST
+        fun fromId(raw: String?): AdminRolePreset {
+            val norm = raw?.trim()?.uppercase().orEmpty()
+            return when (norm) {
+                "CEO" -> CEO
+                "SUPER_ADMIN", "CTO" -> SUPER_ADMIN
+                "ADMIN", "TEAM_ADMIN", "CONTENT_MANAGER", "MARKETING_MANAGER" -> ADMIN
+                "MODERATOR", "COMMUNITY_MANAGER" -> MODERATOR
+                "SUPPORT", "SUPPORT_MANAGER" -> SUPPORT
+                "CUSTOM", "ANALYST" -> CUSTOM
+                else -> CUSTOM
+            }
+        }
     }
 }
 
@@ -293,16 +339,25 @@ enum class AdminRolePreset(
 @IgnoreExtraProperties
 data class AdminTeamMember(
     @DocumentId val id: String = "",
+    val uid: String = "",
     val email: String = "",
     val displayName: String = "",
-    val roleId: String = "ANALYST",
-    val roleTitle: String = "Analyst",
+    val username: String = "",
+    val rolePreset: String = "ADMIN",
+    val roleId: String = "ADMIN",
+    val roleTitle: String = "Admin",
     val customRole: Boolean = false,
+    val customRoleName: String = "",
     val permissions: List<String> = emptyList(),
-    val status: String = "ACTIVE", // INVITED, ACTIVE, REVOKED
+    val active: Boolean = true,
+    val status: String = "INVITED", // INVITED, ACTIVE, SUSPENDED, REVOKED
+    val invitedByUid: String = "",
     val invitedByEmail: String = "",
     val invitedAtEpochMs: Long = 0L,
+    val acceptedAtEpochMs: Long = 0L,
+    val lastLoginEpochMs: Long = 0L,
     val revokedAtEpochMs: Long = 0L,
+    val revokedByEmail: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

@@ -199,6 +199,7 @@ class MainActivity : ComponentActivity() {
     private val pendingNotificationDocId: StateFlow<String?> = _pendingNotificationDocId.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.example.core.PerformanceMonitor.markAppStart()
         installSplashScreen()
         super.onCreate(savedInstanceState)
 
@@ -495,14 +496,18 @@ private fun AuthenticatedFameGramApp(
         }
     )
 
-    val billingManager = remember(context, viewModel) {
+    val billingManager = remember(context, viewModel, currentUserId) {
         PlayBillingManager(
             context = context,
+            currentUidProvider = { currentUserId },
             onTierSubscriptionTokenReadyForServerVerification = { tier, _, token, autoRenewing ->
                 viewModel.submitPendingTierSubscription(tier, token, autoRenewing)
             },
             onSandboxMonthlyTokenReadyForServerVerification = { _, token, autoRenewing ->
                 viewModel.submitPendingSandboxMonthlySubscription(token, autoRenewing)
+            },
+            onSubscriptionVerified = { productId, tierLabel ->
+                viewModel.onPlaySubscriptionVerified(productId, tierLabel)
             }
         )
     }
@@ -520,12 +525,14 @@ private fun AuthenticatedFameGramApp(
         }
     }
 
-    // Trigger real-world offline catch-up whenever the user resumes FameGram from background
+    // Trigger real-world offline catch-up AND Play Billing queryPurchasesAsync on ON_RESUME
+    // to catch delayed Indian UPI approvals, renewals, and background state transitions.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, viewModel) {
+    DisposableEffect(lifecycleOwner, viewModel, billingManager) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.syncOfflineWorldNow()
+                billingManager.refreshOnResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -552,6 +559,7 @@ private fun AuthenticatedFameGramApp(
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val notificationPrefs by viewModel.notificationPreferences.collectAsStateWithLifecycle()
     val isPublishing by viewModel.isPublishing.collectAsStateWithLifecycle()
+    val postPublishState by viewModel.postPublishState.collectAsStateWithLifecycle()
     val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
     val celebrationMilestone by viewModel.celebrationMilestone.collectAsStateWithLifecycle()
     val sandboxUnlockedEvent by viewModel.sandboxUnlockedEvent.collectAsStateWithLifecycle()
@@ -597,13 +605,22 @@ private fun AuthenticatedFameGramApp(
     val adminAnnouncements by adminVm.announcements.collectAsStateWithLifecycle()
     val adminNotifDiagnostics by adminVm.notificationDiagnostics.collectAsStateWithLifecycle()
     val adminActiveUserTokens by adminVm.activeUserTokens.collectAsStateWithLifecycle()
+    val adminRegisteredUsers by adminVm.registeredUserResults.collectAsStateWithLifecycle()
+    val isSearchingAdminUsers by adminVm.isSearchingRegisteredUsers.collectAsStateWithLifecycle()
+    val ownAdminTeamAssignment by adminVm.ownTeamAssignment.collectAsStateWithLifecycle()
+    val accountDeletionState by viewModel.accountDeletionState.collectAsStateWithLifecycle()
     val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        com.example.core.PerformanceMonitor.markFirstFrameRendered()
+    }
 
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
     var showCreateMenu by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var confirmFormatPhoneBackup by remember { mutableStateOf(false) }
     var exploreInitialQuery by remember { mutableStateOf("") }
+    var exploreAutoFocusNonce by remember { mutableIntStateOf(0) }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val openBackupFileLauncher = rememberLauncherForActivityResult(
@@ -918,13 +935,16 @@ private fun AuthenticatedFameGramApp(
                                         .ifBlank { profile.username.take(2).uppercase() }
                                     FlatEditorialBottomBar(
                                         activeRoute = activeTab.route,
-                                        unreadDmCount = unreadDmCount,
                                         profileAvatarKey = profile.avatarPreset.ifBlank { null },
                                         profileInitials = dockInitials,
                                         onSelectHome = { navigateTo(AppDestination.Main(MainTab.HOME)) },
                                         onSelectExplore = { navigateTo(AppDestination.Main(MainTab.EXPLORE)) },
+                                        onLongPressSearch4s = {
+                                            exploreAutoFocusNonce += 1
+                                            navigateTo(AppDestination.Main(MainTab.EXPLORE))
+                                        },
                                         onOpenCreateMenu = { showCreateMenu = true },
-                                        onSelectMessages = { navigateTo(AppDestination.DmInbox) },
+                                        onSelectReels = { navigateTo(AppDestination.Main(MainTab.REELS)) },
                                         onSelectProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
                                         onLongPressProfile = { showAccountSwitcher = true }
                                     )
@@ -1052,13 +1072,41 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onEngageComment = { post, action ->
                                                         viewModel.boostPostFromCommentEngagement(post, action)
-                                                    }
+                                                    },
+                                                    aiCharacters = aiCharacters,
+                                                    followedAiIds = remember(userAiStates) {
+                                                        userAiStates.filterValues { it.followed }.keys
+                                                    },
+                                                    chatThreads = chatThreads,
+                                                    groupChats = groupChats,
+                                                    onOpenChat = { persona ->
+                                                        viewModel.openChat(persona)
+                                                        navigateTo(AppDestination.ChatRoom(persona.id))
+                                                    },
+                                                    onOpenGroupChat = { group ->
+                                                        realtimeVm.openGroupChat(group.id)
+                                                        navigateTo(AppDestination.GroupChatRoom(group.id))
+                                                    },
+                                                    onCreateGroupChat = { name, members ->
+                                                        realtimeVm.createGroupChat(name, members) { gid ->
+                                                            navigateTo(AppDestination.GroupChatRoom(gid))
+                                                        }
+                                                    },
+                                                    onOpenCallHistory = { navigateTo(AppDestination.CallHistory) },
+                                                    onTogglePinThread = { cid, pinned -> viewModel.togglePinThread(cid, pinned) },
+                                                    onToggleArchiveThread = { cid, archived -> viewModel.toggleArchiveThread(cid, archived) },
+                                                    pendingCollabs = collaborations,
+                                                    pendingSponsorships = sponsorships,
+                                                    onAcceptCollab = { viewModel.acceptCollaboration(it) },
+                                                    onAcceptSponsorship = { viewModel.acceptSponsorship(it) },
+                                                    onNegotiateSponsorship = { navigateTo(AppDestination.Dashboard) }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
                                                     profile = profile,
                                                     posts = posts,
                                                     initialQuery = exploreInitialQuery,
+                                                    autoFocusSearchNonce = exploreAutoFocusNonce,
                                                     liveSessions = liveSessions,
                                                     communities = communities,
                                                     aiCharacters = aiCharacters,
@@ -1108,8 +1156,11 @@ private fun AuthenticatedFameGramApp(
                                                 MainTab.CREATE -> CreateContentScreen(
                                                     initialTab = dest.createInitialTab,
                                                     profile = profile,
+                                                    followers = followers,
                                                     activeSponsorships = sponsorships,
                                                     isPublishing = isPublishing,
+                                                    postPublishState = postPublishState,
+                                                    onResetPublishState = { viewModel.resetPostPublishState() },
                                                     onPublishPostPayload = { payload ->
                                                         viewModel.publishPost(
                                                             mediaType = payload.mediaType,
@@ -1130,7 +1181,12 @@ private fun AuthenticatedFameGramApp(
                                                             saturationAdj = payload.saturationAdj,
                                                             trimStartSec = payload.trimStartSec,
                                                             trimEndSec = payload.trimEndSec,
-                                                            scheduledForEpochMs = payload.scheduledForEpochMs
+                                                            scheduledForEpochMs = payload.scheduledForEpochMs,
+                                                            collaboratorHandle = payload.collaboratorHandle,
+                                                            collaboratorDisplayName = payload.collaboratorDisplayName,
+                                                            collaboratorAvatarHex = payload.collaboratorAvatarHex,
+                                                            keepOriginalAudio = payload.keepOriginalAudio,
+                                                            submissionNonce = payload.submissionNonce
                                                         )
                                                     },
                                                     onPublishStoryPayload = { payload ->
@@ -1155,9 +1211,13 @@ private fun AuthenticatedFameGramApp(
                                                             canvasElementsJson = payload.canvasElementsJson
                                                         )
                                                     },
+                                                    onUpdateCloseFriends = { ids -> viewModel.updateCloseFriends(ids) },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenPremium = { navigateTo(AppDestination.Premium) },
-                                                    onClose = { navigateBack() },
+                                                    onClose = {
+                                                        viewModel.resetPostPublishState()
+                                                        navigateBack()
+                                                    },
                                                     onOpenAccountSwitcher = { showAccountSwitcher = true },
                                                     onNavigateAfterPublish = {
                                                         navigateTo(AppDestination.Main(MainTab.HOME))
@@ -1533,7 +1593,12 @@ private fun AuthenticatedFameGramApp(
                                             onOpenCollaborations = { navigateTo(AppDestination.Collaborations) },
                                             onOpenWallet = { navigateTo(AppDestination.CoinWallet) },
                                             onOpenVerification = { navigateTo(AppDestination.Verification) },
-                                            onPromotePost = { promoteTargetPost = it }
+                                            onPromotePost = { promoteTargetPost = it },
+                                            communities = communities,
+                                            onExploreTrend = { trendQuery ->
+                                                exploreInitialQuery = trendQuery
+                                                navigateTo(AppDestination.Main(MainTab.EXPLORE))
+                                            }
                                         )
 
                                         AppDestination.Tasks -> TasksAndRewardsScreen(
@@ -1618,6 +1683,45 @@ private fun AuthenticatedFameGramApp(
                                                 val activeId = profile.activeProfileId.ifBlank { "primary" }
                                                 viewModel.deleteSingleCreatorProfile(activeId)
                                             },
+                                            accountDeletionState = accountDeletionState,
+                                            onCreatePreDeletionBackup = { onResult ->
+                                                scope.launch {
+                                                    val res = viewModel.createPreDeletionBackup(
+                                                        context = context,
+                                                        themeModeId = selectedThemeMode.id
+                                                    )
+                                                    onResult(res.isSuccess)
+                                                }
+                                            },
+                                            onDismissAccountDeletionError = {
+                                                viewModel.dismissAccountDeletionError()
+                                            },
+                                            pendingAdminInvitation = ownAdminTeamAssignment?.takeIf {
+                                                it.active && it.status.equals("INVITED", ignoreCase = true)
+                                            },
+                                            onAcceptAdminInvitation = {
+                                                adminVm.acceptPendingInvitation()
+                                            },
+                                            onConfirmAccountDeletion = { backupCreated ->
+                                                scope.launch {
+                                                    val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
+                                                    if (reauthResult.isFailure) {
+                                                        snackbarHostState.showSnackbar(
+                                                            reauthResult.exceptionOrNull()?.message
+                                                                ?: "Google reauthentication is required before deleting your account."
+                                                        )
+                                                        return@launch
+                                                    }
+                                                    viewModel.deleteAccountAndData(
+                                                        localFilesDir = context.filesDir,
+                                                        backupCreated = backupCreated
+                                                    ) {
+                                                        signOutWithCleanup(credentialManager, scope) {
+                                                            onRestartGameAfterSurrender()
+                                                        }
+                                                    }
+                                                }
+                                            },
                                             onDeleteAccount = {
                                                 scope.launch {
                                                     val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
@@ -1629,7 +1733,8 @@ private fun AuthenticatedFameGramApp(
                                                         return@launch
                                                     }
                                                     viewModel.deleteAccountAndData(
-                                                        localFilesDir = context.filesDir
+                                                        localFilesDir = context.filesDir,
+                                                        backupCreated = false
                                                     ) {
                                                         signOutWithCleanup(credentialManager, scope) {
                                                             onRestartGameAfterSurrender()
@@ -1671,6 +1776,8 @@ private fun AuthenticatedFameGramApp(
                                                     announcements = adminAnnouncements,
                                                     notificationDiagnostics = adminNotifDiagnostics,
                                                     activeUserTokens = adminActiveUserTokens,
+                                                    registeredUserResults = adminRegisteredUsers,
+                                                    isSearchingRegisteredUsers = isSearchingAdminUsers,
                                                     isBusy = isAdminBusy,
                                                     onBack = { navigateBack() },
                                                     onLockSession = {
@@ -1679,6 +1786,12 @@ private fun AuthenticatedFameGramApp(
                                                     onRefreshUsers = {
                                                         adminVm.refreshUsers()
                                                         adminVm.refreshMyDeviceTokens()
+                                                    },
+                                                    onSearchRegisteredUsers = { query ->
+                                                        adminVm.searchRegisteredUsers(query)
+                                                    },
+                                                    onClearRegisteredUserSearch = {
+                                                        adminVm.clearRegisteredUserSearch()
                                                     },
                                                     onUpdateFeatureFlag = { feat, state, msg, rollout ->
                                                         adminVm.updateFeatureFlag(feat, state, msg, rollout)
@@ -1695,8 +1808,20 @@ private fun AuthenticatedFameGramApp(
                                                     onUpdateEconomyConfig = { s, m, l, daily, firstPost, profBonus, globalPush ->
                                                         adminVm.updateEconomyAndPricing(s, m, l, daily, firstPost, profBonus, globalPush)
                                                     },
-                                                    onInviteTeamMember = { email, name, preset, customRole, perms ->
-                                                        adminVm.inviteOrUpdateTeamMember(email, name, preset, customRole, perms)
+                                                    onInviteTeamMember = { targetUid, email, name, username, preset, customRole, perms, sendPwd ->
+                                                        adminVm.inviteOrUpdateTeamMember(
+                                                            targetUid = targetUid,
+                                                            email = email,
+                                                            displayName = name,
+                                                            username = username,
+                                                            rolePreset = preset,
+                                                            customRoleName = customRole,
+                                                            permissions = perms,
+                                                            sendPasswordSetupEmail = sendPwd
+                                                        )
+                                                    },
+                                                    onSuspendTeamMember = { memberId, email ->
+                                                        adminVm.suspendTeamMember(memberId, email)
                                                     },
                                                     onRevokeTeamMember = { memberId, email ->
                                                         adminVm.revokeTeamMember(memberId, email)
@@ -1838,7 +1963,7 @@ private fun AuthenticatedFameGramApp(
                                         AppDestination.Sandbox -> SandboxMembershipScreen(
                                             profile = profile,
                                             formattedSandboxPrice = billingState.sandboxFormattedPrice,
-                                            isPlayStoreConnected = billingState is BillingUiState.ProductsReady,
+                                            isPlayStoreConnected = billingState.isPlayConnected,
                                             onNavigateBack = { navigateBack() },
                                             onSubscribeSandbox = {
                                                 if (activity != null) {
@@ -1969,87 +2094,99 @@ private fun AuthenticatedFameGramApp(
                                         is AppDestination.OwnStoryView,
                                         is AppDestination.PersonaStoryView -> {
                                             val activeStories = remember(stories) {
-                                                val nowMs = System.currentTimeMillis()
-                                                stories.filter { it.expiresAtEpochMs == 0L || it.expiresAtEpochMs > nowMs }
-                                                    .ifEmpty { stories }
+                                                com.example.engine.StorySequenceEngine.eligibleActiveOwnStories(stories)
                                             }
-                                            val storyDecks: List<StoryAccountDeck> = remember(activeStories, profile, profile.blockedAccountIds) {
-                                                buildList<StoryAccountDeck> {
-                                                    if (activeStories.isNotEmpty()) {
-                                                        add(
-                                                            StoryAccountDeck(
-                                                                accountKey = "owner",
-                                                                isOwner = true,
-                                                                handle = profile.username,
-                                                                displayName = profile.displayName,
-                                                                initials = profile.displayName.take(2),
-                                                                avatarColorHex = "#E8A23B",
-                                                                avatarMediaKey = profile.avatarPreset.ifBlank { null },
-                                                                verified = profile.verifiedBadge,
-                                                                persona = null,
-                                                                segments = activeStories.map { s ->
-                                                                    StorySegmentItem(
-                                                                        id = s.id,
-                                                                        mediaKey = s.mediaKey,
-                                                                        videoUrl = s.videoUrl,
-                                                                        overlayText = s.overlayText,
-                                                                        sticker = s.sticker,
-                                                                        musicTrack = s.musicTrack,
-                                                                        location = s.location,
-                                                                        pollQuestion = s.pollQuestion,
-                                                                        pollOptions = s.pollOptions,
-                                                                        pollVotes = s.pollVotes,
-                                                                        pollVoterHandles = s.pollVoterHandles,
-                                                                        questionPrompt = s.questionPrompt,
-                                                                        countdownTitle = s.countdownTitle,
-                                                                        countdownEpochMs = s.countdownEpochMs,
-                                                                        countdownTimezone = s.countdownTimezone,
-                                                                        audience = s.audience,
-                                                                        canvasElementsJson = s.canvasElementsJson,
-                                                                        timeLabel = formatRelativeTime(s.createdAt),
-                                                                        viewsCount = s.viewsCount,
-                                                                        reactionsCount = s.reactionsCount,
-                                                                        viewers = s.viewers,
-                                                                        replies = s.replies,
-                                                                        highlightTitle = s.highlightTitle,
-                                                                        promotedCommunityId = s.promotedCommunityId,
-                                                                        promotedCommunityName = s.promotedCommunityName,
-                                                                        linkUrl = s.linkUrl
-                                                                    )
-                                                                }
+                                            val followedAiIds = remember(userAiStates) {
+                                                userAiStates.filterValues { it.followed }.keys
+                                            }
+                                            val explicitTargetPersona = (dest as? AppDestination.PersonaStoryView)?.persona
+                                            val storyDecks: List<StoryAccountDeck> = remember(
+                                                activeStories,
+                                                profile.activeProfileId,
+                                                profile.followingIds,
+                                                profile.blockedAccountIds,
+                                                aiCharacters,
+                                                followedAiIds,
+                                                explicitTargetPersona?.id
+                                            ) {
+                                                val orderedAccounts = com.example.engine.StorySequenceEngine.buildViewerSequence(
+                                                    profile = profile,
+                                                    activeOwnStories = activeStories,
+                                                    allPersonas = CelebrityCatalog.DIRECTORY,
+                                                    aiCharacters = aiCharacters,
+                                                    followedAiIds = followedAiIds,
+                                                    explicitTargetPersona = explicitTargetPersona
+                                                )
+                                                orderedAccounts.map { acct ->
+                                                    if (acct.isOwner) {
+                                                        StoryAccountDeck(
+                                                            accountKey = acct.accountKey,
+                                                            isOwner = true,
+                                                            handle = acct.handle,
+                                                            displayName = acct.displayName,
+                                                            initials = acct.initials,
+                                                            avatarColorHex = acct.avatarColorHex,
+                                                            avatarMediaKey = acct.avatarMediaKey,
+                                                            verified = acct.verified,
+                                                            persona = null,
+                                                            segments = activeStories.map { s ->
+                                                                StorySegmentItem(
+                                                                    id = s.id,
+                                                                    mediaKey = s.mediaKey,
+                                                                    videoUrl = s.videoUrl,
+                                                                    overlayText = s.overlayText,
+                                                                    sticker = s.sticker,
+                                                                    musicTrack = s.musicTrack,
+                                                                    location = s.location,
+                                                                    pollQuestion = s.pollQuestion,
+                                                                    pollOptions = s.pollOptions,
+                                                                    pollVotes = s.pollVotes,
+                                                                    pollVoterHandles = s.pollVoterHandles,
+                                                                    questionPrompt = s.questionPrompt,
+                                                                    countdownTitle = s.countdownTitle,
+                                                                    countdownEpochMs = s.countdownEpochMs,
+                                                                    countdownTimezone = s.countdownTimezone,
+                                                                    audience = s.audience,
+                                                                    canvasElementsJson = s.canvasElementsJson,
+                                                                    timeLabel = formatRelativeTime(s.createdAt),
+                                                                    viewsCount = s.viewsCount,
+                                                                    reactionsCount = s.reactionsCount,
+                                                                    viewers = s.viewers,
+                                                                    replies = s.replies,
+                                                                    highlightTitle = s.highlightTitle,
+                                                                    promotedCommunityId = s.promotedCommunityId,
+                                                                    promotedCommunityName = s.promotedCommunityName,
+                                                                    linkUrl = s.linkUrl
+                                                                )
+                                                            }
+                                                        )
+                                                    } else {
+                                                        val p = acct.persona!!
+                                                        StoryAccountDeck(
+                                                            accountKey = acct.accountKey,
+                                                            isOwner = false,
+                                                            handle = acct.handle,
+                                                            displayName = acct.displayName,
+                                                            initials = acct.initials,
+                                                            avatarColorHex = acct.avatarColorHex,
+                                                            avatarMediaKey = acct.avatarMediaKey,
+                                                            verified = acct.verified,
+                                                            persona = p,
+                                                            segments = listOf(
+                                                                StorySegmentItem(
+                                                                    id = "persona_story_${p.id}",
+                                                                    mediaKey = p.samplePostMediaKey,
+                                                                    videoUrl = p.sampleVideoUrl,
+                                                                    overlayText = p.sampleStoryText,
+                                                                    sticker = p.role.label.uppercase(),
+                                                                    musicTrack = "Trending Creator Audio",
+                                                                    timeLabel = "2h",
+                                                                    viewsCount = (p.simulatedFollowers / 25L).coerceAtLeast(150L),
+                                                                    reactionsCount = (p.simulatedFollowers / 200L).coerceAtLeast(24L)
+                                                                )
                                                             )
                                                         )
                                                     }
-                                                    CelebrityCatalog.DIRECTORY
-                                                        .filter { it.id !in profile.blockedAccountIds }
-                                                        .forEach { p ->
-                                                            add(
-                                                                StoryAccountDeck(
-                                                                    accountKey = p.id,
-                                                                    isOwner = false,
-                                                                    handle = p.handle,
-                                                                    displayName = p.name,
-                                                                    initials = p.initials,
-                                                                    avatarColorHex = p.avatarColorHex,
-                                                                    avatarMediaKey = null,
-                                                                    verified = p.verifiedSimulated,
-                                                                    persona = p,
-                                                                    segments = listOf(
-                                                                        StorySegmentItem(
-                                                                            id = "persona_story_${p.id}",
-                                                                            mediaKey = p.samplePostMediaKey,
-                                                                            videoUrl = p.sampleVideoUrl,
-                                                                            overlayText = p.sampleStoryText,
-                                                                            sticker = p.role.label.uppercase(),
-                                                                            musicTrack = "Trending Creator Audio",
-                                                                            timeLabel = "2h",
-                                                                            viewsCount = (p.simulatedFollowers / 25L).coerceAtLeast(150L),
-                                                                            reactionsCount = (p.simulatedFollowers / 200L).coerceAtLeast(24L)
-                                                                        )
-                                                                    )
-                                                                )
-                                                            )
-                                                        }
                                                 }
                                             }
 

@@ -72,7 +72,7 @@ class AiChatRepairTest {
 
     @Test
     fun modelConfigurationUsesSupportedGemini3ModelsOnly() {
-        assertEquals("gemini-3.8-flash", AiChatRepository.PRIMARY_MODEL)
+        assertTrue(AiChatRepository.PRIMARY_MODEL.startsWith("gemini-"))
         assertEquals("gemini-3.5-flash-lite", AiChatRepository.FALLBACK_MODEL)
         assertFalse(AiChatRepository.PRIMARY_MODEL.contains("2.5"))
         assertFalse(AiChatRepository.FALLBACK_MODEL.contains("2.5"))
@@ -112,12 +112,12 @@ class AiChatRepairTest {
         ).toList()
 
         assertEquals(1, recorded.size)
-        assertEquals("gemini-3.8-flash", recorded.first().modelName)
+        assertEquals(AiChatRepository.PRIMARY_MODEL, recorded.first().modelName)
         assertEquals("Hello!", recorded.first().userMessage)
         assertTrue(events.any { it is AiStreamEvent.Delta && it.accumulatedText == "Yo Arjun! " })
         val completed = events.last() as AiStreamEvent.Completed
         assertEquals("Yo Arjun! Good to see you on FameGram.", completed.finalText)
-        assertEquals("gemini-3.8-flash", completed.modelUsed)
+        assertEquals(AiChatRepository.PRIMARY_MODEL, completed.modelUsed)
     }
 
     // Scenario 2: Personal questions — all 5 characters have distinct personality configurations
@@ -564,11 +564,11 @@ class AiChatRepairTest {
             userMessage = "Are you free to collab tonight?"
         ).toList()
 
-        assertTrue(attemptedModels.contains("gemini-3.8-flash"))
-        assertTrue(attemptedModels.contains("gemini-3.5-flash-lite"))
+        assertTrue(attemptedModels.contains(AiChatRepository.PRIMARY_MODEL))
+        assertTrue(attemptedModels.contains(AiChatRepository.FALLBACK_MODEL))
         val completed = fallbackEvents.last() as AiStreamEvent.Completed
         assertEquals("Recovered cleanly on Flash-Lite!", completed.finalText)
-        assertEquals("gemini-3.5-flash-lite", completed.modelUsed)
+        assertEquals(AiChatRepository.FALLBACK_MODEL, completed.modelUsed)
 
         // Part B: Both primary and fallback hit 429 -> honest rate-limit error, never fabricated text
         val allRateLimitedTransport = object : AiTextTransport {

@@ -55,7 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -127,12 +130,22 @@ fun ExploreScreen(
         boostNewCreators: Boolean
     ) -> Unit = { _, _, _, _ -> },
     onOpenPremium: () -> Unit = {},
-    initialQuery: String = ""
+    initialQuery: String = "",
+    autoFocusSearchNonce: Int = 0
 ) {
     var query by remember { mutableStateOf(initialQuery) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(initialQuery) {
         if (initialQuery.isNotBlank()) {
             query = initialQuery
+        }
+    }
+    LaunchedEffect(autoFocusSearchNonce) {
+        if (autoFocusSearchNonce > 0) {
+            delay(120L)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
         }
     }
     var searchTab by remember { mutableStateOf("All") }
@@ -366,6 +379,7 @@ fun ExploreScreen(
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .focusRequester(searchFocusRequester)
                             .testTag("explore_search_input")
                     )
                     Surface(

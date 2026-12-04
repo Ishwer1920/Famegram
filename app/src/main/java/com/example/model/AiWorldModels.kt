@@ -90,8 +90,9 @@ data class AiCharacter(
 @Keep
 @IgnoreExtraProperties
 data class UserAiCharacterState(
-    @DocumentId val characterId: String = "",
+    val characterId: String = "",
     val userId: String = "",
+    val profileId: String = "",
     val followed: Boolean = false,
     val muted: Boolean = false,
     val memoryEnabled: Boolean = true,

@@ -1,12 +1,15 @@
 package com.example.data
 
 import com.example.core.OperationType
+import com.example.core.PerformanceMonitor
+import com.example.core.UserFacingErrorMapper
 import com.example.core.handleFirestoreError
 import com.example.engine.AdminSecurityEngine
 import com.example.engine.AdminVerificationOutcome
 import com.example.model.AdminAccessAttemptState
 import com.example.model.AdminAnnouncementRecord
 import com.example.model.AdminAuditLogEntry
+import com.example.model.AdminPermission
 import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
 import com.example.model.AdminTeamMember
@@ -16,6 +19,7 @@ import com.example.model.FcmDeviceTokenRecord
 import com.example.model.GlobalAdminConfig
 import com.example.model.NotificationDeliveryDiagnostic
 import com.example.model.NotificationPriorityLevel
+import com.example.model.RegisteredUserLookup
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -29,15 +33,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 
 /**
- * Firestore-backed Zero-Trust Admin & Team RBAC Repository.
+ * Firestore-backed Zero-Trust Admin & Team RBAC Repository (Phases 4, 5 & 9).
  *
- * All privileged writes (`/adminConfig/global`, `/adminSessions/{uid}`, `/adminAuditLogs/{id}`,
- * `/adminTeam/{id}`, `/adminAnnouncements/{id}`, user moderation/overrides) are strictly gated by
- * `firestore.rules` allowing ONLY the verified allowlisted CEO (`ishwer1920@gmail.com`) and
- * backend-verified team roles.
+ * Key fixes for Admin Access Denied bug:
+ * 1. Forces fresh Firebase Auth ID token (`getIdToken(true)`) before verifying admin identity
+ *    so `request.auth.token.email` and custom claims are guaranteed fresh for `firestore.rules`.
+ * 2. Normalizes email (`trim().lowercase()`) and resolves BOTH Founder CEO and UID-verified
+ *    `/adminTeam/{uid}` assignments (including accepting pending `INVITED` invitations).
+ * 3. Protects CEO assignment against unauthorized promotion/modification both client-side and in rules.
+ * 4. Supports authorized registered-user search by Gmail/username/displayName (UID-verified before invite).
+ * 5. Uses Firebase Auth `sendPasswordResetEmail` when a password-setup link is requested — never plaintext passwords.
  */
 class AdminRepository(
     private val db: FirebaseFirestore,
@@ -55,7 +65,10 @@ class AdminRepository(
     fun observeGlobalConfig(): Flow<GlobalAdminConfig> {
         if (auth.currentUser == null) return flowOf(GlobalAdminConfig())
         return globalConfigDoc().snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminConfig/global") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminConfig/global") }
             .map { snap ->
+                PerformanceMonitor.recordFirestoreRead()
                 if (snap.exists()) {
                     snap.toObject(
                         GlobalAdminConfig::class.java,
@@ -69,12 +82,37 @@ class AdminRepository(
     }
 
     fun observeAdminSession(uid: String): Flow<AdminSession?> {
-        if (auth.currentUser?.uid != uid) return flowOf(null)
+        if (auth.currentUser?.uid != uid || uid.isBlank()) return flowOf(null)
         return sessionDoc(uid).snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminSessions/$uid") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminSessions/$uid") }
             .map { snap ->
                 if (snap.exists()) {
                     snap.toObject(
                         AdminSession::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+            }
+            .catch { emit(null) }
+    }
+
+    /**
+     * Observes the current user's own `/adminTeam/{uid}` assignment (readable by the user
+     * themselves per `firestore.rules`) so invited teammates see their invitation and
+     * revoked teammates lose access immediately in real time.
+     */
+    fun observeOwnTeamAssignment(uid: String): Flow<AdminTeamMember?> {
+        if (auth.currentUser?.uid != uid || uid.isBlank()) return flowOf(null)
+        return teamCol().document(uid).snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminTeam/$uid") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminTeam/$uid") }
+            .map { snap ->
+                if (snap.exists()) {
+                    snap.toObject(
+                        AdminTeamMember::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 } else {
@@ -90,7 +128,10 @@ class AdminRepository(
             .orderBy("timestampEpochMs", Query.Direction.DESCENDING)
             .limit(limitCount)
             .snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminAuditLogs") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminAuditLogs") }
             .map { snap ->
+                PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
                 snap.toObjects(
                     AdminAuditLogEntry::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -105,7 +146,10 @@ class AdminRepository(
             .orderBy("invitedAtEpochMs", Query.Direction.DESCENDING)
             .limit(60)
             .snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminTeam") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminTeam") }
             .map { snap ->
+                PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
                 snap.toObjects(
                     AdminTeamMember::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -120,7 +164,10 @@ class AdminRepository(
             .orderBy("createdAtEpochMs", Query.Direction.DESCENDING)
             .limit(limitCount)
             .snapshots()
+            .onStart { PerformanceMonitor.registerListener("adminAnnouncements") }
+            .onCompletion { PerformanceMonitor.unregisterListener("adminAnnouncements") }
             .map { snap ->
+                PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
                 snap.toObjects(
                     AdminAnnouncementRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -135,7 +182,10 @@ class AdminRepository(
             .orderBy("createdAtEpochMs", Query.Direction.DESCENDING)
             .limit(limitCount)
             .snapshots()
+            .onStart { PerformanceMonitor.registerListener("notificationDiagnostics") }
+            .onCompletion { PerformanceMonitor.unregisterListener("notificationDiagnostics") }
             .map { snap ->
+                PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
                 snap.toObjects(
                     NotificationDeliveryDiagnostic::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -151,6 +201,7 @@ class AdminRepository(
                 .limit(20)
                 .get()
                 .await()
+            PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
             val list = snap.documents.map { doc ->
                 FcmDeviceTokenRecord(
                     id = doc.id,
@@ -173,57 +224,221 @@ class AdminRepository(
         }
     }
 
+    /**
+     * Phase 5.1: Authorized registered-user search by Gmail, display name, or username.
+     * Enforced by `firestore.rules` (caller must hold `TEAM_INVITE`, `USERS_SEARCH`, or `CEO`).
+     * Never exposes the entire user database; returns bounded, UID-verified matches for confirmation.
+     */
+    suspend fun searchRegisteredUsers(queryText: String, limitCount: Long = 20L): Result<List<RegisteredUserLookup>> {
+        val clean = queryText.trim().lowercase().removePrefix("@")
+        if (clean.length < 2) return Result.success(emptyList())
+        PerformanceMonitor.beginTrace("admin_search_users")
+        return try {
+            val snap = db.collection("users").limit(80L).get().await()
+            PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
+            val matches = snap.documents.mapNotNull { doc ->
+                val email = (doc.getString("emailLower") ?: doc.getString("email")).orEmpty().trim().lowercase()
+                val username = doc.getString("username").orEmpty()
+                val displayName = doc.getString("displayName").orEmpty()
+                val hits = email.contains(clean) ||
+                    username.lowercase().contains(clean) ||
+                    displayName.lowercase().contains(clean) ||
+                    doc.id.lowercase() == clean
+                if (!hits) return@mapNotNull null
+                RegisteredUserLookup(
+                    uid = doc.id,
+                    email = email,
+                    username = username,
+                    displayName = displayName,
+                    activeProfileId = doc.getString("activeProfileId").orEmpty().ifBlank { "primary" },
+                    subscriptionTier = doc.getString("subscriptionTier").orEmpty().ifBlank { "FREE" },
+                    suspended = doc.getBoolean("accountSuspended") ?: false
+                )
+            }
+                .sortedWith(
+                    compareByDescending<RegisteredUserLookup> { it.email == clean }
+                        .thenByDescending { it.email.startsWith(clean) }
+                        .thenByDescending { it.username.lowercase().startsWith(clean) }
+                )
+                .take(limitCount.toInt())
+            PerformanceMonitor.endTrace("admin_search_users")
+            Result.success(matches)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PerformanceMonitor.endTrace("admin_search_users")
+            handleFirestoreError(e, OperationType.LIST, "users")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    /**
+     * Phase 5.1-5.6: Invite or update a UID-verified registered teammate.
+     * - Keyed by verified Firebase `uid` (`adminTeam/{targetUid}`) to prevent duplicate assignments.
+     * - Blocks non-Founder admins from granting or mutating `CEO` role.
+     * - Optionally sends a secure Firebase Auth password-setup/reset email (NEVER plaintext passwords).
+     */
     suspend fun inviteOrUpdateTeamMember(
+        targetUid: String,
         email: String,
         displayName: String,
+        username: String = "",
         rolePreset: AdminRolePreset,
         customRoleName: String,
         permissions: List<String>,
+        actorSession: AdminSession? = null,
+        sendPasswordSetupEmail: Boolean = false,
         active: Boolean = true
-    ): Result<Unit> {
-        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Admin must be signed in."))
-        val cleanEmail = email.trim().lowercase()
-        if (!cleanEmail.contains("@") || cleanEmail.length < 5) {
-            return Result.failure(IllegalArgumentException("Enter a valid Google email address."))
+    ): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        val cleanUid = targetUid.trim()
+        val cleanEmail = AdminSecurityEngine.normalizeEmail(email)
+        if (cleanUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Select a verified registered user account first."))
         }
-        val docId = "tm_${cleanEmail.replace(Regex("[^a-z0-9]"), "_").take(50)}"
+        if (!cleanEmail.contains("@") || cleanEmail.length < 5) {
+            return Result.failure(IllegalArgumentException("A valid registered Google email is required."))
+        }
+
+        val actorIsFounder = AdminSecurityEngine.isAllowlistedAdminEmail(actor.email) || (actorSession?.isFounderCeo == true)
+        if (rolePreset == AdminRolePreset.CEO && !actorIsFounder) {
+            return Result.failure(SecurityException("Only the Founder CEO can assign CEO access."))
+        }
+
         val nowMs = System.currentTimeMillis()
         val resolvedTitle = customRoleName.trim().take(40).ifBlank { rolePreset.title }
+        val normalizedPerms = if (rolePreset == AdminRolePreset.CEO) {
+            AdminPermission.ALL_KEYS.toList()
+        } else {
+            permissions.map { it.trim().uppercase() }
+                .filter { it in AdminPermission.ALL_KEYS }
+                .distinct()
+                .ifEmpty { rolePreset.defaultPermissions.toList() }
+                .take(30)
+        }
+
         return try {
-            teamCol().document(docId).set(
+            val docRef = teamCol().document(cleanUid)
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val existingRole = existingSnap?.getString("rolePreset").orEmpty()
+            if (existingRole.equals("CEO", ignoreCase = true) && !actorIsFounder) {
+                return Result.failure(SecurityException("CEO assignments are protected and can only be modified by the Founder CEO."))
+            }
+
+            val existingStatus = existingSnap?.getString("status").orEmpty()
+            val nextStatus = when {
+                !active -> "REVOKED"
+                existingStatus == "ACTIVE" -> "ACTIVE"
+                else -> "INVITED"
+            }
+
+            val payload = mapOf(
+                "uid" to cleanUid,
+                "email" to cleanEmail,
+                "displayName" to displayName.trim().take(60).ifBlank { cleanEmail.substringBefore("@") },
+                "username" to username.trim().take(40),
+                "rolePreset" to rolePreset.id,
+                "roleId" to rolePreset.id,
+                "roleTitle" to resolvedTitle,
+                "customRole" to (rolePreset == AdminRolePreset.CUSTOM || customRoleName.isNotBlank()),
+                "customRoleName" to customRoleName.trim().take(40),
+                "active" to active,
+                "status" to nextStatus,
+                "permissions" to normalizedPerms,
+                "invitedByUid" to actor.uid,
+                "invitedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
+                "invitedAtEpochMs" to (existingSnap?.getLong("invitedAtEpochMs") ?: nowMs),
+                "acceptedAtEpochMs" to (existingSnap?.getLong("acceptedAtEpochMs") ?: 0L),
+                "lastLoginEpochMs" to (existingSnap?.getLong("lastLoginEpochMs") ?: 0L),
+                "revokedAtEpochMs" to if (active) 0L else nowMs,
+                "revokedByEmail" to if (active) "" else AdminSecurityEngine.normalizeEmail(actor.email),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            PerformanceMonitor.recordFirestoreWrite()
+
+            var setupEmailNote = ""
+            if (sendPasswordSetupEmail) {
+                val resetSent = runCatching { auth.sendPasswordResetEmail(cleanEmail).await() }.isSuccess
+                setupEmailNote = if (resetSent) {
+                    " Secure password-setup link sent via Firebase Auth."
+                } else {
+                    " Teammate will sign in with their verified Google account."
+                }
+            }
+
+            appendAuditLog(
+                action = if (existingSnap?.exists() == true) "TEAM_MEMBER_UPDATED" else "TEAM_MEMBER_INVITED",
+                targetId = cleanUid,
+                summary = "Assigned $resolvedTitle to $cleanEmail (${normalizedPerms.size} perms, status=$nextStatus)"
+            )
+            Result.success(
+                "${if (existingSnap?.exists() == true) "Updated" else "Invited"} $cleanEmail as $resolvedTitle.$setupEmailNote"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "adminTeam/$cleanUid")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    /**
+     * Lets an invited authenticated teammate accept their own UID-matched invitation.
+     */
+    suspend fun acceptOwnInvitation(): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        val uid = user.uid
+        val nowMs = System.currentTimeMillis()
+        return try {
+            runCatching { user.getIdToken(true).await() }
+            teamCol().document(uid).update(
                 mapOf(
-                    "email" to cleanEmail,
-                    "displayName" to displayName.trim().take(60).ifBlank { cleanEmail.substringBefore("@") },
-                    // Preserves firestore.rules requirements (rolePreset + active) AND AdminTeamMember fields
-                    "rolePreset" to rolePreset.name,
-                    "customRoleName" to customRoleName.trim().take(40),
-                    "active" to active,
-                    "roleId" to rolePreset.id,
-                    "roleTitle" to resolvedTitle,
-                    "customRole" to customRoleName.isNotBlank(),
-                    "status" to if (active) "ACTIVE" else "REVOKED",
-                    "permissions" to permissions.distinct().take(20),
-                    "invitedByEmail" to actor.email.orEmpty().lowercase(),
-                    "invitedAtEpochMs" to nowMs,
-                    "revokedAtEpochMs" to if (active) 0L else nowMs,
+                    "status" to "ACTIVE",
+                    "active" to true,
+                    "acceptedAtEpochMs" to nowMs,
+                    "lastLoginEpochMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$uid")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun suspendTeamMember(memberId: String, email: String): Result<Unit> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            teamCol().document(memberId).update(
+                mapOf(
+                    "active" to false,
+                    "status" to "SUSPENDED",
+                    "revokedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
-                action = "TEAM_MEMBER_UPSERT",
-                targetId = cleanEmail,
-                summary = "Assigned $resolvedTitle (${permissions.size} perms, status=${if (active) "ACTIVE" else "REVOKED"})"
+                action = "TEAM_MEMBER_SUSPENDED",
+                targetId = memberId,
+                summary = "Suspended admin access for $email"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "adminTeam/$docId")
-            Result.failure(e)
+            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
     suspend fun revokeTeamMember(memberId: String, email: String): Result<Unit> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         val nowMs = System.currentTimeMillis()
         return try {
             teamCol().document(memberId).update(
@@ -231,12 +446,14 @@ class AdminRepository(
                     "active" to false,
                     "status" to "REVOKED",
                     "revokedAtEpochMs" to nowMs,
+                    "revokedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
                 action = "TEAM_MEMBER_REVOKE",
-                targetId = email.ifBlank { memberId },
+                targetId = memberId,
                 summary = "Revoked team access for $email"
             )
             Result.success(Unit)
@@ -244,7 +461,7 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -255,12 +472,14 @@ class AdminRepository(
                     "active" to true,
                     "status" to "ACTIVE",
                     "revokedAtEpochMs" to 0L,
+                    "revokedByEmail" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
                 action = "TEAM_MEMBER_REACTIVATE",
-                targetId = email.ifBlank { memberId },
+                targetId = memberId,
                 summary = "Restored active team access for $email"
             )
             Result.success(Unit)
@@ -268,7 +487,7 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -282,7 +501,7 @@ class AdminRepository(
         deepLinkDestination: String,
         expiresInHours: Long
     ): Result<String> {
-        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Admin must be signed in."))
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         val cleanTitle = title.trim().take(100)
         val cleanBody = body.trim().take(240)
         if (cleanTitle.isEmpty() || cleanBody.isEmpty()) {
@@ -295,7 +514,6 @@ class AdminRepository(
             ref.set(
                 mapOf(
                     "title" to cleanTitle,
-                    // Writes both firestore.rules fields (body, audienceTarget, status) AND AdminAnnouncementRecord fields
                     "body" to cleanBody,
                     "message" to cleanBody,
                     "category" to category.uppercase().take(40),
@@ -311,7 +529,7 @@ class AdminRepository(
                     "startAtEpochMs" to nowMs,
                     "expiresAtEpochMs" to expiresAt,
                     "createdByUid" to actor.uid,
-                    "createdByEmail" to actor.email.orEmpty().lowercase(),
+                    "createdByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
                     "status" to "BACKEND_CREATED",
                     "deliveryStatus" to "BACKEND_CREATED",
                     "recipientCount" to 1L,
@@ -323,9 +541,8 @@ class AdminRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
 
-            // Also deliver immediately into target user's own notifications collection when targeting SPECIFIC_USER
-            // or self-previewing so in-app activity feed & Home banner reflect it right away alongside Cloud Functions FCM fan-out.
             val directUid = if (audienceTarget == AnnouncementAudienceTarget.SPECIFIC_USER && targetValue.isNotBlank()) {
                 targetValue.trim()
             } else {
@@ -369,20 +586,44 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "adminAnnouncements")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
+    /**
+     * Phase 4 Fix: Reliable, zero-trust admin session verification.
+     * 1. Refreshes Firebase Auth ID token (`getIdToken(true)`) so token email/claims are fresh.
+     * 2. Normalizes email (`trim().lowercase()`).
+     * 3. Checks Founder CEO OR backend `/adminTeam/{uid}` assignment (including accepting `INVITED` invitations).
+     * 4. Fetches server-managed verifier digest from `/adminConfig/security` when available.
+     * 5. Evaluates passcode with constant-time digest comparison & rate limiting.
+     * 6. Writes server-validated `/adminSessions/{uid}` with resolved role & granular permissions.
+     */
     suspend fun verifyAndStartAdminSession(rawCredential: String): Result<AdminVerificationOutcome> {
         val user = auth.currentUser
             ?: return Result.success(
                 AdminVerificationOutcome.Denied(
-                    message = "Sign in with an authorized Google administrator account first.",
+                    message = "Your session has expired. Please sign in again.",
                     remainingAttempts = 0
                 )
             )
+        PerformanceMonitor.beginTrace("admin_verify_session")
+
+        // Step 1: Force-refresh Firebase Auth token so `request.auth.token.email` & custom claims are fresh
+        val tokenRefreshResult = runCatching { user.getIdToken(true).await() }
+        if (tokenRefreshResult.isFailure) {
+            PerformanceMonitor.endTrace("admin_verify_session")
+            return Result.success(
+                AdminVerificationOutcome.Denied(
+                    message = UserFacingErrorMapper.messageFor(tokenRefreshResult.exceptionOrNull(), "auth"),
+                    remainingAttempts = 0
+                )
+            )
+        }
+
         val uid = user.uid
-        val email = user.email.orEmpty()
+        val tokenEmail = (tokenRefreshResult.getOrNull()?.claims?.get("email") as? String).orEmpty()
+        val email = AdminSecurityEngine.normalizeEmail(tokenEmail.ifBlank { user.email })
         val nowMs = System.currentTimeMillis()
 
         return try {
@@ -391,14 +632,37 @@ class AdminRepository(
                 ?.toObject(AdminAccessAttemptState::class.java)
                 ?: AdminAccessAttemptState(id = uid, uid = uid)
 
-            // Fetch server-managed salted hash if present (readable ONLY by allowlisted admin per rules)
+            // Step 2: Check backend `/adminTeam/{uid}` assignment (always readable by own UID per rules)
+            val ownTeamSnap = runCatching { teamCol().document(uid).get().await() }.getOrNull()
+            val teamMember = ownTeamSnap?.takeIf { it.exists() }
+                ?.toObject(AdminTeamMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            val isFounder = AdminSecurityEngine.isAllowlistedAdminEmail(email)
+            val isEligibleTeam = AdminSecurityEngine.isTeamMemberEligible(teamMember, uid, email)
+
+            // Step 3: If invited teammate is verifying for the first time, accept invitation before reading `/adminConfig/security`
+            if (!isFounder && isEligibleTeam && teamMember?.status.equals("INVITED", ignoreCase = true)) {
+                runCatching {
+                    teamCol().document(uid).update(
+                        mapOf(
+                            "status" to "ACTIVE",
+                            "active" to true,
+                            "acceptedAtEpochMs" to nowMs,
+                            "lastLoginEpochMs" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            // Step 4: Fetch server-managed salted hash if present (readable by Founder CEO & active team members)
             var salt = AdminSecurityEngine.DEFAULT_DIGEST_SALT
             var expectedDigest = AdminSecurityEngine.FALLBACK_VERIFIER_DIGEST
-            if (AdminSecurityEngine.isAllowlistedAdminEmail(email)) {
+            if (isFounder || isEligibleTeam) {
                 val secSnap = runCatching { securityConfigDoc().get().await() }.getOrNull()
                 if (secSnap != null && secSnap.exists()) {
                     val remoteSalt = secSnap.getString("salt").orEmpty()
-                    val remoteDigest = secSnap.getString("passcodeHash").orEmpty()
+                    val remoteDigest = (secSnap.getString("passcodeHash") ?: secSnap.getString("verifierDigest")).orEmpty()
                     if (remoteSalt.isNotBlank() && remoteDigest.length == 64) {
                         salt = remoteSalt
                         expectedDigest = remoteDigest
@@ -412,7 +676,9 @@ class AdminRepository(
                 attemptState = prevAttempt,
                 expectedDigest = expectedDigest,
                 salt = salt,
-                nowMs = nowMs
+                nowMs = nowMs,
+                uid = uid,
+                teamMember = teamMember
             )
 
             when (outcome) {
@@ -428,22 +694,36 @@ class AdminRepository(
                             )
                         ).await()
                     }
+                    if (!isFounder && teamMember != null) {
+                        runCatching {
+                            teamCol().document(uid).update(
+                                mapOf(
+                                    "lastLoginEpochMs" to nowMs,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
                     sessionDoc(uid).set(
                         mapOf(
                             "uid" to uid,
-                            "adminEmail" to email.trim().lowercase(),
-                            "role" to "CEO",
+                            "adminEmail" to email,
+                            "role" to outcome.resolvedRole,
+                            "permissions" to outcome.resolvedPermissions.toList(),
+                            "isFounderCeo" to outcome.isFounderCeo,
                             "active" to true,
                             "issuedAtEpochMs" to nowMs,
                             "expiresAtEpochMs" to outcome.sessionExpiresAtEpochMs,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                    PerformanceMonitor.recordFirestoreWrite()
                     appendAuditLog(
                         action = "ADMIN_LOGIN",
                         targetId = uid,
-                        summary = "Verified CEO administrator session opened (30m TTL)."
+                        summary = "Verified ${outcome.resolvedRole} admin session opened (30m TTL)."
                     )
+                    PerformanceMonitor.endTrace("admin_verify_session")
                     Result.success(outcome)
                 }
 
@@ -461,14 +741,16 @@ class AdminRepository(
                             )
                         ).await()
                     }
+                    PerformanceMonitor.endTrace("admin_verify_session")
                     Result.success(outcome)
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PerformanceMonitor.endTrace("admin_verify_session")
             handleFirestoreError(e, OperationType.WRITE, "adminSessions/$uid")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -478,8 +760,10 @@ class AdminRepository(
             sessionDoc(uid).set(
                 mapOf(
                     "uid" to uid,
-                    "adminEmail" to auth.currentUser?.email.orEmpty().lowercase(),
-                    "role" to "CEO",
+                    "adminEmail" to AdminSecurityEngine.normalizeEmail(auth.currentUser?.email),
+                    "role" to "ADMIN",
+                    "permissions" to emptyList<String>(),
+                    "isFounderCeo" to false,
                     "active" to false,
                     "issuedAtEpochMs" to 0L,
                     "expiresAtEpochMs" to 0L,
@@ -489,7 +773,7 @@ class AdminRepository(
             appendAuditLog(
                 action = "ADMIN_LOGOUT",
                 targetId = uid,
-                summary = "Administrator manually ended elevated session."
+                summary = "Administrator manually locked elevated session."
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -505,7 +789,7 @@ class AdminRepository(
         auditSummary: String
     ): Result<Unit> {
         val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Admin must be signed in."))
+            ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         val nowMs = System.currentTimeMillis()
         return try {
             val payload = mapOf(
@@ -527,11 +811,12 @@ class AdminRepository(
                 "notificationsEnabledGlobally" to config.notificationsEnabledGlobally,
                 "navigationTabOrder" to config.navigationTabOrder.take(10),
                 "hiddenUiSections" to config.hiddenUiSections.take(20),
-                "updatedByEmail" to user.email.orEmpty().lowercase(),
+                "updatedByEmail" to AdminSecurityEngine.normalizeEmail(user.email),
                 "updatedAtEpochMs" to nowMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             globalConfigDoc().set(payload).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
                 action = auditAction,
                 targetId = "adminConfig/global",
@@ -542,17 +827,20 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "adminConfig/global")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
     suspend fun listUsersForAdmin(limitCount: Long = 50L): Result<List<AdminUserSummary>> {
+        PerformanceMonitor.beginTrace("admin_list_users")
         return try {
             val snap = db.collection("users").limit(limitCount).get().await()
+            PerformanceMonitor.recordFirestoreRead(snap.size().coerceAtLeast(1))
             val users = snap.documents.map { doc ->
                 val reported = (doc.get("reportedContentIds") as? List<*>)?.size ?: 0
                 AdminUserSummary(
                     uid = doc.id,
+                    email = (doc.getString("emailLower") ?: doc.getString("email")).orEmpty(),
                     username = doc.getString("username").orEmpty(),
                     displayName = doc.getString("displayName").orEmpty(),
                     subscriptionTier = doc.getString("subscriptionTier").orEmpty().ifBlank { "FREE" },
@@ -562,15 +850,18 @@ class AdminRepository(
                     reportedCount = reported,
                     suspended = doc.getBoolean("accountSuspended") ?: false,
                     suspensionReason = doc.getString("suspensionReason").orEmpty(),
-                    activeProfileId = doc.getString("activeProfileId").orEmpty().ifBlank { "primary" }
+                    activeProfileId = doc.getString("activeProfileId").orEmpty().ifBlank { "primary" },
+                    accountDeletionStatus = doc.getString("accountDeletionStatus").orEmpty()
                 )
             }
+            PerformanceMonitor.endTrace("admin_list_users")
             Result.success(users)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            PerformanceMonitor.endTrace("admin_list_users")
             handleFirestoreError(e, OperationType.LIST, "users")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -587,6 +878,7 @@ class AdminRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
                 action = if (suspended) "USER_SUSPEND" else "USER_RESTORE",
                 targetId = targetUid,
@@ -597,7 +889,7 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -627,6 +919,7 @@ class AdminRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            PerformanceMonitor.recordFirestoreWrite()
             appendAuditLog(
                 action = "SUBSCRIPTION_OVERRIDE",
                 targetId = targetUid,
@@ -637,7 +930,7 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
-            Result.failure(e)
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
@@ -651,7 +944,7 @@ class AdminRepository(
             auditLogsCol().add(
                 mapOf(
                     "adminUid" to user.uid,
-                    "adminEmail" to user.email.orEmpty().lowercase(),
+                    "adminEmail" to AdminSecurityEngine.normalizeEmail(user.email),
                     "action" to action.take(60),
                     "targetId" to targetId.take(120),
                     "summary" to summary.take(300),

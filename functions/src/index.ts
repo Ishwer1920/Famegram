@@ -17,8 +17,10 @@ const FAMEGRAM_DATABASE_ID =
 const FAMEGRAM_PACKAGE_NAME =
   process.env.FAMEGRAM_PACKAGE_NAME || "com.aistudio.famegram.vkqmxz";
 
-const app = admin.initializeApp();
+const app = admin.apps.length > 0 ? admin.app() : admin.initializeApp();
 const db = getFirestore(app, FAMEGRAM_DATABASE_ID);
+
+export { verifyPlaySubscription, handlePlayRtdnWebhook } from "./billing";
 
 const BASIC_MONTHLY_PRODUCT_ID = "famegram_basic_monthly";
 const PRO_MONTHLY_PRODUCT_ID = "famegram_pro_monthly";
@@ -680,24 +682,118 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-async function isAuthorizedTeamMember(email: string, requiredPermissions?: string[]): Promise<boolean> {
+const FOUNDER_CEO_EMAILS = new Set(["ishwer1920@gmail.com"]);
+const VALID_ADMIN_ROLES = new Set([
+  "CEO",
+  "SUPER_ADMIN",
+  "ADMIN",
+  "MODERATOR",
+  "SUPPORT",
+  "CUSTOM",
+]);
+
+interface ResolvedAdminAccess {
+  authorized: boolean;
+  isFounderCeo: boolean;
+  role: string;
+  permissions: string[];
+  status: string;
+  teamDocRef: FirebaseFirestore.DocumentReference | null;
+}
+
+async function resolveAdminAccess(
+  uid: string,
+  email: string,
+  requiredPermissions?: string[]
+): Promise<ResolvedAdminAccess> {
   const cleanEmail = email.trim().toLowerCase();
-  if (ADMIN_ALLOWLIST_EMAILS.has(cleanEmail)) return true;
-  const teamSnap = await db
-    .collection("adminTeam")
-    .where("email", "==", cleanEmail)
-    .where("active", "==", true)
-    .limit(1)
-    .get();
-  if (teamSnap.empty) return false;
-  const member = teamSnap.docs[0].data();
-  if (!requiredPermissions || requiredPermissions.length === 0) return true;
-  if (member.rolePreset === "CEO" || member.rolePreset === "SUPER_ADMIN") return true;
+  if (FOUNDER_CEO_EMAILS.has(cleanEmail)) {
+    return {
+      authorized: true,
+      isFounderCeo: true,
+      role: "CEO",
+      permissions: ["ALL"],
+      status: "ACTIVE",
+      teamDocRef: null,
+    };
+  }
+  const byUidRef = db.collection("adminTeam").doc(uid);
+  const byUidSnap = await byUidRef.get();
+  let docSnap: FirebaseFirestore.DocumentSnapshot | null = byUidSnap.exists ? byUidSnap : null;
+  if (!docSnap && cleanEmail) {
+    const legacySnap = await db
+      .collection("adminTeam")
+      .where("email", "==", cleanEmail)
+      .where("active", "==", true)
+      .limit(1)
+      .get();
+    if (!legacySnap.empty) {
+      docSnap = legacySnap.docs[0];
+    }
+  }
+  if (!docSnap || !docSnap.exists) {
+    return {
+      authorized: false,
+      isFounderCeo: false,
+      role: "NONE",
+      permissions: [],
+      status: "NONE",
+      teamDocRef: null,
+    };
+  }
+  const member = docSnap.data() || {};
+  const memberEmail = String(member.email || "").trim().toLowerCase();
+  const status = String(member.status || (member.active ? "ACTIVE" : "REVOKED")).toUpperCase();
+  const eligible =
+    member.active === true &&
+    (status === "ACTIVE" || status === "INVITED") &&
+    (!memberEmail || memberEmail === cleanEmail);
+  if (!eligible) {
+    return {
+      authorized: false,
+      isFounderCeo: false,
+      role: String(member.rolePreset || "NONE"),
+      permissions: [],
+      status,
+      teamDocRef: docSnap.ref,
+    };
+  }
+  const role = String(member.rolePreset || "ADMIN").toUpperCase();
   const perms: string[] = Array.isArray(member.permissions)
     ? member.permissions.map((p: unknown) => String(p).toUpperCase())
     : [];
-  if (perms.includes("ALL")) return true;
-  return requiredPermissions.some((req) => perms.includes(req.toUpperCase()));
+  if (!requiredPermissions || requiredPermissions.length === 0) {
+    return {
+      authorized: true,
+      isFounderCeo: false,
+      role,
+      permissions: perms,
+      status,
+      teamDocRef: docSnap.ref,
+    };
+  }
+  const hasPerm =
+    role === "CEO" ||
+    role === "SUPER_ADMIN" ||
+    perms.includes("ALL") ||
+    requiredPermissions.some((req) => perms.includes(req.toUpperCase()));
+  return {
+    authorized: hasPerm,
+    isFounderCeo: false,
+    role,
+    permissions: perms,
+    status,
+    teamDocRef: docSnap.ref,
+  };
+}
+
+async function isAuthorizedTeamMember(
+  uid: string,
+  email: string,
+  requiredPermissions?: string[]
+): Promise<boolean> {
+  const res = await resolveAdminAccess(uid, email, requiredPermissions);
+  return res.authorized;
 }
 
 /**
@@ -785,15 +881,20 @@ export const verifyAdminAccess = onCall(async (request) => {
     );
   }
 
-  const allowed = await isAuthorizedTeamMember(email);
-  if (!allowed) {
+  const access = await resolveAdminAccess(uid, email);
+  if (!access.authorized) {
     const nextFailed = failedAttempts + 1;
     const nextLock = nextFailed >= ADMIN_MAX_FAILED_ATTEMPTS ? now + ADMIN_LOCKOUT_MS : 0;
     await attemptRef.set(
       { uid, failedAttempts: nextFailed, lockedUntilEpochMs: nextLock, lastAttemptEpochMs: now },
       { merge: true }
     );
-    throw new HttpsError("permission-denied", "This account is not authorized for administrator access.");
+    throw new HttpsError(
+      "permission-denied",
+      access.status === "SUSPENDED" || access.status === "REVOKED"
+        ? "Your admin access has been suspended or revoked."
+        : "You don't have permission to access this section."
+    );
   }
 
   const securitySnap = await db.collection("adminConfig").doc("security").get();
@@ -818,15 +919,29 @@ export const verifyAdminAccess = onCall(async (request) => {
   }
 
   const expiresAtEpochMs = now + ADMIN_SESSION_TTL_MS;
-  const roleLabel = ADMIN_ALLOWLIST_EMAILS.has(email) ? "CEO" : "TEAM_ADMIN";
+  const roleLabel = access.isFounderCeo ? "CEO" : access.role;
   await attemptRef.set(
     { uid, failedAttempts: 0, lockedUntilEpochMs: 0, lastAttemptEpochMs: now },
     { merge: true }
   );
+  if (access.teamDocRef) {
+    await access.teamDocRef.set(
+      {
+        uid,
+        status: "ACTIVE",
+        acceptedAtEpochMs: access.status === "INVITED" ? now : undefined,
+        lastLoginEpochMs: now,
+        updatedAtEpochMs: now,
+      },
+      { merge: true }
+    );
+  }
   await db.collection("adminSessions").doc(uid).set({
     uid,
     adminEmail: email,
     active: true,
+    isFounderCeo: access.isFounderCeo,
+    permissions: access.permissions,
     issuedAtEpochMs: now,
     expiresAtEpochMs,
     role: roleLabel,
@@ -834,6 +949,7 @@ export const verifyAdminAccess = onCall(async (request) => {
   });
   await db.collection("adminAuditLogs").add({
     adminUid: uid,
+    actorUid: uid,
     adminEmail: email,
     action: "ADMIN_SESSION_VERIFIED",
     targetId: uid,
@@ -842,23 +958,37 @@ export const verifyAdminAccess = onCall(async (request) => {
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
-  return { verified: true, expiresAtEpochMs, role: roleLabel };
+  return {
+    verified: true,
+    expiresAtEpochMs,
+    role: roleLabel,
+    permissions: access.permissions,
+    isFounderCeo: access.isFounderCeo,
+  };
 });
 
 /**
  * 3C. Audited Server-Side Admin Global Config Update
- * Accepts canonical `"FEATURES"` permission (matching Android AdminRolePreset) plus `"MANAGE_FEATURES"`.
+ * Accepts canonical `"SYSTEM_CONFIG"`, `"AI_CONTROL_ACTIVITY"`, `"FEATURES"`, or `"MANAGE_FEATURES"`.
  */
 export const updateGlobalAdminConfig = onCall(async (request) => {
   const uid = request.auth?.uid;
   const email = String(request.auth?.token?.email || "").trim().toLowerCase();
-  if (!uid || !(await isAuthorizedTeamMember(email, ["FEATURES", "MANAGE_FEATURES"]))) {
-    throw new HttpsError("permission-denied", "Admin privileges required.");
+  if (
+    !uid ||
+    !(await isAuthorizedTeamMember(uid, email, [
+      "SYSTEM_CONFIG",
+      "AI_CONTROL_ACTIVITY",
+      "FEATURES",
+      "MANAGE_FEATURES",
+    ]))
+  ) {
+    throw new HttpsError("permission-denied", "You don't have permission to access this section.");
   }
   const sessionSnap = await db.collection("adminSessions").doc(uid).get();
   const session = sessionSnap.data();
   if (!session?.active || Number(session?.expiresAtEpochMs || 0) <= Date.now()) {
-    throw new HttpsError("permission-denied", "Active admin session required.");
+    throw new HttpsError("permission-denied", "Your session has expired. Please sign in again.");
   }
 
   const config = request.data?.config || {};
@@ -1320,3 +1450,532 @@ export const evaluateVerificationApplication = onCall(async (request) => {
   const updated = await db.collection("verificationApplications").doc(appId).get();
   return updated.data();
 });
+
+/**
+ * 6. Authorized Registered-User Search for Admin Team Selection (Phase 5)
+ */
+export const searchRegisteredUsersForAdmin = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !(await isAuthorizedTeamMember(uid, email, ["TEAM_VIEW", "TEAM_INVITE", "USERS_VIEW"]))) {
+    throw new HttpsError("permission-denied", "You don't have permission to access this section.");
+  }
+  const q = String(request.data?.query || "").trim().toLowerCase();
+  const results: Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    username: string;
+    existingAdminRole: string;
+  }> = [];
+  const seenUids = new Set<string>();
+
+  if (q.includes("@") && q.includes(".")) {
+    try {
+      const authUser = await admin.auth().getUserByEmail(q);
+      const userSnap = await db.collection("users").doc(authUser.uid).get();
+      const teamSnap = await db.collection("adminTeam").doc(authUser.uid).get();
+      const userData = userSnap.data() || {};
+      const teamData = teamSnap.exists ? teamSnap.data() || {} : {};
+      seenUids.add(authUser.uid);
+      results.push({
+        uid: authUser.uid,
+        email: (authUser.email || q).toLowerCase(),
+        displayName: String(userData.displayName || authUser.displayName || "Creator"),
+        username: String(userData.username || ""),
+        existingAdminRole: teamData.active ? String(teamData.rolePreset || "") : "",
+      });
+    } catch {
+      // Fall through to Firestore user scan
+    }
+  }
+
+  const usersSnap = await db.collection("users").limit(120).get();
+  const teamSnap = await db.collection("adminTeam").get();
+  const activeRoleByUid = new Map<string, string>();
+  teamSnap.docs.forEach((doc) => {
+    const d = doc.data();
+    if (d.active === true) {
+      activeRoleByUid.set(doc.id, String(d.rolePreset || ""));
+    }
+  });
+
+  for (const doc of usersSnap.docs) {
+    if (seenUids.has(doc.id)) continue;
+    const d = doc.data() || {};
+    const userEmail = String(d.emailLower || d.email || "").toLowerCase();
+    const displayName = String(d.displayName || "Creator");
+    const username = String(d.username || "");
+    if (
+      !q ||
+      userEmail.includes(q) ||
+      username.toLowerCase().includes(q) ||
+      displayName.toLowerCase().includes(q) ||
+      doc.id.toLowerCase().includes(q)
+    ) {
+      seenUids.add(doc.id);
+      results.push({
+        uid: doc.id,
+        email: userEmail,
+        displayName,
+        username,
+        existingAdminRole: activeRoleByUid.get(doc.id) || "",
+      });
+    }
+    if (results.length >= 25) break;
+  }
+
+  return { users: results };
+});
+
+/**
+ * 7. Invite or Update Admin Team Member (UID-Verified, Zero Plaintext Passwords, CEO-Protected)
+ */
+export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
+  const actorUid = request.auth?.uid;
+  const actorEmail = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!actorUid || !actorEmail) {
+    throw new HttpsError("unauthenticated", "Sign in required.");
+  }
+  const actorAccess = await resolveAdminAccess(actorUid, actorEmail, ["TEAM_INVITE", "TEAM_EDIT_ROLES"]);
+  if (!actorAccess.authorized) {
+    throw new HttpsError("permission-denied", "You don't have permission to access this section.");
+  }
+
+  const targetUid = String(request.data?.targetUid || "").trim();
+  const targetEmailInput = String(request.data?.email || "").trim().toLowerCase();
+  const rolePreset = String(request.data?.rolePreset || "ADMIN").trim().toUpperCase();
+  const customRoleName = String(request.data?.customRoleName || "").trim().slice(0, 48);
+  const permissions: string[] = Array.isArray(request.data?.permissions)
+    ? request.data.permissions.map((p: unknown) => String(p).trim().toUpperCase()).filter(Boolean)
+    : [];
+  const generatePasswordSetupLink = Boolean(request.data?.generatePasswordSetupLink);
+
+  if (!VALID_ADMIN_ROLES.has(rolePreset)) {
+    throw new HttpsError("invalid-argument", "Invalid admin role.");
+  }
+  if (rolePreset === "CEO" && !actorAccess.isFounderCeo) {
+    throw new HttpsError("permission-denied", "Only the Founder CEO can assign the CEO role.");
+  }
+
+  // Resolve and verify registered Firebase Auth account
+  let authUser: admin.auth.UserRecord;
+  try {
+    authUser = targetUid
+      ? await admin.auth().getUser(targetUid)
+      : await admin.auth().getUserByEmail(targetEmailInput);
+  } catch {
+    throw new HttpsError("not-found", "Target user must be an existing registered FameGram account.");
+  }
+
+  const verifiedUid = authUser.uid;
+  const verifiedEmail = (authUser.email || targetEmailInput).trim().toLowerCase();
+  if (!verifiedEmail) {
+    throw new HttpsError("invalid-argument", "Target account has no verified email address.");
+  }
+  if (FOUNDER_CEO_EMAILS.has(verifiedEmail) && !actorAccess.isFounderCeo) {
+    throw new HttpsError("permission-denied", "Cannot modify the Founder CEO account.");
+  }
+
+  const teamRef = db.collection("adminTeam").doc(verifiedUid);
+  const existingSnap = await teamRef.get();
+  if (existingSnap.exists && String(existingSnap.data()?.rolePreset || "") === "CEO" && !actorAccess.isFounderCeo) {
+    throw new HttpsError("permission-denied", "Only the Founder CEO can modify a CEO record.");
+  }
+
+  const nowMs = Date.now();
+  const prevStatus = existingSnap.exists ? String(existingSnap.data()?.status || "INVITED") : "INVITED";
+  const nextStatus = prevStatus === "ACTIVE" ? "ACTIVE" : "INVITED";
+  const displayName = String(request.data?.displayName || authUser.displayName || "Admin Teammate").slice(0, 60);
+  const username = String(request.data?.username || "").slice(0, 40);
+
+  await teamRef.set(
+    {
+      uid: verifiedUid,
+      email: verifiedEmail,
+      displayName,
+      username,
+      rolePreset,
+      customRoleName,
+      permissions,
+      active: true,
+      status: nextStatus,
+      addedByEmail: actorEmail,
+      invitedByUid: actorUid,
+      createdAtEpochMs: existingSnap.exists
+        ? Number(existingSnap.data()?.createdAtEpochMs || nowMs)
+        : nowMs,
+      updatedAtEpochMs: nowMs,
+      revokedByEmail: "",
+    },
+    { merge: true }
+  );
+
+  let passwordSetupLinkGenerated = false;
+  if (generatePasswordSetupLink) {
+    try {
+      await admin.auth().generatePasswordResetLink(verifiedEmail);
+      passwordSetupLinkGenerated = true;
+    } catch {
+      // Account may be Google-only; Google Sign-In works directly without a separate password
+    }
+  }
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: actorUid,
+    actorUid,
+    adminEmail: actorEmail,
+    action: existingSnap.exists ? "TEAM_MEMBER_UPDATED" : "TEAM_MEMBER_INVITED",
+    targetId: verifiedUid,
+    summary: `${existingSnap.exists ? "Updated" : "Invited"} ${verifiedEmail} as ${customRoleName || rolePreset} (${permissions.length} permissions).`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    ok: true,
+    uid: verifiedUid,
+    email: verifiedEmail,
+    status: nextStatus,
+    passwordSetupLinkGenerated,
+  };
+});
+
+/**
+ * 8. Accept Own Pending Admin Invitation
+ */
+export const acceptAdminInvitation = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) {
+    throw new HttpsError("unauthenticated", "Sign in required.");
+  }
+  const teamRef = db.collection("adminTeam").doc(uid);
+  const snap = await teamRef.get();
+  if (!snap.exists) {
+    throw new HttpsError("permission-denied", "No pending admin invitation found for this account.");
+  }
+  const data = snap.data() || {};
+  if (data.active !== true || String(data.email || "").trim().toLowerCase() !== email) {
+    throw new HttpsError("permission-denied", "Admin invitation is no longer active.");
+  }
+  const nowMs = Date.now();
+  await teamRef.set(
+    {
+      status: "ACTIVE",
+      acceptedAtEpochMs: nowMs,
+      updatedAtEpochMs: nowMs,
+    },
+    { merge: true }
+  );
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "TEAM_INVITATION_ACCEPTED",
+    targetId: uid,
+    summary: `${email} accepted ${String(data.rolePreset || "ADMIN")} invitation.`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true, status: "ACTIVE" };
+});
+
+/**
+ * 9. Suspend, Revoke, or Reactivate Admin Team Member
+ */
+export const revokeOrSuspendAdminMember = onCall(async (request) => {
+  const actorUid = request.auth?.uid;
+  const actorEmail = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!actorUid || !actorEmail) {
+    throw new HttpsError("unauthenticated", "Sign in required.");
+  }
+  const actorAccess = await resolveAdminAccess(actorUid, actorEmail, ["TEAM_REVOKE"]);
+  if (!actorAccess.authorized) {
+    throw new HttpsError("permission-denied", "You don't have permission to access this section.");
+  }
+  const targetUid = String(request.data?.targetUid || "").trim();
+  const mode = String(request.data?.mode || "REVOKE").trim().toUpperCase(); // REVOKE | SUSPEND | REACTIVATE
+  if (!targetUid || !["REVOKE", "SUSPEND", "REACTIVATE"].includes(mode)) {
+    throw new HttpsError("invalid-argument", "Valid targetUid and mode (REVOKE, SUSPEND, REACTIVATE) required.");
+  }
+  const teamRef = db.collection("adminTeam").doc(targetUid);
+  const snap = await teamRef.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Team member record not found.");
+  }
+  const targetData = snap.data() || {};
+  const targetEmail = String(targetData.email || "").trim().toLowerCase();
+  if (FOUNDER_CEO_EMAILS.has(targetEmail) || (String(targetData.rolePreset || "") === "CEO" && !actorAccess.isFounderCeo)) {
+    throw new HttpsError("permission-denied", "Cannot suspend or revoke the Founder CEO.");
+  }
+  const nowMs = Date.now();
+  const isReactivate = mode === "REACTIVATE";
+  await teamRef.set(
+    {
+      active: isReactivate,
+      status: isReactivate ? "ACTIVE" : mode === "SUSPEND" ? "SUSPENDED" : "REVOKED",
+      revokedByEmail: isReactivate ? "" : actorEmail,
+      updatedAtEpochMs: nowMs,
+    },
+    { merge: true }
+  );
+  if (!isReactivate) {
+    await db.collection("adminSessions").doc(targetUid).delete().catch(() => undefined);
+  }
+  await db.collection("adminAuditLogs").add({
+    adminUid: actorUid,
+    actorUid,
+    adminEmail: actorEmail,
+    action: isReactivate ? "TEAM_MEMBER_REACTIVATED" : mode === "SUSPEND" ? "TEAM_MEMBER_SUSPENDED" : "TEAM_MEMBER_REVOKED",
+    targetId: targetUid,
+    summary: `${mode} applied to ${targetEmail} by ${actorEmail}.`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true, mode };
+});
+
+/**
+ * 10. Fast & Complete Account Deletion Orchestrator (Phase 7 — Idempotent, Paginated, Retryable)
+ */
+const USER_DELETABLE_SUBCOLLECTIONS = [
+  "chats",
+  "groupChats",
+  "liveSessions",
+  "profiles",
+  "posts",
+  "stories",
+  "followers",
+  "sponsorships",
+  "collaborations",
+  "transactions",
+  "notifications",
+  "fcmTokens",
+  "preferences",
+  "calls",
+  "moderationAppeals",
+  "promotions",
+  "aiCharacterMemory",
+];
+
+async function deleteCollectionPaginated(
+  colRef: FirebaseFirestore.CollectionReference,
+  nestedSubcollection?: string
+): Promise<number> {
+  let deleted = 0;
+  while (true) {
+    const snap = await colRef.limit(150).get();
+    if (snap.empty) break;
+    if (nestedSubcollection) {
+      for (const doc of snap.docs) {
+        await deleteCollectionPaginated(doc.ref.collection(nestedSubcollection));
+      }
+    }
+    const batch = db.batch();
+    snap.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    deleted += snap.size;
+    if (snap.size < 150) break;
+  }
+  return deleted;
+}
+
+async function executeAccountDeletionWorkflow(uid: string, email: string): Promise<void> {
+  const reqRef = db.collection("accountDeletionRequests").doc(uid);
+  const userRef = db.collection("users").doc(uid);
+  const nowMs = Date.now();
+
+  try {
+    await reqRef.set(
+      {
+        uid,
+        status: "CLEANING_DATA",
+        updatedAtEpochMs: nowMs,
+        errorMessage: "",
+      },
+      { merge: true }
+    );
+
+    // 1. Paginated deletion of all user subcollections (preserving billingAudit for legal/billing integrity)
+    for (const sub of USER_DELETABLE_SUBCOLLECTIONS) {
+      const nested =
+        sub === "chats" || sub === "groupChats"
+          ? "messages"
+          : sub === "liveSessions"
+          ? "chat"
+          : undefined;
+      await deleteCollectionPaginated(userRef.collection(sub), nested);
+    }
+
+    // 2. Delete user-owned public_profiles, verificationApplications, account_archives, admin sessions
+    const pubSnap = await db.collection("public_profiles").where("ownerUserId", "==", uid).get();
+    if (!pubSnap.empty) {
+      const batch = db.batch();
+      pubSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    const verSnap = await db.collection("verificationApplications").where("userId", "==", uid).get();
+    if (!verSnap.empty) {
+      const batch = db.batch();
+      verSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    if (email) {
+      const emailHash = sha256Hex(email.trim().toLowerCase());
+      await db.collection("account_archives").doc(emailHash).delete().catch(() => undefined);
+    }
+
+    // 3. Remove user membership from shared communities WITHOUT destroying other users' shared communities
+    const memberCommunities = await db
+      .collection("communities")
+      .where("memberUids", "array-contains", uid)
+      .limit(200)
+      .get();
+    for (const cDoc of memberCommunities.docs) {
+      const data = cDoc.data() || {};
+      const members: string[] = Array.isArray(data.memberUids) ? data.memberUids : [];
+      const nextMembers = members.filter((m) => m !== uid);
+      if (data.ownerUid === uid && nextMembers.length === 0) {
+        await deleteCollectionPaginated(cDoc.ref.collection("posts"));
+        await cDoc.ref.delete();
+      } else {
+        await cDoc.ref.update({
+          memberUids: nextMembers,
+          memberCount: Math.max(0, nextMembers.length),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
+
+    await db.collection("adminSessions").doc(uid).delete().catch(() => undefined);
+    await db.collection("adminAccessState").doc(uid).delete().catch(() => undefined);
+    await userRef.delete().catch(() => undefined);
+
+    // 4. Clean any Storage media under users/{uid}/ if a default bucket is configured
+    await reqRef.set(
+      { status: "CLEANING_MEDIA", updatedAtEpochMs: Date.now() },
+      { merge: true }
+    );
+    try {
+      const bucket = admin.storage().bucket();
+      if (bucket && bucket.name) {
+        await bucket.deleteFiles({ prefix: `users/${uid}/` }).catch(() => undefined);
+      }
+    } catch {
+      // Storage bucket optional in this environment
+    }
+
+    // 5. Remove Firebase Auth account
+    await reqRef.set(
+      { status: "AUTHENTICATION_REMOVAL", updatedAtEpochMs: Date.now() },
+      { merge: true }
+    );
+    await admin.auth().deleteUser(uid).catch((err: { code?: string }) => {
+      if (err?.code !== "auth/user-not-found") {
+        throw err;
+      }
+    });
+
+    await reqRef.set(
+      {
+        status: "COMPLETED",
+        completedAtEpochMs: Date.now(),
+        updatedAtEpochMs: Date.now(),
+        errorMessage: "",
+      },
+      { merge: true }
+    );
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Account deletion cleanup error";
+    await reqRef.set(
+      {
+        status: "FAILED_REQUIRES_RETRY",
+        errorMessage: msg.slice(0, 240),
+        updatedAtEpochMs: Date.now(),
+      },
+      { merge: true }
+    );
+  }
+}
+
+export const requestAccountDeletion = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Your session has expired. Please sign in again.");
+  }
+  const backupCreated = Boolean(request.data?.backupCreated);
+  const reqRef = db.collection("accountDeletionRequests").doc(uid);
+  const existing = await reqRef.get();
+  const currentStatus = String(existing.data()?.status || "");
+  if (
+    currentStatus === "DELETION_PENDING" ||
+    currentStatus === "CLEANING_DATA" ||
+    currentStatus === "CLEANING_MEDIA" ||
+    currentStatus === "AUTHENTICATION_REMOVAL"
+  ) {
+    return { status: currentStatus, message: "Your account deletion is being processed." };
+  }
+
+  const nowMs = Date.now();
+  await reqRef.set(
+    {
+      uid,
+      emailHash: email ? sha256Hex(email) : "",
+      status: "DELETION_PENDING",
+      backupCreated,
+      requestedAtEpochMs: existing.exists
+        ? Number(existing.data()?.requestedAtEpochMs || nowMs)
+        : nowMs,
+      updatedAtEpochMs: nowMs,
+      errorMessage: "",
+    },
+    { merge: true }
+  );
+
+  await db
+    .collection("users")
+    .doc(uid)
+    .set(
+      {
+        accountDeletionStatus: "DELETION_PENDING",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    )
+    .catch(() => undefined);
+
+  await executeAccountDeletionWorkflow(uid, email);
+  const finalSnap = await reqRef.get();
+  return {
+    status: String(finalSnap.data()?.status || "COMPLETED"),
+    message: "Your account deletion is being processed.",
+  };
+});
+
+export const onAccountDeletionRequested = onDocumentCreated(
+  {
+    document: "accountDeletionRequests/{uid}",
+    database: FAMEGRAM_DATABASE_ID,
+  },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    const data = snap.data() || {};
+    const status = String(data.status || "");
+    if (status !== "DELETION_PENDING") return;
+    const uid = event.params.uid;
+    let email = "";
+    try {
+      const userRecord = await admin.auth().getUser(uid);
+      email = String(userRecord.email || "").trim().toLowerCase();
+    } catch {
+      email = "";
+    }
+    await executeAccountDeletionWorkflow(uid, email);
+  }
+);
+

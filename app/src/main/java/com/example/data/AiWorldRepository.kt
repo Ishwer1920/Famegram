@@ -63,16 +63,42 @@ class AiWorldRepository(
             .catch { emit(AiWorldCatalog.SEEDED_CHARACTERS) }
     }
 
-    fun observeUserAiStates(userId: String): Flow<Map<String, UserAiCharacterState>> = flow {
+    private fun memoryDocId(profileId: String, characterId: String): String {
+        val norm = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        return if (norm == com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID) {
+            characterId
+        } else {
+            "${norm}__${characterId}"
+        }
+    }
+
+    fun observeUserAiStates(
+        userId: String,
+        profileId: String = com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
+    ): Flow<Map<String, UserAiCharacterState>> = flow {
         val uid = requireUserId(userId)
+        val normProfile = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
         emitAll(
             userAiMemoryCol(uid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
-                        UserAiCharacterState::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).associateBy { it.characterId }
+                    snap.documents.mapNotNull { doc ->
+                        val parsed = doc.toObject(
+                            UserAiCharacterState::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: return@mapNotNull null
+                        val resolvedCharId = parsed.characterId.ifBlank {
+                            doc.id.substringAfter("__", doc.id)
+                        }
+                        parsed.copy(characterId = resolvedCharId)
+                    }
+                        .filter {
+                            com.example.engine.ProfileIsolationEngine.belongsToActiveProfile(
+                                it.profileId,
+                                normProfile
+                            )
+                        }
+                        .associateBy { it.characterId }
                 }
                 .catch { emit(emptyMap()) }
         )
@@ -81,16 +107,20 @@ class AiWorldRepository(
     suspend fun setFollowAiCharacter(
         userId: String,
         characterId: String,
-        followed: Boolean
+        followed: Boolean,
+        profileId: String = com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
     ): Result<Unit> {
-        val path = "users/$userId/aiCharacterMemory/$characterId"
+        val normProfile = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        val docId = memoryDocId(normProfile, characterId)
+        val path = "users/$userId/aiCharacterMemory/$docId"
         return try {
             val uid = requireUserId(userId)
             require(characterId.isNotBlank()) { "Character ID required" }
-            userAiMemoryCol(uid).document(characterId).set(
+            userAiMemoryCol(uid).document(docId).set(
                 mapOf(
                     "characterId" to characterId,
                     "userId" to uid,
+                    "profileId" to normProfile,
                     "followed" to followed,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -108,16 +138,20 @@ class AiWorldRepository(
     suspend fun setMuteAiCharacter(
         userId: String,
         characterId: String,
-        muted: Boolean
+        muted: Boolean,
+        profileId: String = com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
     ): Result<Unit> {
-        val path = "users/$userId/aiCharacterMemory/$characterId"
+        val normProfile = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        val docId = memoryDocId(normProfile, characterId)
+        val path = "users/$userId/aiCharacterMemory/$docId"
         return try {
             val uid = requireUserId(userId)
             require(characterId.isNotBlank()) { "Character ID required" }
-            userAiMemoryCol(uid).document(characterId).set(
+            userAiMemoryCol(uid).document(docId).set(
                 mapOf(
                     "characterId" to characterId,
                     "userId" to uid,
+                    "profileId" to normProfile,
                     "muted" to muted,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -135,16 +169,20 @@ class AiWorldRepository(
     suspend fun setAiMemoryEnabled(
         userId: String,
         characterId: String,
-        enabled: Boolean
+        enabled: Boolean,
+        profileId: String = com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
     ): Result<Unit> {
-        val path = "users/$userId/aiCharacterMemory/$characterId"
+        val normProfile = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        val docId = memoryDocId(normProfile, characterId)
+        val path = "users/$userId/aiCharacterMemory/$docId"
         return try {
             val uid = requireUserId(userId)
             require(characterId.isNotBlank()) { "Character ID required" }
-            userAiMemoryCol(uid).document(characterId).set(
+            userAiMemoryCol(uid).document(docId).set(
                 mapOf(
                     "characterId" to characterId,
                     "userId" to uid,
+                    "profileId" to normProfile,
                     "memoryEnabled" to enabled,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ),
@@ -161,12 +199,15 @@ class AiWorldRepository(
 
     /**
      * Clears persisted conversation messages, thread memory summary, and AI memory document
-     * for [characterId] while preserving follow/mute status if present.
+     * for [characterId] under [profileId] while preserving follow/mute status if present.
      */
     suspend fun clearConversationAndMemory(
         userId: String,
-        characterId: String
+        characterId: String,
+        profileId: String = com.example.engine.ProfileIsolationEngine.PRIMARY_PROFILE_ID
     ): Result<Unit> {
+        val normProfile = com.example.engine.ProfileIsolationEngine.normalizeProfileId(profileId)
+        val docId = memoryDocId(normProfile, characterId)
         val path = "users/$userId/chats/$characterId"
         return try {
             val uid = requireUserId(userId)
@@ -191,10 +232,11 @@ class AiWorldRepository(
                 ).await()
             }
 
-            userAiMemoryCol(uid).document(characterId).set(
+            userAiMemoryCol(uid).document(docId).set(
                 mapOf(
                     "characterId" to characterId,
                     "userId" to uid,
+                    "profileId" to normProfile,
                     "memorySummary" to "",
                     "rememberedFacts" to emptyList<String>(),
                     "updatedAt" to FieldValue.serverTimestamp()

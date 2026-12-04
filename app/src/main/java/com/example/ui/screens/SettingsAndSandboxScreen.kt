@@ -94,6 +94,8 @@ import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandViolet
 import com.example.ui.theme.PremiumLuxuryGradient
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemeModeSelectorGrid
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -117,6 +119,8 @@ fun SettingsAndSandboxScreen(
     settingsSectionOrder: List<String> = emptyList(),
     onBack: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
+    selectedThemeMode: ThemeMode = if (profile.darkMode) ThemeMode.OBSIDIAN_BLACK else ThemeMode.EDITORIAL_WHITE,
+    onSelectThemeMode: (ThemeMode) -> Unit = { mode -> onToggleDarkMode(mode.isDark) },
     onOpenPremium: () -> Unit = {},
     onOpenSandbox: () -> Unit = {},
     onOpenManageProfiles: () -> Unit = {},
@@ -301,33 +305,35 @@ fun SettingsAndSandboxScreen(
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Default.DarkMode, contentDescription = null, tint = BrandAmber)
+                                Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column {
-                                    Text("Dark Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("App Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     Text(
-                                        text = if (profile.darkMode) "Warm Obsidian Dark" else "Editorial Crisp Light",
+                                        text = "${selectedThemeMode.displayName} • Instant live switch",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            Switch(
-                                checked = profile.darkMode,
-                                onCheckedChange = onToggleDarkMode,
-                                modifier = Modifier.testTag("dark_mode_switch")
+                            ThemeModeSelectorGrid(
+                                selectedMode = selectedThemeMode,
+                                onSelectMode = { mode ->
+                                    onSelectThemeMode(mode)
+                                    onToggleDarkMode(mode.isDark)
+                                }
                             )
                         }
                     }

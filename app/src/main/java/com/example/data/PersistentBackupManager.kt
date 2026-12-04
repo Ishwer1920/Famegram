@@ -65,7 +65,8 @@ object PersistentBackupManager {
         val communities: List<Community>,
         val promotions: List<PromotionCampaign>,
         val notifications: List<AppNotification> = emptyList(),
-        val chatThreads: List<ChatThread> = emptyList()
+        val chatThreads: List<ChatThread> = emptyList(),
+        val themeMode: String = "EDITORIAL_WHITE"
     )
 
     fun hashEmail(email: String): String {
@@ -108,6 +109,7 @@ object PersistentBackupManager {
             })
             put("notificationsCount", snapshot.notifications.size)
             put("chatThreadsCount", snapshot.chatThreads.size)
+            put("themeMode", snapshot.themeMode.ifBlank { "EDITORIAL_WHITE" })
         }
         val payloadString = payload.toString()
         val checksum = sha256Hex(payloadString)
@@ -200,7 +202,8 @@ object PersistentBackupManager {
                 posts = posts,
                 stories = stories,
                 communities = comms,
-                promotions = promos
+                promotions = promos,
+                themeMode = payload.optString("themeMode", "EDITORIAL_WHITE").ifBlank { "EDITORIAL_WHITE" }
             )
         } catch (_: Exception) {
             null

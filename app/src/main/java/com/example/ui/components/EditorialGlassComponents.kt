@@ -35,12 +35,19 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -555,11 +562,12 @@ enum class CreateMenuOption(
     val accent: Color,
     val testTagId: String
 ) {
-    UPLOAD_IMAGE("Upload Image", "Multi-photo carousel, filters & edits", Icons.Default.CameraAlt, BrandAmber, "create_menu_image"),
-    RECORD_VIDEO("Upload / Record Video", "Trim clip, cover frame & captions", Icons.Default.Videocam, Color(0xFF60A5FA), "create_menu_video"),
+    UPLOAD_IMAGE("New Post", "Multi-photo carousel, filters & edits", Icons.Default.CameraAlt, BrandAmber, "create_menu_image"),
+    RECORD_VIDEO("Video Post", "Trim clip, cover frame & captions", Icons.Default.Videocam, Color(0xFF2563EB), "create_menu_video"),
     CREATE_REEL("Create Reel", "Vertical short video + audio & text", Icons.Default.Movie, BrandViolet, "create_menu_reel"),
-    CREATE_STORY("Create 24h Story", "Polls, questions, countdown & stickers", Icons.Default.AutoAwesome, BrandEmerald, "create_menu_story"),
+    CREATE_STORY("24h Story", "Polls, Q&A stickers, countdown & links", Icons.Default.AutoAwesome, BrandEmerald, "create_menu_story"),
     GO_LIVE("Go Live", "Real CameraX stream, live chat & guests", Icons.Default.LiveTv, BrandLiveRed, "create_menu_live"),
+    CREATE_COMMUNITY("Community", "Launch a fan hub & creator channel", Icons.Default.Groups, Color(0xFF06B6D4), "create_menu_community"),
     SCHEDULE_POST("Schedule Post", "Queue a drop on your real-world clock", Icons.Default.Schedule, BrandCoral, "create_menu_schedule")
 }
 
@@ -571,8 +579,8 @@ fun ModernCreateMenuSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF141419),
-        contentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -586,15 +594,15 @@ fun ModernCreateMenuSheet(
                 text = "Create Studio",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "Choose how you want to share with your FameGram audience",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF9C9AA6)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // 2-column grid of rounded editorial glass creation tiles
+            // 2-column grid of rounded editorial creation tiles
             val rows = CreateMenuOption.entries.chunked(2)
             rows.forEach { pair ->
                 Row(
@@ -607,43 +615,43 @@ fun ModernCreateMenuSheet(
                                 onDismiss()
                                 onSelectOption(option)
                             },
-                            shape = RoundedCornerShape(22.dp),
-                            color = Color(0xFF1E1E26),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(
                                 1.dp,
-                                if (option == CreateMenuOption.GO_LIVE) BrandLiveRed.copy(alpha = 0.55f) else GlassBorderDark
+                                if (option == CreateMenuOption.GO_LIVE) BrandLiveRed.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag(option.testTagId)
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = option.accent.copy(alpha = 0.16f),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = option.icon,
                                             contentDescription = option.title,
                                             tint = option.accent,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
                                 Text(
                                     text = option.title,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = option.subtitle,
-                                    color = Color(0xFF9C9AA6),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -651,9 +659,188 @@ fun ModernCreateMenuSheet(
                             }
                         }
                     }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+/**
+ * Full-width flat frosted editorial bottom navigation bar bounded by crisp 1.dp hairlines.
+ * 5 minimal icons left-to-right:
+ * 1) Home/Feed, 2) Search/Explore, 3) Create '+' rounded square, 4) Messages/Inbox with unread badge,
+ * 5) Active Profile Avatar (tap -> Profile; long-press -> haptic + Account Switcher).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FlatEditorialBottomBar(
+    activeRoute: String,
+    unreadDmCount: Int,
+    profileAvatarKey: String?,
+    profileInitials: String,
+    onSelectHome: () -> Unit,
+    onSelectExplore: () -> Unit,
+    onOpenCreateMenu: () -> Unit,
+    onSelectMessages: () -> Unit,
+    onSelectProfile: () -> Unit,
+    onLongPressProfile: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val barSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    val hairlineColor = MaterialTheme.colorScheme.outlineVariant
+    val activeTint = MaterialTheme.colorScheme.onSurface
+    val inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(barSurface)
+            .navigationBarsPadding()
+            .testTag("flat_editorial_bottom_bar")
+    ) {
+        HorizontalDivider(thickness = 1.dp, color = hairlineColor)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 1. Home / Feed (4-point sparkle / compass)
+            val homeSelected = activeRoute == "home"
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSelectHome)
+                    .testTag("nav_home"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (homeSelected) Icons.Rounded.AutoAwesome else Icons.Outlined.Explore,
+                    contentDescription = "Home Feed",
+                    tint = if (homeSelected) MaterialTheme.colorScheme.primary else inactiveTint,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
+
+            // 2. Search / Explore
+            val exploreSelected = activeRoute == "explore"
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSelectExplore)
+                    .testTag("nav_explore"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search & Explore",
+                    tint = if (exploreSelected) activeTint else inactiveTint,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            // 3. Create '+' rounded-square icon inline
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenCreateMenu)
+                    .testTag("nav_create_orb"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.8.dp, activeTint),
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Create Post, Reel, Story, Go Live or Community",
+                            tint = activeTint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            // 4. Messages / Inbox with unread dot badge
+            val messagesSelected = activeRoute == "messages"
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSelectMessages)
+                    .testTag("nav_messages"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box {
+                    Icon(
+                        imageVector = if (messagesSelected) Icons.Rounded.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = "Messages Inbox",
+                        tint = if (messagesSelected) activeTint else inactiveTint,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    if (unreadDmCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 3.dp, y = (-2).dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(BrandLiveRed)
+                        )
+                    }
+                }
+            }
+
+            // 5. Active Profile Avatar (tap -> Profile; long press -> haptic + Account Switcher)
+            val profileSelected = activeRoute == "profile"
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = onSelectProfile,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressProfile()
+                        }
+                    )
+                    .testTag("nav_profile"),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(
+                        width = if (profileSelected) 2.dp else 1.dp,
+                        color = if (profileSelected) MaterialTheme.colorScheme.primary else hairlineColor
+                    ),
+                    modifier = Modifier.size(31.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(1.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CreatorAvatar(
+                            initials = profileInitials.ifBlank { "FG" },
+                            mediaKey = profileAvatarKey,
+                            size = 27.dp
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -779,8 +966,8 @@ fun AccountSwitcherBottomSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF13131D),
-        contentColor = Color.White
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier
@@ -793,12 +980,12 @@ fun AccountSwitcherBottomSheet(
                 text = "Switch Creator Account",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = "Long-press the profile icon anytime to switch between accounts under your login.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFA7A3BD)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             LazyColumn(
@@ -823,10 +1010,10 @@ fun AccountSwitcherBottomSheet(
                             onDismiss()
                         },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isActive) Color(0x26FF4D6D) else Color(0x14FFFFFF),
+                        color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (isActive) BrandCoral else GlassBorderDark
+                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -851,7 +1038,7 @@ fun AccountSwitcherBottomSheet(
                                     Text(
                                         text = slot.displayName.ifBlank { slot.username },
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -867,7 +1054,7 @@ fun AccountSwitcherBottomSheet(
                                 Text(
                                     text = "@${slot.username} • ${formatCompactCount(slot.followerCount)} followers",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFB3AFC9),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -876,7 +1063,7 @@ fun AccountSwitcherBottomSheet(
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
                                     contentDescription = "Active account",
-                                    tint = BrandCoral,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -885,7 +1072,7 @@ fun AccountSwitcherBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = GlassBorderDark)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -896,24 +1083,24 @@ fun AccountSwitcherBottomSheet(
                         onDismiss()
                         onManageAccounts()
                     },
-                    border = BorderStroke(1.dp, GlassBorderDark),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Manage", color = Color.White)
+                    Text("Manage")
                 }
                 Button(
                     onClick = {
                         onDismiss()
                         onAddAccount()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Filled.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Account", color = Color.White)
+                    Text("Add Account")
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

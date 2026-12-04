@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
@@ -120,7 +121,7 @@ import java.util.TimeZone
 import kotlin.math.roundToInt
 
 private enum class StoryToolSheet {
-    NONE, TEXT, STICKER, LOCATION, POLL, COUNTDOWN, MUSIC, AUDIENCE
+    NONE, TEXT, STICKER, LOCATION, POLL, QUESTION, COUNTDOWN, MUSIC, AUDIENCE
 }
 
 private val STORY_TEXT_COLORS = listOf(
@@ -168,6 +169,8 @@ fun StoryEditorScreen(
     var pollQuestion by remember { mutableStateOf("") }
     var pollOptions by remember { mutableStateOf(listOf("", "")) }
     var pollTransform by remember { mutableStateOf(StoryStickerTransform(0.5f, 0.64f)) }
+
+    var questionPrompt by remember { mutableStateOf("") }
 
     var countdownTitle by remember { mutableStateOf("") }
     var countdownEpochMs by remember { mutableLongStateOf(0L) }
@@ -219,7 +222,7 @@ fun StoryEditorScreen(
             location = location.trim(),
             pollQuestion = if (hasActivePoll) pollQuestion.trim() else "",
             pollOptions = if (hasActivePoll) cleanPollOptions else emptyList(),
-            questionPrompt = "",
+            questionPrompt = questionPrompt.trim(),
             countdownTitle = if (hasActiveCountdown) countdownTitle.trim().ifBlank { "Event Countdown" } else "",
             countdownEpochMs = if (hasActiveCountdown) countdownEpochMs else 0L,
             countdownTimezone = if (hasActiveCountdown) countdownTimezone else "",
@@ -450,6 +453,13 @@ fun StoryEditorScreen(
                         active = hasActivePoll,
                         tag = "story_tool_poll",
                         onClick = { activeSheet = StoryToolSheet.POLL }
+                    )
+                    StoryToolRailButton(
+                        icon = Icons.Default.QuestionAnswer,
+                        label = "Q&A",
+                        active = questionPrompt.isNotBlank(),
+                        tag = "story_tool_question",
+                        onClick = { activeSheet = StoryToolSheet.QUESTION }
                     )
                     StoryToolRailButton(
                         icon = Icons.Default.Timer,
@@ -714,8 +724,55 @@ fun StoryEditorScreen(
                     }
                 }
 
+                // Q&A Question Sticker Preview
+                if (questionPrompt.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xE8161422),
+                        border = BorderStroke(1.2.dp, BrandEmerald.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 28.dp, vertical = 22.dp)
+                            .fillMaxWidth()
+                            .clickable { activeSheet = StoryToolSheet.QUESTION }
+                            .testTag("story_qa_preview_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Q&A STICKER",
+                                color = BrandEmerald,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.8.sp
+                            )
+                            Text(
+                                text = questionPrompt,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Type a reply...",
+                                    color = Color(0xBBFFFFFF),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Helpful hint when canvas is clean
-                if (textItems.isEmpty() && sticker.isBlank() && location.isBlank() && !hasActivePoll && !hasActiveCountdown && !isVideo) {
+                if (textItems.isEmpty() && sticker.isBlank() && location.isBlank() && !hasActivePoll && questionPrompt.isBlank() && !hasActiveCountdown && !isVideo) {
                     Surface(
                         color = Color(0x88100F18),
                         shape = RoundedCornerShape(50),
@@ -1130,6 +1187,66 @@ fun StoryEditorScreen(
                     }
                     Button(onClick = { activeSheet = StoryToolSheet.NONE }, modifier = Modifier.fillMaxWidth()) {
                         Text("Apply Poll")
+                    }
+                }
+            }
+        }
+
+        StoryToolSheet.QUESTION -> {
+            ModalBottomSheet(onDismissRequest = { activeSheet = StoryToolSheet.NONE }) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp)
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Interactive Q&A Sticker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        if (questionPrompt.isNotBlank()) {
+                            TextButton(onClick = { questionPrompt = "" }) {
+                                Text("Remove", color = BrandCoral)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = questionPrompt,
+                        onValueChange = { questionPrompt = it.take(100) },
+                        label = { Text("Ask your followers a question") },
+                        placeholder = { Text("Ask me anything!") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_question_prompt_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(
+                            listOf(
+                                "Ask me anything!",
+                                "Rate this look 1–10",
+                                "What should I film next?",
+                                "Drop your hot take"
+                            )
+                        ) { preset ->
+                            FilterChip(
+                                selected = questionPrompt == preset,
+                                onClick = { questionPrompt = preset },
+                                label = { Text(preset, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { activeSheet = StoryToolSheet.NONE },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("story_question_apply_btn")
+                    ) {
+                        Text("Apply Q&A Sticker")
                     }
                 }
             }

@@ -66,16 +66,47 @@ val GlassPanelElevated = Color(0xDE181C2C)
 val GlassBorderDark = SurgicalGlassBorder
 val GlassPillDark = SurgicalGlassBg
 
-// Crisp Luminous Editorial Light Palette (Clean White + Soft Sky Slate + Electric Blue)
-val ElectricBlue = Color(0xFF1D6FF2)
+// 1. Editorial White (Default): Crisp paper-white canvas, slate ink, emerald & electric blue accents
+val ElectricBlue = Color(0xFF2563EB)
+val EditorialEmerald = Color(0xFF10B981)
 val SkyBlueSoft = Color(0xFFEFF6FF)
-val LightBackground = Color(0xFFF7F9FC)
+val LightBackground = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFEFF4FB)
-val LightSurfaceHigh = Color(0xFFE2ECF8)
+val LightSurfaceVariant = Color(0xFFF1F5F9)
+val LightSurfaceHigh = Color(0xFFE2E8F0)
 val LightOnSurface = Color(0xFF0F172A)
 val LightOnSurfaceMuted = Color(0xFF64748B)
-val LightOutline = Color(0xFFD8E2F0)
+val LightOutline = Color(0xFFCBD5E1)
+val LightHairline = Color(0xFFE2E8F0)
+
+// 2. Obsidian Black (True OLED Dark)
+val ObsidianCanvas = Color(0xFF050609)
+val ObsidianSurface = Color(0xFF11131A)
+val ObsidianSurfaceVariant = Color(0xFF171A24)
+val ObsidianSurfaceHigh = Color(0xFF202534)
+val ObsidianOnSurface = Color(0xFFF8FAFC)
+val ObsidianMuted = Color(0xFF94A3B8)
+val ObsidianBorder = Color(0xFF1E2230)
+
+// 3. Midnight Royal Indigo
+val IndigoCanvas = Color(0xFF0B1021)
+val IndigoSurface = Color(0xFF131B36)
+val IndigoSurfaceVariant = Color(0xFF1B264A)
+val IndigoSurfaceHigh = Color(0xFF24325E)
+val IndigoOnSurface = Color(0xFFF8FAFC)
+val IndigoMuted = Color(0xFFA5B4FC)
+val IndigoBorder = Color(0xFF27345E)
+
+// 4. Emerald & Coral Aurora
+val AuroraCanvas = Color(0xFF0A191E)
+val AuroraSurface = Color(0xFF11262D)
+val AuroraSurfaceVariant = Color(0xFF17333C)
+val AuroraSurfaceHigh = Color(0xFF1F424D)
+val AuroraOnSurface = Color(0xFFF0FDF4)
+val AuroraMuted = Color(0xFF99C2C9)
+val AuroraBorder = Color(0xFF1F434D)
+val AuroraCoral = Color(0xFFF97316)
+val AuroraAmber = Color(0xFFF59E0B)
 
 // Signature FameGram New-Logo Gradient (Magenta -> Coral -> Tangerine -> Star Gold)
 val FameLogoGradient = Brush.linearGradient(

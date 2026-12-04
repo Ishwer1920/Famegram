@@ -187,7 +187,9 @@ fun HomeFeedScreen(
     onTriggerCloutWar: () -> Unit = {},
     globalAnnouncementText: String = "",
     officialAnnouncements: List<OfficialAnnouncementBannerItem> = emptyList(),
-    onOpenAnnouncementDeepLink: (String) -> Unit = {}
+    onOpenAnnouncementDeepLink: (String) -> Unit = {},
+    onOpenHashtag: (String) -> Unit = { onOpenExplore() },
+    onEngageComment: (CreatorPost, String) -> Unit = { _, _ -> }
 ) {
     var feedSegment by remember { mutableIntStateOf(0) } // 0 = For You, 1 = Following, 2 = Communities
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
@@ -985,7 +987,7 @@ fun HomeFeedScreen(
                         onDelete = { onDeleteOwnPost(post) },
                         onOpenDetail = { detailPost = post },
                         onOpenPromotedCommunity = onOpenCommunity,
-                        onOpenHashtag = onOpenExplore
+                        onOpenHashtag = onOpenHashtag
                     )
                 }
 
@@ -1216,6 +1218,7 @@ fun HomeFeedScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.clickable {
                                         likedComments = if (isLiked) likedComments - entry else likedComments + entry
+                                        if (!isLiked) onEngageComment(activePost, "LIKE")
                                     }
                                 )
                                 Text(
@@ -1225,6 +1228,7 @@ fun HomeFeedScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.clickable {
                                         pinnedComment = if (isPinned) null else entry
+                                        if (!isPinned) onEngageComment(activePost, "PIN")
                                     }
                                 )
                                 Text(
@@ -1418,7 +1422,7 @@ private fun EditorialOwnPostCard(
     onDelete: () -> Unit,
     onOpenDetail: () -> Unit,
     onOpenPromotedCommunity: (String) -> Unit = {},
-    onOpenHashtag: () -> Unit = {}
+    onOpenHashtag: (String) -> Unit = {}
 ) {
     var showHeartOverlay by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1631,8 +1635,23 @@ private fun EditorialOwnPostCard(
                     )
                 }
 
-                // Multi-image carousel indicator dots (bottom-center)
+                // Multi-image carousel 1/N indicator badge + dots
                 if (carouselImages.size > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xAA0F172A),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 56.dp, end = 12.dp)
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1}/${carouselImages.size}",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1754,6 +1773,7 @@ private fun EditorialOwnPostCard(
             }
 
             // Caption & Metadata Footer
+            var captionExpanded by remember(post.id) { mutableStateOf(false) }
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1766,8 +1786,20 @@ private fun EditorialOwnPostCard(
                         }
                         append(post.caption)
                     },
-                    style = MaterialTheme.typography.bodyMedium
+                    maxLines = if (captionExpanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.clickable { captionExpanded = !captionExpanded }
                 )
+                if (!captionExpanded && post.caption.length > 90) {
+                    Text(
+                        text = "More",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { captionExpanded = true }
+                    )
+                }
                 if (post.hashtags.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(post.hashtags) { tag ->
@@ -1777,7 +1809,7 @@ private fun EditorialOwnPostCard(
                                 color = com.example.ui.theme.ElectricBlue,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable(onClick = onOpenHashtag)
+                                modifier = Modifier.clickable { onOpenHashtag(cleanTag) }
                             )
                         }
                     }

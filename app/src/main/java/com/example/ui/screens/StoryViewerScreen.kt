@@ -142,6 +142,7 @@ data class StorySegmentItem(
     val pollOptions: List<String> = emptyList(),
     val pollVotes: List<Long> = emptyList(),
     val pollVoterHandles: List<String> = emptyList(),
+    val questionPrompt: String = "",
     val countdownTitle: String = "",
     val countdownEpochMs: Long = 0L,
     val countdownTimezone: String = "",
@@ -446,7 +447,7 @@ fun InteractiveStoryViewerScreen(
                 currentDeck.segments.forEachIndexed { idx, _ ->
                     val segProgress = when {
                         idx < safeSegmentIndex -> 1f
-                        idx == safeSegmentIndex -> progress
+                        idx == safeSegmentIndex -> progress.let { if (it.isNaN()) 0f else it.coerceIn(0f, 1f) }
                         else -> 0f
                     }
                     LinearProgressIndicator(
@@ -626,6 +627,60 @@ fun InteractiveStoryViewerScreen(
         // Floating Emoji Particle Burst Layer (matching reference screenshots)
         floatingParticles.forEach { particle ->
             FloatingEmojiOverlay(particle = particle)
+        }
+
+        // Interactive Q&A Sticker Card (shows prompt + live AI fan answers)
+        if (currentSegment.questionPrompt.isNotBlank()) {
+            val bottomClearance = if (currentSegment.promotedCommunityId.isNotBlank()) 164.dp else 108.dp
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xD9121522),
+                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 22.dp, end = 22.dp, bottom = bottomClearance)
+                    .fillMaxWidth()
+                    .testTag("story_viewer_qa_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "Q&A • ${currentSegment.questionPrompt}",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val latestReplies = currentSegment.replies.takeLast(2)
+                    if (latestReplies.isEmpty()) {
+                        Text(
+                            text = "Waiting for live fan answers...",
+                            color = Color(0xBBFFFFFF),
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        latestReplies.forEach { replyLine ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = replyLine,
+                                    color = Color(0xFFF1F5F9),
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Interactive Surgical-Glass Community Promo CTA Pill (never clipped, direct navigation to communityId)

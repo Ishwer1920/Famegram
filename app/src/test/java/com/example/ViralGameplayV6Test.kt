@@ -64,10 +64,11 @@ class ViralGameplayV6Test {
 
     @Test
     fun `milestone plaques and daily streak multiplier unlock accurately up to 1B`() {
-        assertEquals(0, ViralGameplayEngine.unlockedPlaquesFor(9_999L).size)
-        assertEquals(1, ViralGameplayEngine.unlockedPlaquesFor(10_000L).size)
-        assertEquals(3, ViralGameplayEngine.unlockedPlaquesFor(1_500_000L).size)
-        assertEquals(5, ViralGameplayEngine.unlockedPlaquesFor(1_000_000_000L).size)
+        assertEquals(0, ViralGameplayEngine.unlockedPlaquesFor(999L).size)
+        assertEquals(1, ViralGameplayEngine.unlockedPlaquesFor(1_000L).size)
+        assertEquals(2, ViralGameplayEngine.unlockedPlaquesFor(10_000L).size)
+        assertEquals(4, ViralGameplayEngine.unlockedPlaquesFor(1_500_000L).size)
+        assertEquals(6, ViralGameplayEngine.unlockedPlaquesFor(1_000_000_000L).size)
 
         assertTrue(ViralGameplayEngine.streakReachMultiplier(10L) > 1.25)
     }

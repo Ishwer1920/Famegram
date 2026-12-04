@@ -247,13 +247,22 @@ object PromotionAndWalletEngine {
 
         val totalWindow = (endMs - startMs).coerceAtLeast(ONE_HOUR_MS)
         val elapsedFraction = (effectiveNow - prevMs).toDouble() / totalWindow.toDouble()
+        val cumulativeFraction = ((effectiveNow - startMs).coerceAtLeast(0L).toDouble() / totalWindow.toDouble()).coerceIn(0.0, 1.0)
         val midEstimate = ((campaign.estimatedMinReach + campaign.estimatedMaxReach) / 2.0).coerceAtLeast(300.0)
         val qualityMod = ((post?.qualityScore ?: 72L).coerceIn(25L, 100L) / 75.0)
         // Deterministic per-step organic variance based on campaign & timestamp bucket
         val hashSeed = kotlin.math.abs((campaign.id.hashCode().toLong() * 31L) + (effectiveNow / 15_000L)) % 100L
         val organicVariance = 0.82 + (hashSeed / 260.0) // ~0.82..1.20
 
-        val reachDelta = (midEstimate * elapsedFraction * qualityMod * organicVariance).roundToLong().coerceAtLeast(0L)
+        val stepDelta = (midEstimate * elapsedFraction * qualityMod * organicVariance).roundToLong().coerceAtLeast(0L)
+        val expectedCumulativeReach = (midEstimate * cumulativeFraction * qualityMod).roundToLong().coerceAtLeast(0L)
+        val catchUpDelta = (expectedCumulativeReach - campaign.reach).coerceAtLeast(0L)
+        val rawReachDelta = maxOf(stepDelta, catchUpDelta)
+        val reachDelta = if (rawReachDelta == 0L && campaign.reach == 0L && (effectiveNow - startMs) >= 5_000L) {
+            1L
+        } else {
+            rawReachDelta
+        }
         val impressionsDelta = (reachDelta * 1.28).roundToLong().coerceAtLeast(reachDelta)
         val isVideoOrReel = campaign.contentType == "REEL" || campaign.contentType == "VIDEO"
         val playsDelta = if (isVideoOrReel) (impressionsDelta * 0.72).roundToLong() else 0L

@@ -385,7 +385,7 @@ class GameRepository(
                     doc.toObject(PublicProfileRecord::class.java)?.copy(
                         profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
                     )
-                }
+                }.filter { !it.privateAccount }
             }
         )
     }.catch {
@@ -405,7 +405,7 @@ class GameRepository(
                     doc.toObject(PublicProfileRecord::class.java)?.copy(
                         profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
                     )
-                }
+                }.filter { !it.privateAccount }
             }
             val endBound = clean + "\uf8ff"
             val byUsername = db.collection("public_profiles")
@@ -428,7 +428,9 @@ class GameRepository(
                 val parsed = doc.toObject(PublicProfileRecord::class.java)?.copy(
                     profileId = doc.getString("profileId").orEmpty().ifBlank { doc.id }
                 ) ?: continue
-                combined[doc.id] = parsed
+                if (!parsed.privateAccount) {
+                    combined[doc.id] = parsed
+                }
             }
             combined.values.sortedByDescending { it.followerCount }.take(limit.toInt())
         } catch (e: CancellationException) {

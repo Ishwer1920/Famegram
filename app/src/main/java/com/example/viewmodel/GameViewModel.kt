@@ -381,23 +381,71 @@ class GameViewModel(
     val lastBackupEpochMs: StateFlow<Long> = _lastBackupEpochMs.asStateFlow()
 
     private var backupDebounceJob: Job? = null
+    private var startupGuardStarted = false
+    private var onThemeRestoredCallback: ((String) -> Unit)? = null
 
-    fun checkPhoneBackupsOnStartup(context: android.content.Context) {
+    /**
+     * Fresh-Install Overwrite Guard:
+     * Checks existing cloud profile first -> if missing, checks local phone .fgbackup files
+     * and Gmail cloud archive BEFORE ever creating a blank default profile.
+     */
+    fun initializeWithBackupGuard(
+        context: android.content.Context,
+        onThemeRestored: (String) -> Unit = {}
+    ) {
+        onThemeRestoredCallback = onThemeRestored
         _lastBackupEpochMs.value = com.example.data.PersistentBackupManager.getLastBackupTimestamp(context)
+        if (startupGuardStarted) return
+        startupGuardStarted = true
         viewModelScope.launch {
-            val found = com.example.data.PersistentBackupManager.detectPhoneBackups(context).firstOrNull()
-            if (found != null && !com.example.data.PersistentBackupManager.isRestoreDismissedForHash(context, found.emailHash)) {
-                val activeProfile = currentProfile()
-                val isFreshOrEmpty = activeProfile == null ||
-                    (activeProfile.followerCount == 0L && posts.value.isEmpty() && creatorProfiles.value.size <= 1)
-                if (isFreshOrEmpty) {
-                    _detectedPhoneBackup.value = found
+            val cloudCheck = repository.checkCloudProfileExists(currentUserId)
+            val existingCloud = cloudCheck.getOrNull()
+            if (existingCloud != null) {
+                // Existing cloud profile already present — load safely without overwriting
+                retryProfileInit()
+                // If cloud profile is still empty (0 followers & no posts), still check if a richer phone backup exists
+                val localFound = com.example.data.PersistentBackupManager.detectPhoneBackups(context).firstOrNull()
+                if (localFound != null &&
+                    !com.example.data.PersistentBackupManager.isRestoreDismissedForHash(context, localFound.emailHash) &&
+                    existingCloud.followerCount == 0L &&
+                    existingCloud.totalReach == 0L &&
+                    posts.value.isEmpty()
+                ) {
+                    _detectedPhoneBackup.value = localFound
                 }
+                return@launch
             }
+
+            // No cloud profile exists yet for this UID: check local phone backup & Gmail cloud archive first!
+            val localBackup = com.example.data.PersistentBackupManager.detectPhoneBackups(context).firstOrNull()
+            val cloudArchive = if (localBackup == null && userEmail.isNotBlank()) {
+                repository.loadCloudArchive(currentUserId, userEmail)
+            } else {
+                null
+            }
+            val candidate = localBackup ?: cloudArchive
+            if (candidate != null &&
+                !com.example.data.PersistentBackupManager.isRestoreDismissedForHash(context, candidate.emailHash)
+            ) {
+                // Hold off creating a blank profile until user chooses Restore or Format & Start Fresh
+                _detectedPhoneBackup.value = candidate
+                return@launch
+            }
+
+            // No backup detected anywhere — safe to create initial profile
+            retryProfileInit()
         }
     }
 
-    fun backupNow(context: android.content.Context, silent: Boolean = false) {
+    fun checkPhoneBackupsOnStartup(context: android.content.Context) {
+        initializeWithBackupGuard(context)
+    }
+
+    fun backupNow(
+        context: android.content.Context,
+        silent: Boolean = false,
+        themeModeId: String = "EDITORIAL_WHITE"
+    ) {
         val profile = currentProfile() ?: return
         viewModelScope.launch {
             val nowMs = System.currentTimeMillis()
@@ -408,6 +456,7 @@ class GameViewModel(
                 linkedEmail = userEmail,
                 firebaseUid = currentUserId,
                 activeProfileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
+                themeMode = themeModeId.ifBlank { "EDITORIAL_WHITE" },
                 primaryProfile = profile,
                 creatorProfiles = creatorProfiles.value,
                 posts = posts.value,
@@ -429,17 +478,21 @@ class GameViewModel(
         }
     }
 
-    fun scheduleDebouncedBackup(context: android.content.Context) {
+    fun scheduleDebouncedBackup(
+        context: android.content.Context,
+        themeModeId: String = "EDITORIAL_WHITE"
+    ) {
         backupDebounceJob?.cancel()
         backupDebounceJob = viewModelScope.launch {
             delay(4_000L)
-            backupNow(context, silent = true)
+            backupNow(context, silent = true, themeModeId = themeModeId)
         }
     }
 
     fun restoreFromBackup(
         context: android.content.Context,
-        summary: com.example.data.PersistentBackupManager.PhoneBackupSummary
+        summary: com.example.data.PersistentBackupManager.PhoneBackupSummary,
+        onThemeRestored: ((String) -> Unit)? = null
     ) {
         viewModelScope.launch {
             val snapshot = com.example.data.PersistentBackupManager.decodeSnapshot(summary.rawJson)
@@ -450,6 +503,11 @@ class GameViewModel(
             val res = repository.restoreBackupSnapshotToCloud(currentUserId, snapshot)
             if (res.isSuccess) {
                 _detectedPhoneBackup.value = null
+                val themeCb = onThemeRestored ?: onThemeRestoredCallback
+                if (snapshot.themeMode.isNotBlank()) {
+                    themeCb?.invoke(snapshot.themeMode)
+                }
+                retryProfileInit()
                 _snackbarEvents.tryEmit("Restored ${snapshot.creatorProfiles.size.coerceAtLeast(1)} creator profile(s) from backup!")
             } else {
                 _snackbarEvents.tryEmit("Could not restore backup: ${res.exceptionOrNull()?.localizedMessage ?: "error"}")
@@ -464,6 +522,7 @@ class GameViewModel(
         com.example.data.PersistentBackupManager.markRestoreDismissedForHash(context, summary.emailHash)
         com.example.data.PersistentBackupManager.deletePhoneBackup(context, summary)
         _detectedPhoneBackup.value = null
+        retryProfileInit()
         _snackbarEvents.tryEmit("Formatted previous phone backup. Starting fresh.")
     }
 
@@ -512,7 +571,8 @@ class GameViewModel(
     }
 
     init {
-        retryProfileInit()
+        // Profile initialization is safely gated by initializeWithBackupGuard(context)
+        // so fresh installs NEVER overwrite local/cloud backups with a blank default profile.
         startRealWorldTimelineTicker()
     }
 
@@ -1498,19 +1558,29 @@ class GameViewModel(
 
             // Apply story deltas
             summary.storyDeltas.forEach { d ->
+                val existingStory = stories.value.firstOrNull { it.id == d.storyId }
                 val updates = mutableMapOf<String, Any>(
                     "lastSimulatedEpochMs" to d.newLastSimulatedEpochMs
                 )
                 if (d.viewsDelta > 0L) updates["viewsCount"] = FieldValue.increment(d.viewsDelta)
                 if (d.reactionsDelta > 0L) updates["reactionsCount"] = FieldValue.increment(d.reactionsDelta)
                 if (d.newViewers.isNotEmpty()) {
-                    val existing = stories.value.firstOrNull { it.id == d.storyId }?.viewers ?: emptyList()
+                    val existing = existingStory?.viewers ?: emptyList()
                     val encoded = d.newViewers.map { QuotaAndLoyaltyEngine.encodeStoryViewer(it) }
                     updates["viewers"] = (encoded + existing).distinct().take(50)
                 }
                 if (d.newReplies.isNotEmpty()) {
-                    val existing = stories.value.firstOrNull { it.id == d.storyId }?.replies ?: emptyList()
+                    val existing = existingStory?.replies ?: emptyList()
                     updates["replies"] = (d.newReplies + existing).distinct().take(20)
+                }
+                if (d.pollVoteIncrements.isNotEmpty() && existingStory != null && existingStory.pollOptions.size >= 2) {
+                    val baseVotes = List(existingStory.pollOptions.size) { idx ->
+                        existingStory.pollVotes.getOrElse(idx) { 0L }
+                    }
+                    val mergedVotes = baseVotes.mapIndexed { idx, cur ->
+                        cur + d.pollVoteIncrements.getOrElse(idx) { 0L }
+                    }
+                    updates["pollVotes"] = mergedVotes
                 }
                 repository.updateStoryEngagement(currentUserId, d.storyId, updates)
             }
@@ -1559,11 +1629,16 @@ class GameViewModel(
 
             repository.updateGameplayStats(currentUserId, profileUpdates)
 
-            // Advance active Promotion Campaigns organically (time-based discovery boost, NEVER instant fake likes)
+            // Advance active Promotion Campaigns organically (passing freshly applied views for immediate community joins)
+            val justAppliedViews = buildMap<String, Long> {
+                summary.postDeltas.forEach { if (it.viewsDelta > 0L) put(it.postId, it.viewsDelta) }
+                summary.storyDeltas.forEach { if (it.viewsDelta > 0L) put(it.storyId, it.viewsDelta) }
+            }
             tickActivePromotions(
                 profile = profile,
                 nowMs = realNowMs,
-                forcedAdvanceMs = forcedSimulatedAdvanceMs
+                forcedAdvanceMs = forcedSimulatedAdvanceMs,
+                justAppliedViewsByContentId = justAppliedViews
             )
 
             // Offline AI check-in & Collab invite when returning from >= 45m away (or fast-forward)
@@ -3377,10 +3452,38 @@ class GameViewModel(
         }
     }
 
+    fun boostPostFromCommentEngagement(post: CreatorPost, action: String) {
+        if (post.id.isBlank()) return
+        val likesBump = if (action == "PIN") 3L else 2L
+        val viewsBump = if (action == "PIN") 8L else 5L
+        viewModelScope.launch {
+            repository.updatePostInteraction(
+                userId = currentUserId,
+                postId = post.id,
+                updates = mapOf(
+                    "likesCount" to FieldValue.increment(likesBump),
+                    "viewsCount" to FieldValue.increment(viewsBump)
+                )
+            )
+            repository.updateGameplayStats(
+                userId = currentUserId,
+                fields = mapOf(
+                    "totalLikes" to FieldValue.increment(likesBump),
+                    "totalReach" to FieldValue.increment(viewsBump)
+                )
+            )
+            _snackbarEvents.tryEmit(
+                if (action == "PIN") "Comment pinned! Audience engagement boosted (+$likesBump likes)."
+                else "Liked fan comment! Creator interaction boosted engagement."
+            )
+        }
+    }
+
     private suspend fun tickActivePromotions(
         profile: PlayerProfile,
         nowMs: Long,
-        forcedAdvanceMs: Long
+        forcedAdvanceMs: Long,
+        justAppliedViewsByContentId: Map<String, Long> = emptyMap()
     ) {
         val activeCampaigns = promotions.value.filter { it.status == "ACTIVE" }
         if (activeCampaigns.isEmpty()) return
@@ -3405,9 +3508,10 @@ class GameViewModel(
                 "lastTickEpochMs" to delta.newLastTickEpochMs
             )
             val effectiveViewsDelta = if (campaign.planId == "ORGANIC") {
-                // Organic Story/Post/Reel community promo tracks actual Story/Post views delta
-                val currentItemViews = targetStory?.viewsCount ?: targetPost?.viewsCount ?: 0L
-                (currentItemViews - campaign.reach).coerceAtLeast(0L)
+                // Organic Story/Post/Reel community promo tracks actual Story/Post views delta + just-applied tick delta
+                val freshlyApplied = justAppliedViewsByContentId[campaign.contentId] ?: 0L
+                val currentItemViews = (targetStory?.viewsCount ?: targetPost?.viewsCount ?: 0L) + freshlyApplied
+                maxOf(freshlyApplied, (currentItemViews - campaign.reach).coerceAtLeast(0L))
             } else {
                 delta.reachDelta
             }

@@ -196,6 +196,8 @@ fun CreateContentScreen(
     onUpdateCloseFriends: (List<String>) -> Unit = {},
     onOpenGoLive: () -> Unit = {},
     onOpenPremium: () -> Unit = {},
+    onClose: () -> Unit = {},
+    onOpenAccountSwitcher: () -> Unit = {},
     onNavigateAfterPublish: () -> Unit
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
@@ -331,61 +333,82 @@ fun CreateContentScreen(
             .fillMaxSize()
             .imePadding()
     ) {
-        // Studio Header
+        // Editorial Composer Header: X close + "New post" + inline active profile avatar switcher pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Creator Studio",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "EVOKIN STUDIOS • Create & Publish",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Surface(
-                    onClick = onOpenGoLive,
-                    shape = RoundedCornerShape(16.dp),
-                    color = BrandLiveRed.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.65f)),
-                    modifier = Modifier.testTag("create_go_live_shortcut")
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("create_close_button")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.LiveTv, contentDescription = null, tint = BrandLiveRed, modifier = Modifier.size(14.dp))
-                        Text("Go Live", color = BrandLiveRed, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-                val activeQuota = if (isStoryTab) storyQuota else postQuota
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (activeQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, if (activeQuota.remaining == 0) BrandCoral else BrandAmber.copy(alpha = 0.45f)),
-                    modifier = Modifier.clickable(onClick = onOpenPremium)
-                ) {
-                    Text(
-                        text = if (activeQuota.isUnlimited) "Unlimited" else "${activeQuota.remaining} left",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close composer"
                     )
                 }
+                Text(
+                    text = when (selectedTab) {
+                        1 -> "New video"
+                        2 -> "New reel"
+                        3 -> "New story"
+                        4 -> "Schedule"
+                        else -> "New post"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
+                    onClick = onOpenAccountSwitcher,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("composer_account_switcher_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CreatorAvatar(
+                            initials = profile.displayName.take(2).ifBlank { "FG" },
+                            mediaKey = profile.avatarPreset.ifBlank { null },
+                            size = 24.dp
+                        )
+                        Text(
+                            text = "@${profile.username}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            val activeQuota = if (isStoryTab) storyQuota else postQuota
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (activeQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.clickable(onClick = onOpenPremium)
+            ) {
+                Text(
+                    text = if (activeQuota.isUnlimited) "Unlimited" else "${activeQuota.remaining} left",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
         }
 
@@ -498,6 +521,64 @@ fun CreateContentScreen(
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Horizontal Selected-Media Thumbnail Strip with X remove buttons
+                        if (!isVideoOrReelTab && mediaKeys.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(mediaKeys.indices.toList(), key = { idx -> "${mediaKeys[idx]}_$idx" }) { idx ->
+                                    val keyItem = mediaKeys[idx]
+                                    val isCurrent = keyItem == mediaKey
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { mediaKey = keyItem }
+                                    ) {
+                                        MediaArtwork(
+                                            mediaKey = keyItem,
+                                            contentDescription = "Selected media ${idx + 1}",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (isCurrent) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = Color.Transparent,
+                                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {}
+                                        }
+                                        if (mediaKeys.size > 1) {
+                                            Surface(
+                                                onClick = {
+                                                    val updated = mediaKeys.toMutableList().apply { removeAt(idx) }
+                                                    mediaKeys = updated.ifEmpty { listOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
+                                                    if (mediaKey !in mediaKeys) mediaKey = mediaKeys.first()
+                                                },
+                                                shape = CircleShape,
+                                                color = Color(0xCC0F172A),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(22.dp)
+                                                    .testTag("remove_media_thumb_$idx")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Remove photo",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1000,24 +1081,26 @@ fun CreateContentScreen(
                             }
                         },
                         enabled = !isPublishing,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
-                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
                             .testTag("publish_post_button")
                     ) {
                         if (isPublishing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         } else {
                             Text(
                                 text = when (selectedTab) {
-                                    1 -> "Publish Video"
-                                    2 -> "Publish Reel"
+                                    1 -> "Post Video"
+                                    2 -> "Post Reel"
                                     4 -> "Schedule Post (+${scheduleDelayHours}h)"
-                                    else -> "Publish Post"
+                                    else -> "Post"
                                 },
-                                color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold
                             )

@@ -56,10 +56,12 @@ object WorldClockEngine {
         val newViewers: List<StoryViewerEntry>,
         val newReplies: List<String>,
         val isExpired: Boolean,
-        val newLastSimulatedEpochMs: Long
+        val newLastSimulatedEpochMs: Long,
+        val pollVoteIncrements: List<Long> = emptyList()
     ) {
         val hasAnyChange: Boolean
-            get() = viewsDelta > 0L || reactionsDelta > 0L || followersDelta > 0L || newViewers.isNotEmpty()
+            get() = viewsDelta > 0L || reactionsDelta > 0L || followersDelta > 0L ||
+                newViewers.isNotEmpty() || newReplies.isNotEmpty() || pollVoteIncrements.any { it > 0L }
     }
 
     data class OfflineCatchUpSummary(
@@ -286,8 +288,15 @@ object WorldClockEngine {
             )
         }
 
-        // New accounts with zero targetViews stay at 0 genuine views (never fabricate fake celebrity views!)
-        if (story.targetViews <= 0L) {
+        // Community-promoted stories always receive a discovery seed even for 0-follower creators
+        val targetViews = if (story.promotedCommunityId.isNotBlank()) {
+            max(story.targetViews, max(story.viewsCount + 120L, 120L))
+        } else {
+            story.targetViews
+        }
+
+        // New organic accounts with zero targetViews stay at 0 genuine views (never fabricate fake celebrity views!)
+        if (targetViews <= 0L) {
             return StoryProgressDelta(
                 storyId = story.id,
                 viewsDelta = 0L,
@@ -300,14 +309,25 @@ object WorldClockEngine {
             )
         }
 
-        val targetViews = story.targetViews
         val targetReactions = if (story.targetReactions > 0L) story.targetReactions else max(story.reactionsCount, (targetViews * 0.14).roundToLong())
         val targetFollowers = if (story.targetFollowers > 0L) story.targetFollowers else max(0L, (targetViews * 0.025).roundToLong())
 
         val prevFrac = storyCumulativeFraction((prevMs - publishedMs).coerceAtLeast(0L))
         val currFrac = storyCumulativeFraction((clampedNow - publishedMs).coerceAtLeast(0L))
 
-        val viewsDelta = max(0L, min((targetViews * currFrac).roundToLong() - (targetViews * prevFrac).roundToLong(), (targetViews - story.viewsCount).coerceAtLeast(0L)))
+        val expectedTotalViews = (targetViews * currFrac).roundToLong()
+        val rawViewsDelta = max(
+            0L,
+            min(
+                max(expectedTotalViews - story.viewsCount, (targetViews * currFrac).roundToLong() - (targetViews * prevFrac).roundToLong()),
+                (targetViews - story.viewsCount).coerceAtLeast(0L)
+            )
+        )
+        val viewsDelta = if (rawViewsDelta == 0L && story.viewsCount == 0L && (clampedNow - publishedMs) >= 5_000L && targetViews > 0L) {
+            1L
+        } else {
+            rawViewsDelta
+        }
         val reactionsDelta = max(0L, min((targetReactions * currFrac).roundToLong() - (targetReactions * prevFrac).roundToLong(), (targetReactions - story.reactionsCount).coerceAtLeast(0L)))
         val followersDelta = max(0L, (targetFollowers * currFrac).roundToLong() - (targetFollowers * prevFrac).roundToLong())
 
@@ -366,12 +386,43 @@ object WorldClockEngine {
             }
         }
 
-        val newReplies = if (reactionsDelta > 0L && story.replies.size < 12) {
+        val pollVoteIncrements = if (story.pollOptions.size >= 2 && viewsDelta > 0L) {
+            val totalNewVotes = max(1L, (viewsDelta * 0.28).roundToLong()).coerceAtMost(viewsDelta)
+            val optionCount = story.pollOptions.size
+            val buckets = MutableList(optionCount) { 0L }
+            val voteSeed = kotlin.math.abs(story.id.hashCode() + (clampedNow / 10_000L).toInt())
+            val leadingIdx = voteSeed % optionCount
+            val leadVotes = max(1L, (totalNewVotes * 0.58).roundToLong()).coerceAtMost(totalNewVotes)
+            buckets[leadingIdx] += leadVotes
+            var remaining = totalNewVotes - leadVotes
+            var cursor = (leadingIdx + 1) % optionCount
+            while (remaining > 0L) {
+                buckets[cursor] += 1L
+                remaining -= 1L
+                cursor = (cursor + 1) % optionCount
+            }
+            buckets
+        } else {
+            emptyList()
+        }
+
+        val newReplies = if ((reactionsDelta > 0L || (story.questionPrompt.isNotBlank() && viewsDelta > 0L)) && story.replies.size < 12) {
             val pool = knownFollowerHandles
                 .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
                 .ifEmpty { DemoCommunityAccounts.ACCOUNTS.map { it.handle } }
-            val handle = pool[kotlin.math.abs(story.id.hashCode()) % pool.size]
-            listOf("@$handle: Love this story update!")
+            val seedIdx = kotlin.math.abs(story.id.hashCode() + story.replies.size * 17)
+            val handle = pool[seedIdx % pool.size]
+            if (story.questionPrompt.isNotBlank()) {
+                val qaAnswers = listOf(
+                    "10/10 energy! Drop a full behind-the-scenes reel next!",
+                    "Honestly loving this era — can you share your editing setup?",
+                    "So inspiring! Definitely film a day-in-the-life next!",
+                    "Huge fan! That vibe is unmatched right now."
+                )
+                listOf("@$handle: ${qaAnswers[seedIdx % qaAnswers.size]}")
+            } else {
+                listOf("@$handle: Love this story update!")
+            }
         } else {
             emptyList()
         }
@@ -384,7 +435,8 @@ object WorldClockEngine {
             newViewers = newViewers,
             newReplies = newReplies,
             isExpired = isExpired,
-            newLastSimulatedEpochMs = clampedNow
+            newLastSimulatedEpochMs = clampedNow,
+            pollVoteIncrements = pollVoteIncrements
         )
     }
 

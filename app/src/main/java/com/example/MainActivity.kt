@@ -63,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,11 +77,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -104,6 +107,7 @@ import com.example.data.GuestMigrationPlanner
 import com.example.data.GuestSessionData
 import com.example.data.GuestSessionManager
 import com.example.data.RealtimeSocialRepository
+import com.example.data.ThemePreferencesManager
 import com.example.engine.AdminSecurityEngine
 import com.example.engine.CelebrityCatalog
 import com.example.engine.QuotaAndLoyaltyEngine
@@ -127,7 +131,7 @@ import com.example.core.formatCompactCount
 import com.example.ui.components.AccountSwitcherBottomSheet
 import com.example.ui.components.CreateMenuOption
 import com.example.ui.components.FeedSkeletonLoadingView
-import com.example.ui.components.FloatingEditorialBottomDock
+import com.example.ui.components.FlatEditorialBottomBar
 import com.example.ui.components.MilestoneCelebrationDialog
 import com.example.ui.components.ModernCreateMenuSheet
 import com.example.ui.components.PremiumUnlockedCelebrationDialog
@@ -173,6 +177,7 @@ import com.example.ui.screens.TasksAndRewardsScreen
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.FameGramTheme
+import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.GameViewModel
 import com.example.viewmodel.RealtimeSocialViewModel
@@ -308,6 +313,11 @@ private fun AppRoot(
     onDeepLinkConsumed: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val rootScope = rememberCoroutineScope()
+    val themePrefs = remember(context) { ThemePreferencesManager(context) }
+    val selectedThemeMode by themePrefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.EDITORIAL_WHITE)
+
     val guestManager = remember(context) { GuestSessionManager(context) }
     val guestSession by guestManager.session.collectAsStateWithLifecycle()
 
@@ -315,6 +325,16 @@ private fun AppRoot(
     var restartNonce by remember { mutableStateOf(0) }
     var skipAutoSignIn by remember { mutableStateOf(false) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    SideEffect {
+        val window = (context as? Activity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            val useLightBars = !selectedThemeMode.isDark
+            controller.isAppearanceLightStatusBars = useLightBars
+            controller.isAppearanceLightNavigationBars = useLightBars
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -326,27 +346,29 @@ private fun AppRoot(
 
     key(restartNonce) {
         if (showBrandIntro) {
-            FameGramTheme(darkTheme = true) {
+            FameGramTheme(themeMode = selectedThemeMode) {
                 AnimatedBrandIntroScreen(
                     onFinished = { showBrandIntro = false }
                 )
             }
         } else if (currentUser == null && guestSession.active) {
-            GuestModeFameGramApp(
-                guestSession = guestSession,
-                guestManager = guestManager,
-                onRequestLinkGoogleAccount = {
-                    // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
-                    guestManager.deactivateKeepingData()
-                    skipAutoSignIn = true
-                },
-                onExitGuestToSignIn = {
-                    guestManager.deactivateKeepingData()
-                    skipAutoSignIn = true
-                }
-            )
+            FameGramTheme(themeMode = selectedThemeMode) {
+                GuestModeFameGramApp(
+                    guestSession = guestSession,
+                    guestManager = guestManager,
+                    onRequestLinkGoogleAccount = {
+                        // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
+                        guestManager.deactivateKeepingData()
+                        skipAutoSignIn = true
+                    },
+                    onExitGuestToSignIn = {
+                        guestManager.deactivateKeepingData()
+                        skipAutoSignIn = true
+                    }
+                )
+            }
         } else if (currentUser == null) {
-            FameGramTheme(darkTheme = true) {
+            FameGramTheme(themeMode = selectedThemeMode) {
                 AuthScreen(
                     skipAutoSignIn = skipAutoSignIn,
                     onAuthSuccess = {
@@ -368,6 +390,10 @@ private fun AppRoot(
                     currentUserId = uid,
                     userDisplayName = user.displayName ?: "New Creator",
                     userEmail = user.email ?: "creator@famegram.app",
+                    selectedThemeMode = selectedThemeMode,
+                    onSelectThemeMode = { mode ->
+                        rootScope.launch { themePrefs.setThemeMode(mode) }
+                    },
                     pendingDeepLinkFlow = pendingDeepLinkFlow,
                     pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
                     onDeepLinkConsumed = onDeepLinkConsumed,
@@ -395,6 +421,8 @@ private fun AuthenticatedFameGramApp(
     currentUserId: String,
     userDisplayName: String,
     userEmail: String,
+    selectedThemeMode: ThemeMode,
+    onSelectThemeMode: (ThemeMode) -> Unit,
     pendingDeepLinkFlow: StateFlow<String?>,
     pendingNotificationDocIdFlow: StateFlow<String?>,
     onDeepLinkConsumed: () -> Unit,
@@ -575,6 +603,7 @@ private fun AuthenticatedFameGramApp(
     var showCreateMenu by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var confirmFormatPhoneBackup by remember { mutableStateOf(false) }
+    var exploreInitialQuery by remember { mutableStateOf("") }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val openBackupFileLauncher = rememberLauncherForActivityResult(
@@ -596,17 +625,19 @@ private fun AuthenticatedFameGramApp(
                 )
             }
             com.example.data.PersistentBackupManager.saveSafTreeUri(context, uri.toString())
-            viewModel.backupNow(context)
+            viewModel.backupNow(context, themeModeId = selectedThemeMode.id)
         }
     }
 
-    LaunchedEffect(userEmail) {
-        viewModel.checkPhoneBackupsOnStartup(context)
+    LaunchedEffect(currentUserId, userEmail) {
+        viewModel.initializeWithBackupGuard(context) { restoredThemeId ->
+            onSelectThemeMode(ThemeMode.fromId(restoredThemeId))
+        }
     }
 
-    LaunchedEffect(posts.size, stories.size, creatorProfiles.size, communities.size, promotions.size) {
+    LaunchedEffect(posts.size, stories.size, creatorProfiles.size, communities.size, promotions.size, selectedThemeMode) {
         if (posts.isNotEmpty() || stories.isNotEmpty() || creatorProfiles.size > 1) {
-            viewModel.scheduleDebouncedBackup(context)
+            viewModel.scheduleDebouncedBackup(context, themeModeId = selectedThemeMode.id)
         }
     }
     var promoteTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -757,7 +788,7 @@ private fun AuthenticatedFameGramApp(
         navigateBack()
     }
 
-    FameGramTheme(darkTheme = isDarkTheme) {
+    FameGramTheme(themeMode = selectedThemeMode) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -836,6 +867,11 @@ private fun AuthenticatedFameGramApp(
                     } else if (!profile.onboardingCompleted) {
                         OnboardingScreen(
                             profile = profile,
+                            selectedThemeMode = selectedThemeMode,
+                            onSelectThemeMode = { mode ->
+                                onSelectThemeMode(mode)
+                                viewModel.toggleDarkMode(mode.isDark)
+                            },
                             onSaveStep = { step, displayName, username, dobIso, gender, country, bio, interests, contentPrefs, avatarKey, privateAccount, completed ->
                                 viewModel.saveOnboardingProgress(
                                     step = step.toLong(),
@@ -874,44 +910,23 @@ private fun AuthenticatedFameGramApp(
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             bottomBar = {
                                 if (showMainChrome && !useRail) {
-                                    val dockItems = listOf(
-                                        Triple(
-                                            MainTab.HOME.route,
-                                            if (activeTab == MainTab.HOME) MainTab.HOME.selectedIcon else MainTab.HOME.unselectedIcon,
-                                            activeTab == MainTab.HOME
-                                        ),
-                                        Triple(
-                                            MainTab.EXPLORE.route,
-                                            if (activeTab == MainTab.EXPLORE) MainTab.EXPLORE.selectedIcon else MainTab.EXPLORE.unselectedIcon,
-                                            activeTab == MainTab.EXPLORE
-                                        ),
-                                        Triple(
-                                            MainTab.REELS.route,
-                                            if (activeTab == MainTab.REELS) MainTab.REELS.selectedIcon else MainTab.REELS.unselectedIcon,
-                                            activeTab == MainTab.REELS
-                                        ),
-                                        Triple(
-                                            MainTab.PROFILE.route,
-                                            if (activeTab == MainTab.PROFILE) MainTab.PROFILE.selectedIcon else MainTab.PROFILE.unselectedIcon,
-                                            activeTab == MainTab.PROFILE
-                                        )
-                                    )
                                     val dockInitials = profile.displayName
                                         .split(" ")
                                         .filter { it.isNotBlank() }
                                         .take(2)
                                         .joinToString("") { it.first().uppercaseChar().toString() }
                                         .ifBlank { profile.username.take(2).uppercase() }
-                                    FloatingEditorialBottomDock(
-                                        items = dockItems,
-                                        onSelectRoute = { route ->
-                                            val target = MainTab.entries.firstOrNull { it.route == route } ?: MainTab.HOME
-                                            navigateTo(AppDestination.Main(target))
-                                        },
-                                        onOpenCreateMenu = { showCreateMenu = true },
-                                        onLongPressProfile = { showAccountSwitcher = true },
+                                    FlatEditorialBottomBar(
+                                        activeRoute = activeTab.route,
+                                        unreadDmCount = unreadDmCount,
                                         profileAvatarKey = profile.avatarPreset.ifBlank { null },
-                                        profileInitials = dockInitials
+                                        profileInitials = dockInitials,
+                                        onSelectHome = { navigateTo(AppDestination.Main(MainTab.HOME)) },
+                                        onSelectExplore = { navigateTo(AppDestination.Main(MainTab.EXPLORE)) },
+                                        onOpenCreateMenu = { showCreateMenu = true },
+                                        onSelectMessages = { navigateTo(AppDestination.DmInbox) },
+                                        onSelectProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
+                                        onLongPressProfile = { showAccountSwitcher = true }
                                     )
                                 }
                             }
@@ -1030,12 +1045,20 @@ private fun AuthenticatedFameGramApp(
                                                             "premium" -> navigateTo(AppDestination.Premium)
                                                             else -> navigateTo(AppDestination.Notifications)
                                                         }
+                                                    },
+                                                    onOpenHashtag = { tag ->
+                                                        exploreInitialQuery = tag
+                                                        navigateTo(AppDestination.Main(MainTab.EXPLORE))
+                                                    },
+                                                    onEngageComment = { post, action ->
+                                                        viewModel.boostPostFromCommentEngagement(post, action)
                                                     }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
                                                     profile = profile,
                                                     posts = posts,
+                                                    initialQuery = exploreInitialQuery,
                                                     liveSessions = liveSessions,
                                                     communities = communities,
                                                     aiCharacters = aiCharacters,
@@ -1125,12 +1148,17 @@ private fun AuthenticatedFameGramApp(
                                                             questionPrompt = payload.questionPrompt,
                                                             countdownTitle = payload.countdownTitle,
                                                             countdownEpochMs = payload.countdownEpochMs,
+                                                            countdownTimezone = payload.countdownTimezone,
                                                             linkUrl = payload.linkUrl,
-                                                            audience = payload.audience
+                                                            audience = payload.audience,
+                                                            keepOriginalAudio = payload.keepOriginalAudio,
+                                                            canvasElementsJson = payload.canvasElementsJson
                                                         )
                                                     },
                                                     onOpenGoLive = { navigateTo(AppDestination.GoLive) },
                                                     onOpenPremium = { navigateTo(AppDestination.Premium) },
+                                                    onClose = { navigateBack() },
+                                                    onOpenAccountSwitcher = { showAccountSwitcher = true },
                                                     onNavigateAfterPublish = {
                                                         navigateTo(AppDestination.Main(MainTab.HOME))
                                                     }
@@ -1195,6 +1223,11 @@ private fun AuthenticatedFameGramApp(
                                                         viewModel.openCommunity(cid)
                                                         navigateTo(AppDestination.CommunityDetail(cid))
                                                     },
+                                                    communities = communities,
+                                                    onOpenCategoryTag = { tag ->
+                                                        exploreInitialQuery = tag
+                                                        navigateTo(AppDestination.Main(MainTab.EXPLORE))
+                                                    },
                                                     onFlexMilestone = { title ->
                                                         viewModel.flexMilestonePlaque(title)
                                                     },
@@ -1238,7 +1271,12 @@ private fun AuthenticatedFameGramApp(
                                             onOpenCallHistory = { navigateTo(AppDestination.CallHistory) },
                                             onTogglePin = { id, pin -> viewModel.togglePinThread(id, pin) },
                                             onToggleArchive = { id, arch -> viewModel.toggleArchiveThread(id, arch) },
-                                            onOpenPremium = { navigateTo(AppDestination.Premium) }
+                                            onOpenPremium = { navigateTo(AppDestination.Premium) },
+                                            pendingCollabs = collaborations,
+                                            pendingSponsorships = sponsorships,
+                                            onAcceptCollab = { viewModel.acceptCollaboration(it) },
+                                            onAcceptSponsorship = { viewModel.acceptSponsorship(it) },
+                                            onNegotiateSponsorship = { viewModel.negotiateSponsorshipDeal(it) }
                                         )
 
                                         is AppDestination.ChatRoom -> {
@@ -1518,6 +1556,11 @@ private fun AuthenticatedFameGramApp(
                                             isAdminSessionActive = isAdminSessionActive,
                                             isAdminBusy = isAdminBusy,
                                             settingsSectionOrder = globalAdminConfig.settingsSectionOrder,
+                                            selectedThemeMode = selectedThemeMode,
+                                            onSelectThemeMode = { mode ->
+                                                onSelectThemeMode(mode)
+                                                viewModel.toggleDarkMode(mode.isDark)
+                                            },
                                             onBack = { navigateBack() },
                                             onToggleDarkMode = { viewModel.toggleDarkMode(it) },
                                             onOpenPremium = { navigateTo(AppDestination.Premium) },
@@ -1543,7 +1586,7 @@ private fun AuthenticatedFameGramApp(
                                                 viewModel.updateLiveAndStorySettings(cap, topCount)
                                             },
                                             lastBackupEpochMs = lastBackupEpochMs,
-                                            onBackupNow = { viewModel.backupNow(context) },
+                                            onBackupNow = { viewModel.backupNow(context, themeModeId = selectedThemeMode.id) },
                                             onImportBackupFile = {
                                                 openBackupFileLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
                                             },
@@ -1952,6 +1995,17 @@ private fun AuthenticatedFameGramApp(
                                                                         overlayText = s.overlayText,
                                                                         sticker = s.sticker,
                                                                         musicTrack = s.musicTrack,
+                                                                        location = s.location,
+                                                                        pollQuestion = s.pollQuestion,
+                                                                        pollOptions = s.pollOptions,
+                                                                        pollVotes = s.pollVotes,
+                                                                        pollVoterHandles = s.pollVoterHandles,
+                                                                        questionPrompt = s.questionPrompt,
+                                                                        countdownTitle = s.countdownTitle,
+                                                                        countdownEpochMs = s.countdownEpochMs,
+                                                                        countdownTimezone = s.countdownTimezone,
+                                                                        audience = s.audience,
+                                                                        canvasElementsJson = s.canvasElementsJson,
                                                                         timeLabel = formatRelativeTime(s.createdAt),
                                                                         viewsCount = s.viewsCount,
                                                                         reactionsCount = s.reactionsCount,
@@ -2042,6 +2096,12 @@ private fun AuthenticatedFameGramApp(
                                                     onReportStory = { storyId, reason ->
                                                         viewModel.reportContent(storyId, reason)
                                                     },
+                                                    onVoteStoryPoll = { storyId, optionIdx ->
+                                                        viewModel.voteOnStoryPoll(storyId, optionIdx)
+                                                    },
+                                                    onCountdownExpired = { storyId, title ->
+                                                        viewModel.notifyCountdownCompleted(storyId, title)
+                                                    },
                                                     onOpenCommunity = { cid ->
                                                         navigateBack()
                                                         viewModel.openCommunity(cid)
@@ -2087,7 +2147,7 @@ private fun AuthenticatedFameGramApp(
                         )
                     }
 
-                    // Modern 6-mode Creation Studio Menu Bottom Sheet
+                    // Modern 7-mode Creation Studio Menu Bottom Sheet
                     if (showCreateMenu) {
                         ModernCreateMenuSheet(
                             onDismiss = { showCreateMenu = false },
@@ -2098,6 +2158,7 @@ private fun AuthenticatedFameGramApp(
                                     CreateMenuOption.CREATE_REEL -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2))
                                     CreateMenuOption.CREATE_STORY -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 3))
                                     CreateMenuOption.GO_LIVE -> navigateTo(AppDestination.GoLive)
+                                    CreateMenuOption.CREATE_COMMUNITY -> navigateTo(AppDestination.Communities)
                                     CreateMenuOption.SCHEDULE_POST -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 4))
                                 }
                             }
@@ -2258,61 +2319,7 @@ private fun AuthenticatedFameGramApp(
                         )
                     }
 
-                    detectedPhoneBackup?.let { backupSummary ->
-                        AlertDialog(
-                            onDismissRequest = { confirmFormatPhoneBackup = false },
-                            title = {
-                                Text(
-                                    text = if (confirmFormatPhoneBackup) "Confirm Format & Start Fresh?" else "Previous Save File Found on Phone",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            text = {
-                                if (confirmFormatPhoneBackup) {
-                                    Text(
-                                        "This permanently deletes the local backup for ${backupSummary.linkedEmail.ifBlank { "this device" }}. Are you sure you want to start fresh?"
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text("Linked Gmail: ${backupSummary.linkedEmail.ifBlank { "Local Backup" }}")
-                                        Text(
-                                            "Profiles (${backupSummary.profileSummaries.size}): " +
-                                                backupSummary.profileSummaries.joinToString(", ") {
-                                                    "@${it.username} (${formatCompactCount(it.followerCount)})"
-                                                }
-                                        )
-                                        Text("File: ${backupSummary.fileName}")
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                if (confirmFormatPhoneBackup) {
-                                    Button(
-                                        onClick = {
-                                            confirmFormatPhoneBackup = false
-                                            viewModel.formatAndStartFresh(context, backupSummary)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = BrandCoral)
-                                    ) { Text("Yes, Format Save", color = Color.White) }
-                                } else {
-                                    Button(
-                                        onClick = { viewModel.restoreFromBackup(context, backupSummary) }
-                                    ) { Text("Sign In & Restore Save") }
-                                }
-                            },
-                            dismissButton = {
-                                if (confirmFormatPhoneBackup) {
-                                    TextButton(onClick = { confirmFormatPhoneBackup = false }) {
-                                        Text("Back")
-                                    }
-                                } else {
-                                    TextButton(onClick = { confirmFormatPhoneBackup = true }) {
-                                        Text("Format / Start Fresh")
-                                    }
-                                }
-                            }
-                        )
-                    }
+                    // (Phone / Cloud Backup Restore dialog is rendered at Surface root so it works even while Loading on fresh install)
 
                     // Phase 3: Post-Onboarding Premium Introduction Pop-Up (NO PRICES on first presentation)
                     val shouldShowPremiumIntroPopup = !hasActivePremium &&
@@ -2403,6 +2410,72 @@ private fun AuthenticatedFameGramApp(
                     }
                     } // end onboardingCompleted else
                 }
+            }
+
+            // Fresh-Install Overwrite Guard Dialog: rendered outside profileState so it shows BEFORE any blank profile is created
+            detectedPhoneBackup?.let { backupSummary ->
+                AlertDialog(
+                    onDismissRequest = { confirmFormatPhoneBackup = false },
+                    title = {
+                        Text(
+                            text = if (confirmFormatPhoneBackup) "Confirm Format & Start Fresh?" else "Previous Save File Found",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        if (confirmFormatPhoneBackup) {
+                            Text(
+                                "This permanently deletes the local backup for ${backupSummary.linkedEmail.ifBlank { "this device" }}. Are you sure you want to start fresh?"
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Linked Gmail: ${backupSummary.linkedEmail.ifBlank { "Local Backup" }}")
+                                Text(
+                                    "Profiles (${backupSummary.profileSummaries.size}): " +
+                                        backupSummary.profileSummaries.joinToString(", ") {
+                                            "@${it.username} (${formatCompactCount(it.followerCount)})"
+                                        }
+                                )
+                                Text("File: ${backupSummary.fileName}")
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (confirmFormatPhoneBackup) {
+                            Button(
+                                onClick = {
+                                    confirmFormatPhoneBackup = false
+                                    viewModel.formatAndStartFresh(context, backupSummary)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                                modifier = Modifier.testTag("confirm_format_backup_btn")
+                            ) { Text("Yes, Format Save", color = Color.White) }
+                        } else {
+                            Button(
+                                onClick = {
+                                    viewModel.restoreFromBackup(context, backupSummary) { restoredThemeId ->
+                                        onSelectThemeMode(ThemeMode.fromId(restoredThemeId))
+                                    }
+                                },
+                                modifier = Modifier.testTag("restore_backup_btn")
+                            ) { Text("Restore Save") }
+                        }
+                    },
+                    dismissButton = {
+                        if (confirmFormatPhoneBackup) {
+                            TextButton(onClick = { confirmFormatPhoneBackup = false }) {
+                                Text("Back")
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { confirmFormatPhoneBackup = true },
+                                modifier = Modifier.testTag("format_backup_btn")
+                            ) {
+                                Text("Format / Start Fresh")
+                            }
+                        }
+                    }
+                )
             }
         }
     }

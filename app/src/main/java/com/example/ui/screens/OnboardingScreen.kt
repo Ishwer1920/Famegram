@@ -85,6 +85,8 @@ import com.example.ui.theme.BrandCopperGlow
 import com.example.ui.theme.BrandCopperSoft
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemeModeSelectorGrid
 import java.time.LocalDate
 import java.time.Period
 
@@ -167,6 +169,8 @@ object OnboardingValidator {
 @Composable
 fun OnboardingScreen(
     profile: PlayerProfile,
+    selectedThemeMode: ThemeMode = ThemeMode.EDITORIAL_WHITE,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     onSaveStep: (
         step: Int,
         displayName: String,
@@ -394,6 +398,15 @@ fun OnboardingScreen(
                                     Text("• Multi-profile creator studio crafted by EVOKIN STUDIOS", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            Text(
+                                text = "Choose Your App Theme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            ThemeModeSelectorGrid(
+                                selectedMode = selectedThemeMode,
+                                onSelectMode = onSelectThemeMode
+                            )
                         }
 
                         // STEP 2: Basic Information

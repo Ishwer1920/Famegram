@@ -126,9 +126,15 @@ fun ExploreScreen(
         boostCelebrities: Boolean,
         boostNewCreators: Boolean
     ) -> Unit = { _, _, _, _ -> },
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    initialQuery: String = ""
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
+    LaunchedEffect(initialQuery) {
+        if (initialQuery.isNotBlank()) {
+            query = initialQuery
+        }
+    }
     var searchTab by remember { mutableStateOf("All") }
     var selectedCategory by remember { mutableStateOf("All") }
     var visiblePeopleLimit by remember { mutableIntStateOf(12) }

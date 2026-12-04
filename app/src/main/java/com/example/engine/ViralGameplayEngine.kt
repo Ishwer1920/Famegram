@@ -208,6 +208,7 @@ object ViralGameplayEngine {
     )
 
     val PLAQUES = listOf(
+        MilestonePlaque("plaque_1k", "1K Rising", 1_000L, "#10B981"),
         MilestonePlaque("plaque_10k", "10K Silver", 10_000L, "#CBD5E1"),
         MilestonePlaque("plaque_100k", "100K Cyan", 100_000L, "#06B6D4"),
         MilestonePlaque("plaque_1m", "1M Violet", 1_000_000L, "#9333EA"),

@@ -84,6 +84,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -123,8 +124,10 @@ import com.example.engine.CelebrityCatalog
 import com.example.engine.ModerationEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.model.BrandSponsorship
 import com.example.model.ChatMessage
 import com.example.model.ChatThread
+import com.example.model.CollaborationInvite
 import com.example.model.ContactRole
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
@@ -161,7 +164,12 @@ fun DirectMessagesInboxScreen(
     onOpenCallHistory: () -> Unit = {},
     onTogglePin: (String, Boolean) -> Unit = { _, _ -> },
     onToggleArchive: (String, Boolean) -> Unit = { _, _ -> },
-    onOpenPremium: () -> Unit = {}
+    onOpenPremium: () -> Unit = {},
+    pendingCollabs: List<CollaborationInvite> = emptyList(),
+    pendingSponsorships: List<BrandSponsorship> = emptyList(),
+    onAcceptCollab: (CollaborationInvite) -> Unit = {},
+    onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
+    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {}
 ) {
     var roleFilter by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
@@ -310,6 +318,130 @@ fun DirectMessagesInboxScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp)
         ) {
+            val openCollabs = pendingCollabs.filter { it.status == "INVITED" }
+            val openDeals = pendingSponsorships.filter { it.status == "OFFERED" }
+            if (roleFilter in listOf("All", "Brands", "Influencers", "Requests") && (openCollabs.isNotEmpty() || openDeals.isNotEmpty())) {
+                item(key = "dm_collabs_and_deals_strip") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Creator Collabs & Brand Deals",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.testTag("dm_collabs_deals_row")
+                        ) {
+                            items(openCollabs, key = { "collab_${it.id}" }) { invite ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .width(248.dp)
+                                        .testTag("dm_collab_card_${invite.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "COLLAB INVITE • @${invite.partnerHandle}",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Text(
+                                            text = invite.title.ifBlank { "${invite.partnerName} Collab" },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "+${invite.followerBoost} followers • +${invite.rewardCoins} coins",
+                                            color = BrandEmerald,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Button(
+                                            onClick = { onAcceptCollab(invite) },
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("dm_accept_collab_${invite.id}")
+                                        ) {
+                                            Text("Accept Collab", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                            items(openDeals, key = { "deal_${it.id}" }) { deal ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .width(260.dp)
+                                        .testTag("dm_deal_card_${deal.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "BRAND OFFER • ${deal.brandName.uppercase()}",
+                                            color = BrandAmber,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Text(
+                                            text = deal.campaignTitle.ifBlank { deal.brandName },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${deal.rewardCoins} coins • ${deal.requiredPosts}x ${deal.deliverableType}",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 12.sp
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            OutlinedButton(
+                                                onClick = { onNegotiateSponsorship(deal) },
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("dm_negotiate_deal_${deal.id}")
+                                            ) {
+                                                Text("+25%", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Button(
+                                                onClick = { onAcceptSponsorship(deal) },
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier
+                                                    .weight(1.2f)
+                                                    .testTag("dm_accept_deal_${deal.id}")
+                                            ) {
+                                                Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
             if (roleFilter == "Groups" || (roleFilter == "All" && groupChats.isNotEmpty())) {
                 items(groupChats, key = { "grp_${it.id}" }) { group ->
                     Row(

@@ -168,13 +168,13 @@ service cloud.firestore {
       let pExp = data.get('premiumExpiresAtEpochMs', 0);
       return data.get('sandboxUnlimited', false) is bool &&
              data.get('sandboxPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR'] &&
-             data.get('sandboxSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'CANCELLED', 'EXPIRED'] &&
+             data.get('sandboxSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'ON_HOLD', 'PAUSED', 'CANCELLED', 'EXPIRED', 'REVOKED'] &&
              data.get('sandboxSource', 'NONE') in ['NONE', 'PLAY_INAPP', 'PLAY_SUBSCRIPTION', 'ACCESS_CODE', 'DEV_CODE', 'ADMIN_OVERRIDE'] &&
              sExp is int && sExp >= 0 &&
              data.get('isPremium', false) is bool &&
              data.get('subscriptionTier', 'FREE') in ['FREE', 'BASIC', 'PRO', 'MAX'] &&
              data.get('premiumPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'VERIFIED', 'ERROR'] &&
-             data.get('premiumSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'CANCELLED', 'EXPIRED'] &&
+             data.get('premiumSubscriptionStatus', 'NONE') in ['NONE', 'PENDING_VERIFICATION', 'ACTIVE', 'GRACE_PERIOD', 'ON_HOLD', 'PAUSED', 'CANCELLED', 'EXPIRED', 'REVOKED'] &&
              data.get('premiumSource', 'NONE') in ['NONE', 'PLAY_SUBSCRIPTION', 'ACCESS_CODE', 'DEV_CODE', 'ADMIN_OVERRIDE'] &&
              pExp is int && pExp >= 0;
     }
@@ -477,15 +477,16 @@ service cloud.firestore {
             data.get('isPremium', false) == prev.get('isPremium', false) &&
             data.get('sandboxUnlimited', false) == prev.get('sandboxUnlimited', false) &&
             data.get('subscriptionTier', 'FREE') == prev.get('subscriptionTier', 'FREE') &&
+            data.get('entitlements', {}) == prev.get('entitlements', {}) &&
             data.get('purchasedCoins', 0) == prev.get('purchasedCoins', 0);
         return (!('userId' in prev) || data.userId == prev.userId) &&
                (!('createdAt' in prev) || data.createdAt == prev.createdAt) &&
                data.get('accountSuspended', false) == prev.get('accountSuspended', false) &&
                isValidPlayerCore(data, userId) &&
                isValidPlayerPreferences(data) &&
+               entitlementsSame &&
                (
                  (
-                   entitlementsSame &&
                    (!('emailLower' in data) || data.emailLower == normalizedAuthEmail()) &&
                    (!('accountDeletionStatus' in data) || data.accountDeletionStatus in [
                      'IDLE', 'REQUESTED', 'BACKUP_PENDING', 'DELETION_PENDING',
@@ -518,7 +519,7 @@ service cloud.firestore {
                    isValidPlayerStatsAndLists(data)
                  ) ||
                  (
-                   entitlementsSame &&
+                   // Client may ONLY write pending-verification handoff metadata; backend Admin SDK exclusively sets entitlements & subscriptionTier
                    changed.hasOnly([
                      'premiumPurchaseState', 'premiumSubscriptionStatus', 'premiumSource',
                      'premiumAutoRenewing', 'premiumPurchaseToken',
@@ -528,42 +529,16 @@ service cloud.firestore {
                    data.get('premiumPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION'] &&
                    data.get('sandboxPurchaseState', 'NONE') in ['NONE', 'PENDING_VERIFICATION'] &&
                    isValidPlayerEntitlementsAndOnboarding(data)
-                 ) ||
-                 (
-                   changed.hasOnly([
-                     'subscriptionTier', 'isPremium', 'premiumPurchaseState', 'premiumSubscriptionStatus',
-                     'premiumSource', 'premiumExpiresAtEpochMs', 'premiumAutoRenewing',
-                     'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
-                     'sandboxSource', 'sandboxExpiresAtEpochMs', 'sandboxAutoRenewing', 'updatedAt'
-                   ]) &&
-                   (
-                     (data.get('premiumSource', 'NONE') == 'ACCESS_CODE' && data.get('isPremium', false) == true) ||
-                     (data.get('sandboxSource', 'NONE') == 'ACCESS_CODE' && data.get('sandboxUnlimited', false) == true)
-                   ) &&
-                   isValidPlayerEntitlementsAndOnboarding(data)
                  )
                );
       }
 
       allow update: if (
                        isValidId(userId) &&
-                       (
-                         (
-                           (hasAdminPermission('USERS_SUSPEND') || hasAdminPermission('USERS_RESTORE')) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'accountSuspended', 'suspensionReason', 'updatedAt'
-                           ])
-                         ) ||
-                         (
-                           hasAdminPermission('SUBSCRIPTIONS_SUPPORT') &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'isPremium', 'subscriptionTier', 'premiumPurchaseState', 'premiumSubscriptionStatus',
-                             'premiumSource', 'premiumExpiresAtEpochMs',
-                             'sandboxUnlimited', 'sandboxPurchaseState', 'sandboxSubscriptionStatus',
-                             'sandboxSource', 'sandboxExpiresAtEpochMs', 'updatedAt'
-                           ])
-                         )
-                       )
+                       hasAnyAdminPermission(['USERS_SUSPEND', 'USERS_RESTORE']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'accountSuspended', 'suspensionReason', 'updatedAt'
+                       ])
                      ) || (
                        isOwner(userId) &&
                        isValidId(userId) &&
@@ -571,6 +546,12 @@ service cloud.firestore {
                      );
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- SERVER-MANAGED ENTITLEMENTS SUBCOLLECTION (BACKEND ADMIN SDK ONLY) ---
+      match /entitlements/{entitlementId} {
+        allow get, list: if isOwner(userId) || isAuthorizedAdmin();
+        allow create, update, delete: if false;
+      }
 
       // --- POSTS SUBCOLLECTION ---
       match /posts/{postId} {
@@ -844,23 +825,26 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(collabId);
       }
 
-      // --- OWNER-ONLY CONTENT PROMOTIONS SUBCOLLECTION ---
+      // --- OWNER-ONLY CONTENT & COMMUNITY PROMOTIONS SUBCOLLECTION ---
       match /promotions/{promoId} {
         allow get, list: if isOwner(userId) || isAuthorizedAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(promoId) &&
                          incoming().userId == userId &&
-                         incoming().contentId is string && incoming().contentId.size() >= 1 && incoming().contentId.size() <= 80 &&
-                         incoming().contentType in ['POST', 'PHOTO', 'REEL', 'VIDEO'] &&
-                         incoming().planId in ['SMALL', 'MEDIUM', 'LARGE'] &&
-                         incoming().coinsSpent is int && incoming().coinsSpent >= 1 && incoming().coinsSpent <= 10000 &&
+                         incoming().contentId is string && incoming().contentId.size() >= 1 && incoming().contentId.size() <= 120 &&
+                         incoming().contentType in ['POST', 'PHOTO', 'REEL', 'VIDEO', 'STORY', 'COMMUNITY'] &&
+                         incoming().planId in ['SMALL', 'MEDIUM', 'LARGE', 'ORGANIC'] &&
+                         incoming().coinsSpent is int &&
+                         ((incoming().planId == 'ORGANIC' && incoming().coinsSpent == 0) ||
+                          (incoming().planId != 'ORGANIC' && incoming().coinsSpent >= 1 && incoming().coinsSpent <= 10000)) &&
                          incoming().durationHours is int && incoming().durationHours >= 1 && incoming().durationHours <= 168 &&
                          incoming().status == 'ACTIVE' &&
                          incoming().get('impressions', 0) == 0 &&
                          incoming().get('reach', 0) == 0 &&
                          incoming().get('likes', 0) == 0 &&
                          incoming().get('followsAttributed', 0) == 0 &&
+                         incoming().get('membersJoined', 0) == 0 &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
 
@@ -873,7 +857,12 @@ service cloud.firestore {
                          incoming().status in ['ACTIVE', 'COMPLETED', 'CANCELLED', 'PAUSED'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'impressions', 'reach', 'plays', 'likes', 'comments', 'shares', 'saves',
-                           'profileVisits', 'followsAttributed', 'status', 'lastTickEpochMs', 'updatedAt'
+                           'profileVisits', 'followsAttributed', 'ctaClicks', 'membersJoined',
+                           'conversionRatePct', 'uniqueReach', 'eligibleNonMemberReach',
+                           'existingMembersReached', 'communityVisits', 'followersGained',
+                           'conversionCarryOver', 'pendingMembersToSync', 'syncedMembersJoined',
+                           'lastAppliedTickId', 'completedNotificationSent',
+                           'status', 'lastTickEpochMs', 'updatedAt'
                          ]) &&
                          isValidTimestamp(incoming().updatedAt);
 
@@ -1037,48 +1026,96 @@ service cloud.firestore {
       allow delete: if hasAnyAdminPermission(['AI_SETTINGS', 'AI_MANAGE_CHARACTERS']) && isValidId(characterId);
     }
 
-    // --- COMMUNITIES & COMMUNITY POSTS ---
+    // --- COMMUNITIES 2.0 & COMMUNITY POSTS ---
     match /communities/{communityId} {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() &&
                        isValidId(communityId) &&
-                       incoming().ownerUid == request.auth.uid &&
+                       (
+                         incoming().ownerUid == request.auth.uid ||
+                         (incoming().ownerUid == 'system_ai' &&
+                          incoming().get('isSimulatedSeed', false) == true &&
+                          communityId.matches('^comm_[a-z0-9_]+$'))
+                       ) &&
                        incoming().name is string && incoming().name.size() >= 3 && incoming().name.size() <= 60 &&
                        incoming().visibility in ['PUBLIC', 'PRIVATE'] &&
+                       incoming().get('memberCount', 1) is int && incoming().get('memberCount', 1) >= 0 &&
+                       incoming().get('realMemberCount', 0) is int && incoming().get('realMemberCount', 0) >= 0 &&
+                       incoming().get('simulatedMemberCount', 0) is int && incoming().get('simulatedMemberCount', 0) >= 0 &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt);
       allow update: if isSignedIn() &&
                        isValidId(communityId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().get('memberCount', 0) is int && incoming().get('memberCount', 0) >= 0 &&
+                       incoming().get('realMemberCount', 0) is int && incoming().get('realMemberCount', 0) >= 0 &&
+                       incoming().get('simulatedMemberCount', 0) is int && incoming().get('simulatedMemberCount', 0) >= 0 &&
                        (
                          existing().ownerUid == request.auth.uid ||
                          isAuthorizedAdmin() ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'postCount', 'updatedAt'])
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'memberUids', 'pendingJoinRequestUids', 'memberCount', 'realMemberCount',
+                             'simulatedMemberCount', 'growthBuckets', 'acquisitionBySource',
+                             'historyStartedAtEpochMs', 'activePollVotesCount', 'updatedAt'
+                           ]) &&
+                           incoming().get('simulatedMemberCount', 0) == existing().get('simulatedMemberCount', 0) &&
+                           (existing().get('historyStartedAtEpochMs', 0) == 0 ||
+                            incoming().get('historyStartedAtEpochMs', 0) == existing().get('historyStartedAtEpochMs', 0))
+                         )
                        ) &&
                        isValidTimestamp(incoming().updatedAt);
       allow delete: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAuthorizedAdmin());
 
       match /posts/{postId} {
-        allow get, list: if isSignedIn();
+        function parentComm() {
+          return get(/databases/$(database)/documents/communities/$(communityId)).data;
+        }
+        function canReadCommunityPost() {
+          let comm = parentComm();
+          return comm.get('visibility', 'PUBLIC') != 'PRIVATE' ||
+                 comm.ownerUid == request.auth.uid ||
+                 request.auth.uid in comm.get('memberUids', []) ||
+                 (request.auth.uid + '__primary') in comm.get('memberUids', []) ||
+                 request.auth.uid in comm.get('adminUids', []) ||
+                 request.auth.uid in comm.get('moderatorUids', []) ||
+                 isAuthorizedAdmin();
+        }
+        allow get, list: if isSignedIn() && canReadCommunityPost();
         allow create: if isSignedIn() &&
                          isValidId(postId) &&
-                         incoming().authorUid == request.auth.uid &&
                          incoming().communityId == communityId &&
-                         get(/databases/$(database)/documents/communities/$(communityId)).data.ownerUid == request.auth.uid &&
                          incoming().postType in ['POST', 'POLL', 'ANNOUNCEMENT', 'EVENT'] &&
+                         (
+                           (incoming().authorUid == request.auth.uid &&
+                            parentComm().ownerUid == request.auth.uid) ||
+                           (incoming().authorUid == 'system_ai' &&
+                            incoming().get('isSimulatedAiAuthor', false) == true &&
+                            postId.matches('^seed_[a-zA-Z0-9_]+$') &&
+                            parentComm().get('isSimulatedSeed', false) == true)
+                         ) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt);
         allow update: if isSignedIn() &&
                          isValidId(postId) &&
+                         incoming().authorUid == existing().authorUid &&
+                         incoming().communityId == existing().communityId &&
                          (
                            existing().authorUid == request.auth.uid ||
+                           parentComm().ownerUid == request.auth.uid ||
                            isAuthorizedAdmin() ||
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'likedByUids', 'likesCount', 'comments', 'pollVotes', 'votedUids',
-                             'reportCount', 'hiddenByModeration', 'updatedAt'
-                           ])
+                           (
+                             canReadCommunityPost() &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'likedByUids', 'likesCount', 'comments', 'pollVotes', 'realPollVotes',
+                               'simulatedPollVotes', 'votedUids', 'userVoteChoices',
+                               'reportCount', 'hiddenByModeration', 'updatedAt'
+                             ]) &&
+                             incoming().get('simulatedPollVotes', []) == existing().get('simulatedPollVotes', [])
+                           )
                          ) &&
                          isValidTimestamp(incoming().updatedAt);
-        allow delete: if isSignedIn() && (existing().authorUid == request.auth.uid || isAuthorizedAdmin());
+        allow delete: if isSignedIn() && (existing().authorUid == request.auth.uid || parentComm().ownerUid == request.auth.uid || isAuthorizedAdmin());
       }
     }
 

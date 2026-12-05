@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -594,6 +595,7 @@ private fun AuthenticatedFameGramApp(
     val activeCloutWar by viewModel.activeCloutWar.collectAsStateWithLifecycle()
     val walletSummary by viewModel.walletSummary.collectAsStateWithLifecycle()
     val communities by viewModel.communities.collectAsStateWithLifecycle()
+    val activeCommunity by viewModel.activeCommunity.collectAsStateWithLifecycle()
     val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
     val isLaunchingPromotion by viewModel.isLaunchingPromotion.collectAsStateWithLifecycle()
     val globalAdminConfig by adminVm.globalConfig.collectAsStateWithLifecycle()
@@ -1907,16 +1909,32 @@ private fun AuthenticatedFameGramApp(
                                                 viewModel.openCommunity(dest.communityId)
                                             }
                                             val community = communities.firstOrNull { it.id == dest.communityId }
+                                                ?: activeCommunity?.takeIf { it.id == dest.communityId }
                                             if (community == null) {
-                                                LaunchedEffect(dest.communityId) { navigateBack() }
+                                                Box(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        CircularProgressIndicator()
+                                                        TextButton(onClick = { navigateBack() }) {
+                                                            Text("Go Back")
+                                                        }
+                                                    }
+                                                }
                                             } else {
                                                 CommunityDetailScreen(
                                                     community = community,
                                                     posts = activeCommunityPosts,
                                                     profile = profile,
+                                                    allCommunities = communities,
+                                                    promotions = promotions,
                                                     onBack = { navigateBack() },
                                                     onToggleJoin = { viewModel.toggleJoinCommunity(community) },
-                                                    onPublishPost = { type, text, media, pollQ, pollOpts, evTitle, evDate ->
+                                                    onPublishPost = { type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours ->
                                                         viewModel.publishCommunityPost(
                                                             communityId = community.id,
                                                             postType = type,
@@ -1925,7 +1943,8 @@ private fun AuthenticatedFameGramApp(
                                                             pollQuestion = pollQ,
                                                             pollOptions = pollOpts,
                                                             eventTitle = evTitle,
-                                                            eventDateLabel = evDate
+                                                            eventDateLabel = evDate,
+                                                            pollDurationHours = pollHours
                                                         )
                                                     },
                                                     onToggleLike = { postId, liked ->
@@ -1955,6 +1974,16 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenPromotions = { navigateTo(AppDestination.CoinWallet) },
                                                     onLaunchCommunityAd = { comm, plan ->
                                                         viewModel.launchCommunityAdCampaign(comm, plan)
+                                                    },
+                                                    onRespondJoinRequest = { requesterKey, approve ->
+                                                        viewModel.respondToCommunityJoinRequest(community.id, requesterKey, approve)
+                                                    },
+                                                    onClaimReward = { rewardId, isMission, title, coins, rep ->
+                                                        viewModel.claimCommunityReward(community.id, rewardId, isMission, title, coins, rep)
+                                                    },
+                                                    onOpenCommunity = { cid ->
+                                                        viewModel.openCommunity(cid)
+                                                        navigateTo(AppDestination.CommunityDetail(cid))
                                                     }
                                                 )
                                             }

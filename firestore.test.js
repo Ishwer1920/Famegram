@@ -157,8 +157,8 @@ test("Owner can create, customize, progress, and unlock sandbox on PlayerProfile
     })
   );
 
-  // Authorized sandbox unlock with explicit QA ACCESS_CODE source succeeds
-  await assertSucceeds(
+  // Hardened Play Billing rule: client-side QA ACCESS_CODE self-elevation MUST ALSO fail (Admin SDK only)
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       sandboxUnlimited: true,
       sandboxSource: "ACCESS_CODE",
@@ -1256,6 +1256,107 @@ test("Master Update Multi-Profile & Account Deletion: profileId writes and owner
     bobDb.collection("accountDeletionRequests").doc(ALICE_UID).set({
       uid: ALICE_UID,
       status: "COMPLETED",
+    })
+  );
+});
+
+test("Community 2.0 & Play Billing rules: private post isolation, poll voting, atomic growth, and entitlement read-only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Entitlements subcollection is owner-readable, strictly server-only writable
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("entitlements").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("entitlements").doc("active").set({
+      subscriptionTier: "MAX",
+      active: true,
+    })
+  );
+
+  // STORY/ORGANIC community promotion creation succeeds with zero initial stats
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_story_1").set({
+      userId: ALICE_UID,
+      contentId: "story_1",
+      contentType: "STORY",
+      planId: "ORGANIC",
+      coinsSpent: 0,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 0,
+      reach: 0,
+      likes: 0,
+      followsAttributed: 0,
+      eligibleNonMemberReach: 0,
+      membersJoined: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Private community posts cannot be read by non-members
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_priv_1").set({
+      name: "Private Inner Circle",
+      description: "Invite-only creator mastermind",
+      category: "Technology",
+      visibility: "PRIVATE",
+      ownerUid: ALICE_UID,
+      memberCount: 1,
+      realMemberCount: 1,
+      simulatedMemberCount: 0,
+      memberUids: [ALICE_UID],
+      pendingJoinRequestUids: [],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_priv_1").collection("posts").doc("priv_post_1").set({
+      communityId: "comm_priv_1",
+      authorUid: ALICE_UID,
+      postType: "POLL",
+      text: "Next AMA topic?",
+      pollOptions: ["Monetization", "Reels", "Sponsors"],
+      realPollVotes: [0, 0, 0],
+      simulatedPollVotes: [0, 0, 0],
+      userVoteChoices: {},
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Bob is NOT a member -> reading private community post MUST fail
+  await assertFails(
+    bobDb.collection("communities").doc("comm_priv_1").collection("posts").doc("priv_post_1").get()
+  );
+
+  // Bob submits a join request, Alice approves Bob -> Bob can read and vote on poll
+  await assertSucceeds(
+    bobDb.collection("communities").doc("comm_priv_1").update({
+      pendingJoinRequestUids: [BOB_UID],
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("communities").doc("comm_priv_1").update({
+      pendingJoinRequestUids: [],
+      memberUids: [ALICE_UID, BOB_UID],
+      realMemberCount: 2,
+      memberCount: 2,
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("communities").doc("comm_priv_1").collection("posts").doc("priv_post_1").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("communities").doc("comm_priv_1").collection("posts").doc("priv_post_1").update({
+      realPollVotes: [1, 0, 0],
+      userVoteChoices: { [BOB_UID]: 0 },
+      updatedAt: updated,
     })
   );
 });

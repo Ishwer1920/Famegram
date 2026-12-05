@@ -418,10 +418,25 @@ class GameViewModel(
     private val _activeCommunityId = MutableStateFlow<String?>(null)
     val activeCommunityId: StateFlow<String?> = _activeCommunityId.asStateFlow()
 
+    private val _fetchedActiveCommunity = MutableStateFlow<Community?>(null)
+
     val communities: StateFlow<List<Community>> = (communityRepository?.observeCommunities()
         ?: flowOf(CommunityRepository.STARTER_COMMUNITIES))
         .catch { emit(CommunityRepository.STARTER_COMMUNITIES) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), CommunityRepository.STARTER_COMMUNITIES)
+
+    /**
+     * Authoritative resolved active community — finds from live communities list OR falls back to direct doc fetch
+     * so deep-linked, bio-linked, or promoted communities outside the top-80 query always open cleanly.
+     */
+    val activeCommunity: StateFlow<Community?> = combine(
+        communities,
+        _activeCommunityId,
+        _fetchedActiveCommunity
+    ) { list, activeId, fetched ->
+        if (activeId.isNullOrBlank()) null
+        else list.firstOrNull { it.id == activeId } ?: fetched?.takeIf { it.id == activeId }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
     val activeCommunityPosts: StateFlow<List<CommunityPost>> = _activeCommunityId
         .flatMapLatest { cid ->
@@ -1759,6 +1774,15 @@ class GameViewModel(
                 forcedAdvanceMs = forcedSimulatedAdvanceMs,
                 justAppliedViewsByContentId = justAppliedViews
             )
+            // Instagram-style Bio Link Community Conversion Funnel (strictly active profile)
+            tickBioLinkCommunityConversion(
+                profile = profile,
+                newViewsDelta = summary.totalNewViews,
+                elapsedSimulatedMs = summary.elapsedSimulatedMs,
+                nowMs = realNowMs
+            )
+            // Progressive bounded simulated poll participation for active community polls
+            tickActiveCommunityPolls(nowMs = realNowMs)
 
             // Offline AI check-in & Collab invite when returning from >= 45m away (or fast-forward)
             if (summary.triggerOfflineAiPersonaId != null) {
@@ -3746,25 +3770,107 @@ class GameViewModel(
         }
     }
 
+    private val bioCarryOverByProfile = mutableMapOf<String, Double>()
+
+    private suspend fun tickBioLinkCommunityConversion(
+        profile: PlayerProfile,
+        newViewsDelta: Long,
+        elapsedSimulatedMs: Long,
+        nowMs: Long
+    ) {
+        val bioCommId = profile.bioCommunityId.trim()
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+        if (bioCommId.isBlank()) {
+            bioCarryOverByProfile.remove(activePid)
+            return
+        }
+        val repo = communityRepository ?: return
+        val targetCommunity = communities.value.firstOrNull { it.id == bioCommId }
+            ?: repo.getCommunityById(bioCommId)
+            ?: return
+        // Derive realistic simulated profile visits from fresh content reach + organic follower visits
+        val contentDrivenVisits = (newViewsDelta * 0.065).toLong()
+        val passiveHourlyRate = (profile.followerCount * 0.004).toLong().coerceAtMost(2_500L)
+        val passiveVisits = ((passiveHourlyRate * elapsedSimulatedMs.coerceAtLeast(0L)) / WorldClockEngine.ONE_HOUR_MS)
+            .coerceAtMost(8_000L)
+        val totalProfileVisits = (contentDrivenVisits + passiveVisits).coerceAtLeast(0L)
+        if (totalProfileVisits <= 0L) return
+
+        val prevCarry = bioCarryOverByProfile[activePid] ?: 0.0
+        val bioDelta = SmartAudienceConversionEngine.computeBioLinkConversionTick(
+            profileVisitsDelta = totalProfileVisits,
+            creatorCategory = profile.category,
+            bioCommunity = targetCommunity,
+            previousCarryOver = prevCarry
+        )
+        bioCarryOverByProfile[activePid] = bioDelta.nextCarryOver
+        if (bioDelta.joinsDelta > 0L) {
+            val syncKey = "bio_${activePid}_${bioCommId.take(16)}_${nowMs / 15_000L}"
+            repo.applyCommunityGrowthAtomic(
+                communityId = bioCommId,
+                joinedDelta = bioDelta.joinsDelta,
+                lostDelta = 0L,
+                source = "BIO",
+                syncKey = syncKey,
+                nowEpochMs = nowMs
+            )
+        }
+    }
+
+    private suspend fun tickActiveCommunityPolls(nowMs: Long) {
+        val repo = communityRepository ?: return
+        val openCommId = _activeCommunityId.value?.takeIf { it.isNotBlank() } ?: return
+        val community = communities.value.firstOrNull { it.id == openCommId }
+            ?: _fetchedActiveCommunity.value?.takeIf { it.id == openCommId }
+            ?: return
+        val openPolls = activeCommunityPosts.value.filter {
+            it.postType == "POLL" && !it.id.startsWith("seed_") && !it.isPollClosed(nowMs)
+        }
+        openPolls.take(5).forEach { poll ->
+            val simDelta = SmartAudienceConversionEngine.computeSimulatedPollVoteDelta(
+                post = poll,
+                community = community,
+                nowMs = nowMs
+            )
+            if (simDelta.hasChanges) {
+                repo.applySimulatedPollVotesAtomic(
+                    communityId = community.id,
+                    postId = poll.id,
+                    optionDeltas = simDelta.optionVoteDeltas,
+                    totalNewVoters = simDelta.totalNewSimulatedVoters,
+                    nowMs = nowMs
+                )
+            }
+        }
+    }
+
     private suspend fun tickActivePromotions(
         profile: PlayerProfile,
         nowMs: Long,
         forcedAdvanceMs: Long,
         justAppliedViewsByContentId: Map<String, Long> = emptyMap()
     ) {
-        val activeCampaigns = promotions.value.filter { it.status == "ACTIVE" }
-        if (activeCampaigns.isEmpty()) return
+        // Include ACTIVE campaigns AND any completed campaigns that still have unsynced pending members to retry!
+        val candidateCampaigns = promotions.value.filter {
+            it.status == "ACTIVE" || it.pendingMembersToSync > 0L
+        }
+        if (candidateCampaigns.isEmpty()) return
         val postsById = posts.value.associateBy { it.id }
         val storiesById = stories.value.associateBy { it.id }
         val communitiesById = communities.value.associateBy { it.id }
 
-        activeCampaigns.forEach { campaign ->
+        candidateCampaigns.forEach { campaign ->
             val targetPost = postsById[campaign.contentId]
             val targetStory = storiesById[campaign.contentId]
             val isCommunityPromo = campaign.promoType == "COMMUNITY" && campaign.targetCommunityId.isNotBlank()
             if (targetPost == null && targetStory == null && !isCommunityPromo) return@forEach
 
             val effectiveNow = if (forcedAdvanceMs > 0L) nowMs + forcedAdvanceMs else nowMs
+            // Guard against device clock rollback: never rewind or duplicate prior ticks
+            if (campaign.lastTickEpochMs > 0L && effectiveNow < campaign.lastTickEpochMs && campaign.pendingMembersToSync <= 0L) {
+                return@forEach
+            }
+
             val delta = PromotionAndWalletEngine.computeCampaignTick(
                 campaign = campaign,
                 post = targetPost,
@@ -3772,9 +3878,11 @@ class GameViewModel(
                 nowMs = effectiveNow
             )
             val promoUpdates = mutableMapOf<String, Any>(
-                "lastTickEpochMs" to delta.newLastTickEpochMs
+                "lastTickEpochMs" to maxOf(campaign.lastTickEpochMs, delta.newLastTickEpochMs)
             )
-            val effectiveViewsDelta = if (campaign.planId == "ORGANIC") {
+            val effectiveViewsDelta = if (campaign.status != "ACTIVE") {
+                0L
+            } else if (campaign.planId == "ORGANIC") {
                 // Organic Story/Post/Reel community promo tracks actual Story/Post views delta + just-applied tick delta
                 val freshlyApplied = justAppliedViewsByContentId[campaign.contentId] ?: 0L
                 val currentItemViews = (targetStory?.viewsCount ?: targetPost?.viewsCount ?: 0L) + freshlyApplied
@@ -3782,57 +3890,114 @@ class GameViewModel(
             } else {
                 delta.reachDelta
             }
-            if (campaign.planId == "ORGANIC") {
-                if (effectiveViewsDelta > 0L) {
-                    promoUpdates["impressions"] = FieldValue.increment((effectiveViewsDelta * 1.25).toLong().coerceAtLeast(effectiveViewsDelta))
-                    promoUpdates["reach"] = FieldValue.increment(effectiveViewsDelta)
-                }
+            val effectiveImpressionsDelta = if (campaign.planId == "ORGANIC") {
+                (effectiveViewsDelta * 1.24).toLong().coerceAtLeast(effectiveViewsDelta)
             } else {
-                if (delta.impressionsDelta > 0L) promoUpdates["impressions"] = FieldValue.increment(delta.impressionsDelta)
-                if (delta.reachDelta > 0L) promoUpdates["reach"] = FieldValue.increment(delta.reachDelta)
-                if (delta.playsDelta > 0L) promoUpdates["plays"] = FieldValue.increment(delta.playsDelta)
-                if (delta.likesDelta > 0L) promoUpdates["likes"] = FieldValue.increment(delta.likesDelta)
-                if (delta.commentsDelta > 0L) promoUpdates["comments"] = FieldValue.increment(delta.commentsDelta)
-                if (delta.sharesDelta > 0L) promoUpdates["shares"] = FieldValue.increment(delta.sharesDelta)
-                if (delta.savesDelta > 0L) promoUpdates["saves"] = FieldValue.increment(delta.savesDelta)
-                if (delta.profileVisitsDelta > 0L) promoUpdates["profileVisits"] = FieldValue.increment(delta.profileVisitsDelta)
-                if (delta.followsDelta > 0L) promoUpdates["followsAttributed"] = FieldValue.increment(delta.followsDelta)
+                maxOf(delta.impressionsDelta, effectiveViewsDelta)
             }
 
-            if (isCommunityPromo && effectiveViewsDelta > 0L) {
+            if (campaign.status == "ACTIVE") {
+                if (campaign.planId == "ORGANIC") {
+                    if (effectiveViewsDelta > 0L) {
+                        promoUpdates["impressions"] = FieldValue.increment(effectiveImpressionsDelta)
+                        promoUpdates["reach"] = FieldValue.increment(effectiveViewsDelta)
+                    }
+                } else {
+                    if (effectiveImpressionsDelta > 0L) promoUpdates["impressions"] = FieldValue.increment(effectiveImpressionsDelta)
+                    if (delta.reachDelta > 0L) promoUpdates["reach"] = FieldValue.increment(delta.reachDelta)
+                    if (delta.playsDelta > 0L) promoUpdates["plays"] = FieldValue.increment(delta.playsDelta)
+                    if (delta.likesDelta > 0L) promoUpdates["likes"] = FieldValue.increment(delta.likesDelta)
+                    if (delta.commentsDelta > 0L) promoUpdates["comments"] = FieldValue.increment(delta.commentsDelta)
+                    if (delta.sharesDelta > 0L) promoUpdates["shares"] = FieldValue.increment(delta.sharesDelta)
+                    if (delta.savesDelta > 0L) promoUpdates["saves"] = FieldValue.increment(delta.savesDelta)
+                    if (delta.profileVisitsDelta > 0L) promoUpdates["profileVisits"] = FieldValue.increment(delta.profileVisitsDelta)
+                    if (delta.followsDelta > 0L) promoUpdates["followsAttributed"] = FieldValue.increment(delta.followsDelta)
+                }
+            }
+
+            var joinedThisTick = 0L
+            var followersGainedThisTick = 0L
+            if (isCommunityPromo && (effectiveViewsDelta > 0L || campaign.pendingMembersToSync > 0L)) {
+                val repo = communityRepository
                 val targetCommunity = communitiesById[campaign.targetCommunityId]
+                    ?: repo?.getCommunityById(campaign.targetCommunityId)
                 if (targetCommunity != null) {
                     val priorPromos = promotions.value.count {
                         it.id != campaign.id && it.targetCommunityId == campaign.targetCommunityId
                     }
-                    val conv = SmartAudienceConversionEngine.computeConversionDelta(
-                        viewsDelta = effectiveViewsDelta,
-                        totalViewsAfterDelta = campaign.reach + effectiveViewsDelta,
+                    val channel = SmartAudienceConversionEngine.PromoChannel.fromId(campaign.promoChannel)
+                    val conv = SmartAudienceConversionEngine.computeConversionTickV2(
+                        uniqueReachDelta = effectiveViewsDelta,
+                        impressionsDelta = effectiveImpressionsDelta,
+                        totalEligibleSoFar = campaign.eligibleNonMemberReach,
                         totalJoinedSoFar = campaign.membersJoined,
+                        previousCarryOver = campaign.conversionCarryOver,
                         creatorCategory = profile.category,
                         promoCaption = campaign.contentCaption,
                         community = targetCommunity,
-                        channel = SmartAudienceConversionEngine.PromoChannel.fromId(campaign.promoChannel),
+                        channel = channel,
                         hasInteractiveCta = true,
                         adPlanId = campaign.planId,
-                        recentPromosForSameCommunity = priorPromos
+                        recentPromosForSameCommunity = priorPromos,
+                        cohortOffset = campaign.cohortOffset
                     )
+                    if (conv.uniqueReachDelta > 0L) promoUpdates["uniqueReach"] = FieldValue.increment(conv.uniqueReachDelta)
+                    if (conv.eligibleNonMemberReachDelta > 0L) promoUpdates["eligibleNonMemberReach"] = FieldValue.increment(conv.eligibleNonMemberReachDelta)
+                    if (conv.existingMembersReachedDelta > 0L) promoUpdates["existingMembersReached"] = FieldValue.increment(conv.existingMembersReachedDelta)
                     if (conv.clicksDelta > 0L) promoUpdates["ctaClicks"] = FieldValue.increment(conv.clicksDelta)
-                    if (conv.joinsDelta > 0L) {
-                        promoUpdates["membersJoined"] = FieldValue.increment(conv.joinsDelta)
-                        communityRepository?.incrementCommunityMembersFromPromo(campaign.targetCommunityId, conv.joinsDelta)
+                    if (conv.communityVisitsDelta > 0L) promoUpdates["communityVisits"] = FieldValue.increment(conv.communityVisitsDelta)
+                    if (conv.followersGainedDelta > 0L) {
+                        followersGainedThisTick = conv.followersGainedDelta
+                        promoUpdates["followersGained"] = FieldValue.increment(conv.followersGainedDelta)
+                        promoUpdates["followsAttributed"] = FieldValue.increment(conv.followersGainedDelta)
                     }
+                    promoUpdates["conversionCarryOver"] = conv.nextCarryOver
                     promoUpdates["conversionRatePct"] = conv.conversionRatePct
+                    val totalToSync = campaign.pendingMembersToSync.coerceAtLeast(0L) + conv.joinsDelta
+                    if (totalToSync > 0L && repo != null) {
+                        val tickId = "p_${campaign.id.take(18)}_${effectiveNow / 5_000L}_${totalToSync}"
+                        val syncResult = repo.applyCommunityGrowthAtomic(
+                            communityId = campaign.targetCommunityId,
+                            joinedDelta = totalToSync,
+                            lostDelta = 0L,
+                            source = channel.id,
+                            syncKey = tickId,
+                            nowEpochMs = effectiveNow
+                        )
+                        if (syncResult.isSuccess) {
+                            // Report confirmed campaign joins ONLY after Firestore community update succeeds
+                            val confirmedAdded = syncResult.getOrDefault(totalToSync).coerceAtLeast(0L)
+                            joinedThisTick = confirmedAdded
+                            if (confirmedAdded > 0L) {
+                                promoUpdates["membersJoined"] = FieldValue.increment(confirmedAdded)
+                                promoUpdates["syncedMembersJoined"] = FieldValue.increment(confirmedAdded)
+                            }
+                            promoUpdates["pendingMembersToSync"] = 0L
+                            promoUpdates["lastAppliedTickId"] = tickId
+                        } else {
+                            // Retain pending unsynced delta so the next tick retries cleanly without loss or duplication
+                            joinedThisTick = 0L
+                            promoUpdates["pendingMembersToSync"] = totalToSync
+                        }
+                    } else {
+                        joinedThisTick = 0L
+                    }
                 }
             }
-            if (delta.completedNow) promoUpdates["status"] = "COMPLETED"
+            val shouldNotifyCompletion = delta.completedNow && campaign.status == "ACTIVE" && !campaign.completedNotificationSent
+            if (delta.completedNow && campaign.status == "ACTIVE") {
+                promoUpdates["status"] = "COMPLETED"
+            }
+            if (shouldNotifyCompletion) {
+                promoUpdates["completedNotificationSent"] = true
+            }
 
-            if (promoUpdates.size > 1 || delta.completedNow) {
+            if (promoUpdates.size > 1 || (delta.completedNow && campaign.status == "ACTIVE")) {
                 repository.updatePromotionMetrics(currentUserId, campaign.id, promoUpdates)
             }
 
             // Apply organic promoted engagement to the underlying post & profile (for paid post/reel boosts)
-            if (targetPost != null && campaign.planId != "ORGANIC") {
+            if (targetPost != null && campaign.planId != "ORGANIC" && campaign.status == "ACTIVE") {
                 val postUpdates = mutableMapOf<String, Any>()
                 if (delta.reachDelta > 0L) postUpdates["viewsCount"] = FieldValue.increment(delta.reachDelta)
                 if (delta.likesDelta > 0L) postUpdates["likesCount"] = FieldValue.increment(delta.likesDelta)
@@ -3845,23 +4010,33 @@ class GameViewModel(
             }
 
             val pUpdates = mutableMapOf<String, Any>()
-            if (delta.reachDelta > 0L) pUpdates["totalReach"] = FieldValue.increment(delta.reachDelta)
-            if (delta.likesDelta > 0L) pUpdates["totalLikes"] = FieldValue.increment(delta.likesDelta)
-            if (delta.commentsDelta > 0L) pUpdates["totalComments"] = FieldValue.increment(delta.commentsDelta)
-            if (delta.sharesDelta > 0L) pUpdates["totalShares"] = FieldValue.increment(delta.sharesDelta)
-            if (delta.followsDelta > 0L) pUpdates["followerCount"] = FieldValue.increment(delta.followsDelta)
+            if (campaign.status == "ACTIVE") {
+                if (delta.reachDelta > 0L) pUpdates["totalReach"] = FieldValue.increment(delta.reachDelta)
+                if (delta.likesDelta > 0L) pUpdates["totalLikes"] = FieldValue.increment(delta.likesDelta)
+                if (delta.commentsDelta > 0L) pUpdates["totalComments"] = FieldValue.increment(delta.commentsDelta)
+                if (delta.sharesDelta > 0L) pUpdates["totalShares"] = FieldValue.increment(delta.sharesDelta)
+                val totalFollowsDelta = delta.followsDelta + followersGainedThisTick
+                if (totalFollowsDelta > 0L) pUpdates["followerCount"] = FieldValue.increment(totalFollowsDelta)
+            }
             if (pUpdates.isNotEmpty()) {
                 repository.updateGameplayStats(currentUserId, pUpdates)
             }
 
-            if (delta.completedNow) {
+            if (shouldNotifyCompletion) {
+                val msg = if (isCommunityPromo) {
+                    val totalReach = campaign.reach + effectiveViewsDelta
+                    val totalJoined = campaign.membersJoined + joinedThisTick
+                    "Your ${campaign.targetCommunityName.ifBlank { "community" }} promotion finished: ${formatCompactCount(totalReach)} reached, +${formatCompactCount(totalJoined)} new members!"
+                } else {
+                    "Your ${campaign.planId.lowercase()} boost finished with ${formatCompactCount(campaign.reach + delta.reachDelta)} reach and ${formatCompactCount(campaign.followsAttributed + delta.followsDelta)} new followers."
+                }
                 emitInAppAndPersistNotification(
                     type = "PROMOTION",
-                    title = "Promotion Completed",
+                    title = if (isCommunityPromo) "Community Promotion Completed" else "Promotion Completed",
                     actorHandle = "famegram",
-                    message = "Your ${campaign.planId.lowercase()} boost finished with ${formatCompactCount(campaign.reach + delta.reachDelta)} reach and ${formatCompactCount(campaign.followsAttributed + delta.followsDelta)} new followers.",
+                    message = msg,
                     relatedPostId = campaign.contentId,
-                    deepLinkDestination = "wallet",
+                    deepLinkDestination = if (isCommunityPromo) "community:${campaign.targetCommunityId}" else "wallet",
                     eventId = "promo_done_${campaign.id}"
                 )
             }
@@ -3910,6 +4085,21 @@ class GameViewModel(
 
     fun openCommunity(communityId: String) {
         _activeCommunityId.value = communityId
+        if (communityId.isBlank()) {
+            _fetchedActiveCommunity.value = null
+            return
+        }
+        val cached = communities.value.firstOrNull { it.id == communityId }
+        if (cached != null) {
+            _fetchedActiveCommunity.value = cached
+        } else {
+            viewModelScope.launch {
+                val fetched = communityRepository?.getCommunityById(communityId)
+                if (_activeCommunityId.value == communityId) {
+                    _fetchedActiveCommunity.value = fetched
+                }
+            }
+        }
     }
 
     fun createCommunity(
@@ -4019,6 +4209,7 @@ class GameViewModel(
     }
 
     fun launchCommunityAdCampaign(community: Community, plan: PromotionPlan) {
+        if (_isLaunchingPromotion.value) return
         val profile = currentProfile() ?: return
         if (profile.coins < plan.defaultCoinCost) {
             _snackbarEvents.tryEmit("Need ${plan.defaultCoinCost} Creator Coins (available: ${profile.coins}).")
@@ -4052,20 +4243,23 @@ class GameViewModel(
             planName = "${plan.title} • Community Ad",
             coinsSpent = plan.defaultCoinCost,
             discoveryMultiplier = plan.discoveryMultiplier,
-            estimatedReachMin = (projection.projectedViews * 0.7).toLong().coerceAtLeast(plan.estimatedMinReach),
-            estimatedReachMax = projection.projectedViews.coerceAtLeast(plan.estimatedMaxReach),
+            estimatedReachMin = (projection.projectedViews * 0.80).toLong().coerceAtLeast(plan.estimatedMinReach),
+            estimatedReachMax = (projection.projectedViews * 1.15).toLong().coerceAtLeast(plan.estimatedMaxReach),
             durationHours = plan.durationHours,
             startedAtEpochMs = nowMs,
             endsAtEpochMs = nowMs + plan.durationHours * WorldClockEngine.ONE_HOUR_MS,
             status = "ACTIVE",
             idempotencyKey = PromotionAndWalletEngine.generateIdempotencyKey(currentUserId, community.id, plan, nowMs),
+            cohortOffset = community.effectiveSimulatedMemberCount,
             lastTickEpochMs = nowMs
         )
         viewModelScope.launch {
             _isLaunchingPromotion.value = true
             try {
                 repository.launchPromotionAtomic(currentUserId, campaign).onSuccess {
-                    _snackbarEvents.tryEmit("FameGram Ad launched for ${community.name}!")
+                    _snackbarEvents.tryEmit(
+                        "FameGram Ad live for ${community.name}! Est. +${formatCompactCount(projection.projectedJoins)} new members over ${plan.durationHours}h."
+                    )
                 }.onFailure { err ->
                     _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not launch community ad.")
                 }
@@ -4076,6 +4270,7 @@ class GameViewModel(
     }
 
     fun shareCommunityToFeed(community: Community, format: String) {
+        if (_isLaunchingPromotion.value) return
         val profile = currentProfile() ?: return
         val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
         val nowMs = System.currentTimeMillis()
@@ -4092,102 +4287,123 @@ class GameViewModel(
             recentPromosForSameCommunity = priorPromos
         )
         viewModelScope.launch {
-            when (channel) {
-                SmartAudienceConversionEngine.PromoChannel.STORY -> {
-                    val story = CreatorStory(
-                        userId = currentUserId,
-                        profileId = activePid,
-                        mediaType = "PHOTO",
-                        mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
-                        overlayText = "Join ${community.name} on FameGram!",
-                        linkUrl = "famegram://community/${community.id}",
-                        promotedCommunityId = community.id,
-                        promotedCommunityName = community.name,
-                        targetViews = projection.projectedViews,
-                        targetReactions = (projection.projectedViews * 0.09).toLong().coerceAtLeast(2L),
-                        targetFollowers = (projection.projectedJoins * 0.45).toLong().coerceAtLeast(1L),
-                        expiresAtEpochMs = nowMs + 24L * 3600_000L,
-                        publishedEpochMs = nowMs,
-                        lastSimulatedEpochMs = nowMs
-                    )
-                    repository.createStory(currentUserId, story).onSuccess { storyId ->
-                        val tracker = PromotionCampaign(
+            _isLaunchingPromotion.value = true
+            try {
+                when (channel) {
+                    SmartAudienceConversionEngine.PromoChannel.STORY -> {
+                        val story = CreatorStory(
                             userId = currentUserId,
                             profileId = activePid,
-                            contentId = storyId,
-                            contentType = "STORY",
-                            promoType = "COMMUNITY",
-                            promoChannel = "STORY",
-                            targetCommunityId = community.id,
-                            targetCommunityName = community.name,
-                            contentCaption = "Story Promo: ${community.name}",
-                            contentMediaKey = story.mediaKey,
-                            planId = "ORGANIC",
-                            planName = "Story Promo",
-                            coinsSpent = 0L,
-                            discoveryMultiplier = 1.35,
-                            estimatedReachMin = (projection.projectedViews * 0.7).toLong().coerceAtLeast(25L),
-                            estimatedReachMax = projection.projectedViews,
-                            durationHours = 24L,
-                            startedAtEpochMs = nowMs,
-                            endsAtEpochMs = nowMs + 24L * 3600_000L,
-                            status = "ACTIVE",
-                            idempotencyKey = "org_story_${storyId.take(24)}_$nowMs",
-                            lastTickEpochMs = nowMs
+                            mediaType = "PHOTO",
+                            mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
+                            overlayText = "Join ${community.name} on FameGram!",
+                            linkUrl = "famegram://community/${community.id}",
+                            promotedCommunityId = community.id,
+                            promotedCommunityName = community.name,
+                            targetViews = projection.projectedViews,
+                            targetReactions = (projection.projectedViews * 0.11).toLong().coerceAtLeast(3L),
+                            targetFollowers = projection.projectedFollowersGained.coerceAtLeast(1L),
+                            expiresAtEpochMs = nowMs + 24L * 3600_000L,
+                            publishedEpochMs = nowMs,
+                            lastSimulatedEpochMs = nowMs
                         )
-                        repository.createOrganicCommunityPromoTracker(currentUserId, tracker)
-                        _snackbarEvents.tryEmit("Shared ${community.name} to your Story with JOIN COMMUNITY button!")
+                        repository.createStory(currentUserId, story).onSuccess { storyId ->
+                            val tracker = PromotionCampaign(
+                                userId = currentUserId,
+                                profileId = activePid,
+                                contentId = storyId,
+                                contentType = "STORY",
+                                promoType = "COMMUNITY",
+                                promoChannel = "STORY",
+                                targetCommunityId = community.id,
+                                targetCommunityName = community.name,
+                                contentCaption = "Story Promo: ${community.name}",
+                                contentMediaKey = story.mediaKey,
+                                planId = "ORGANIC",
+                                planName = "Story Promo",
+                                coinsSpent = 0L,
+                                discoveryMultiplier = 1.35,
+                                estimatedReachMin = (projection.projectedViews * 0.80).toLong().coerceAtLeast(50L),
+                                estimatedReachMax = projection.projectedViews,
+                                durationHours = 24L,
+                                startedAtEpochMs = nowMs,
+                                endsAtEpochMs = nowMs + 24L * 3600_000L,
+                                status = "ACTIVE",
+                                idempotencyKey = "org_story_${storyId.take(24)}_$nowMs",
+                                cohortOffset = community.effectiveSimulatedMemberCount,
+                                lastTickEpochMs = nowMs
+                            )
+                            repository.createOrganicCommunityPromoTracker(currentUserId, tracker).onSuccess {
+                                _snackbarEvents.tryEmit(
+                                    "Shared ${community.name} to your Story! Est. +${formatCompactCount(projection.projectedJoins)} members as views roll in."
+                                )
+                            }.onFailure { err ->
+                                _snackbarEvents.tryEmit(err.localizedMessage ?: "Story posted, but promo tracking failed.")
+                            }
+                        }.onFailure { err ->
+                            _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not share to Story.")
+                        }
                     }
-                }
-                else -> {
-                    val mediaType = if (channel == SmartAudienceConversionEngine.PromoChannel.REEL) "REEL" else "PHOTO"
-                    val post = CreatorPost(
-                        userId = currentUserId,
-                        profileId = activePid,
-                        mediaType = mediaType,
-                        mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
-                        caption = caption,
-                        hashtags = listOf("#FameGramCommunity", "#${community.category.replace(" ", "")}"),
-                        promotedCommunityId = community.id,
-                        promotedCommunityName = community.name,
-                        targetViews = projection.projectedViews,
-                        targetLikes = (projection.projectedViews * 0.075).toLong().coerceAtLeast(3L),
-                        targetComments = (projection.projectedViews * 0.012).toLong().coerceAtLeast(1L),
-                        targetShares = (projection.projectedViews * 0.015).toLong().coerceAtLeast(1L),
-                        targetFollowers = (projection.projectedJoins * 0.5).toLong().coerceAtLeast(1L),
-                        status = "PUBLISHED",
-                        publishedEpochMs = nowMs,
-                        lastSimulatedEpochMs = nowMs
-                    )
-                    repository.createPost(currentUserId, post).onSuccess { postId ->
-                        val tracker = PromotionCampaign(
+                    else -> {
+                        val mediaType = if (channel == SmartAudienceConversionEngine.PromoChannel.REEL) "REEL" else "PHOTO"
+                        val post = CreatorPost(
                             userId = currentUserId,
                             profileId = activePid,
-                            contentId = postId,
-                            contentType = mediaType,
-                            promoType = "COMMUNITY",
-                            promoChannel = channel.id,
-                            targetCommunityId = community.id,
-                            targetCommunityName = community.name,
-                            contentCaption = "${channel.label} Promo: ${community.name}",
-                            contentMediaKey = post.mediaKey,
-                            planId = "ORGANIC",
-                            planName = "${channel.label} Promo",
-                            coinsSpent = 0L,
-                            discoveryMultiplier = if (mediaType == "REEL") 1.48 else 1.15,
-                            estimatedReachMin = (projection.projectedViews * 0.7).toLong().coerceAtLeast(25L),
-                            estimatedReachMax = projection.projectedViews,
-                            durationHours = 48L,
-                            startedAtEpochMs = nowMs,
-                            endsAtEpochMs = nowMs + 48L * 3600_000L,
-                            status = "ACTIVE",
-                            idempotencyKey = "org_${channel.id.lowercase()}_${postId.take(24)}_$nowMs",
-                            lastTickEpochMs = nowMs
+                            mediaType = mediaType,
+                            mediaKey = community.coverPreset.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
+                            caption = caption,
+                            hashtags = listOf("#FameGramCommunity", "#${community.category.replace(" ", "")}"),
+                            promotedCommunityId = community.id,
+                            promotedCommunityName = community.name,
+                            targetViews = projection.projectedViews,
+                            targetLikes = (projection.projectedViews * 0.085).toLong().coerceAtLeast(4L),
+                            targetComments = (projection.projectedViews * 0.014).toLong().coerceAtLeast(1L),
+                            targetShares = (projection.projectedViews * 0.018).toLong().coerceAtLeast(1L),
+                            targetFollowers = projection.projectedFollowersGained.coerceAtLeast(1L),
+                            status = "PUBLISHED",
+                            publishedEpochMs = nowMs,
+                            lastSimulatedEpochMs = nowMs
                         )
-                        repository.createOrganicCommunityPromoTracker(currentUserId, tracker)
-                        _snackbarEvents.tryEmit("Shared ${community.name} as a $mediaType with JOIN COMMUNITY CTA!")
+                        repository.createPost(currentUserId, post).onSuccess { postId ->
+                            val tracker = PromotionCampaign(
+                                userId = currentUserId,
+                                profileId = activePid,
+                                contentId = postId,
+                                contentType = mediaType,
+                                promoType = "COMMUNITY",
+                                promoChannel = channel.id,
+                                targetCommunityId = community.id,
+                                targetCommunityName = community.name,
+                                contentCaption = "${channel.label} Promo: ${community.name}",
+                                contentMediaKey = post.mediaKey,
+                                planId = "ORGANIC",
+                                planName = "${channel.label} Promo",
+                                coinsSpent = 0L,
+                                discoveryMultiplier = if (mediaType == "REEL") 1.52 else 1.20,
+                                estimatedReachMin = (projection.projectedViews * 0.80).toLong().coerceAtLeast(60L),
+                                estimatedReachMax = projection.projectedViews,
+                                durationHours = 48L,
+                                startedAtEpochMs = nowMs,
+                                endsAtEpochMs = nowMs + 48L * 3600_000L,
+                                status = "ACTIVE",
+                                idempotencyKey = "org_${channel.id.lowercase()}_${postId.take(24)}_$nowMs",
+                                cohortOffset = community.effectiveSimulatedMemberCount,
+                                lastTickEpochMs = nowMs
+                            )
+                            repository.createOrganicCommunityPromoTracker(currentUserId, tracker).onSuccess {
+                                _snackbarEvents.tryEmit(
+                                    "Shared ${community.name} as a $mediaType! Est. +${formatCompactCount(projection.projectedJoins)} new members."
+                                )
+                            }.onFailure { err ->
+                                _snackbarEvents.tryEmit(err.localizedMessage ?: "Posted to feed, but promo tracker failed.")
+                            }
+                        }.onFailure { err ->
+                            _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not publish community promotion.")
+                        }
                     }
                 }
+            } finally {
+                _isLaunchingPromotion.value = false
             }
         }
     }
@@ -4201,29 +4417,70 @@ class GameViewModel(
         }
         val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
         val isJoined = CommunityDiscoveryEngine.isProfileMember(community, profile)
-        val joining = !isJoined
         viewModelScope.launch {
-            repo.joinOrLeaveCommunity(
+            repo.joinOrLeaveCommunityStatus(
                 community = community,
                 currentlyJoined = isJoined,
                 activeProfileId = activePid
-            ).onSuccess { nowJoined ->
-                val nextJoined = if (nowJoined) {
-                    (profile.joinedCommunityIds + community.id).distinct().take(60)
-                } else {
-                    profile.joinedCommunityIds - community.id
+            ).onSuccess { status ->
+                when (status) {
+                    "JOINED" -> {
+                        val nextJoined = (profile.joinedCommunityIds + community.id).distinct().take(60)
+                        repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
+                        _snackbarEvents.tryEmit("Joined ${community.name}!")
+                    }
+                    "REQUESTED" -> {
+                        _snackbarEvents.tryEmit("Join request sent to ${community.name} (private community).")
+                    }
+                    else -> {
+                        val nextJoined = profile.joinedCommunityIds - community.id
+                        repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
+                        _snackbarEvents.tryEmit(
+                            if (isJoined) "Left ${community.name}" else "Cancelled join request for ${community.name}"
+                        )
+                    }
                 }
-                repository.updateSafetyAndSavedState(currentUserId, mapOf("joinedCommunityIds" to nextJoined))
-                _snackbarEvents.tryEmit(
-                    if (nowJoined) "Joined ${community.name}!"
-                    else if (!joining) "Left ${community.name}"
-                    else "Updated membership for ${community.name}"
-                )
             }.onFailure { err ->
                 Log.e(TAG, "toggleJoinCommunity failed for ${community.id}", err)
                 _snackbarEvents.tryEmit(
                     err.localizedMessage ?: "Couldn't update community membership. Please try again."
                 )
+            }
+        }
+    }
+
+    fun respondToCommunityJoinRequest(communityId: String, requesterKey: String, approve: Boolean) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.respondToJoinRequest(communityId, requesterKey, approve).onSuccess {
+                _snackbarEvents.tryEmit(if (approve) "Approved join request!" else "Declined join request.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not update join request.")
+            }
+        }
+    }
+
+    fun claimCommunityReward(
+        communityId: String,
+        rewardId: String,
+        isMission: Boolean,
+        rewardTitle: String,
+        coinReward: Long,
+        reputationReward: Long = 0L
+    ) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.claimCommunityRewardAtomic(
+                communityId = communityId,
+                rewardId = rewardId,
+                isMission = isMission,
+                rewardTitle = rewardTitle,
+                coinReward = coinReward,
+                reputationReward = reputationReward
+            ).onSuccess { coinsAwarded ->
+                _snackbarEvents.tryEmit("Claimed +$coinsAwarded Creator Coins for $rewardTitle!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not claim community reward.")
             }
         }
     }
@@ -4236,11 +4493,14 @@ class GameViewModel(
         pollQuestion: String = "",
         pollOptions: List<String> = emptyList(),
         eventTitle: String = "",
-        eventDateLabel: String = ""
+        eventDateLabel: String = "",
+        pollDurationHours: Long = 0L
     ) {
         val profile = currentProfile() ?: return
         val repo = communityRepository ?: return
-        val community = communities.value.firstOrNull { it.id == communityId } ?: return
+        val community = communities.value.firstOrNull { it.id == communityId }
+            ?: _fetchedActiveCommunity.value?.takeIf { it.id == communityId }
+            ?: return
         val effectiveText = if (postType == "EVENT" && eventTitle.isNotBlank()) {
             if (text.isBlank()) eventTitle else "$eventTitle\n$text"
         } else text
@@ -4257,9 +4517,10 @@ class GameViewModel(
                 mediaType = if (mediaKey.isNotBlank()) "PHOTO" else "NONE",
                 pollQuestion = pollQuestion,
                 pollOptions = pollOptions,
+                pollDurationHours = pollDurationHours,
                 eventTimeLabel = eventDateLabel
             ).onSuccess {
-                _snackbarEvents.tryEmit("Published to community!")
+                _snackbarEvents.tryEmit(if (postType == "POLL") "Poll published to ${community.name}!" else "Published to ${community.name}!")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not post to community.")
             }
@@ -4284,7 +4545,11 @@ class GameViewModel(
 
     fun voteCommunityPoll(communityId: String, post: CommunityPost, optionIndex: Int) {
         viewModelScope.launch {
-            communityRepository?.voteCommunityPoll(communityId, post, optionIndex)
+            communityRepository?.voteCommunityPoll(communityId, post, optionIndex)?.onSuccess {
+                _snackbarEvents.tryEmit("Vote recorded!")
+            }?.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not record vote.")
+            }
         }
     }
 

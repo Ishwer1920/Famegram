@@ -99,6 +99,18 @@ data class PromotionCampaign(
     val membersJoined: Long = 0L,
     val conversionRatePct: Double = 0.0,
     val lastTickEpochMs: Long = 0L,
+    // Community 2.0 detailed funnel & idempotent sync fields (all default-initialized for backward compatibility)
+    val uniqueReach: Long = 0L,
+    val eligibleNonMemberReach: Long = 0L,
+    val existingMembersReached: Long = 0L,
+    val communityVisits: Long = 0L,
+    val followersGained: Long = 0L,
+    val conversionCarryOver: Double = 0.0,
+    val pendingMembersToSync: Long = 0L,
+    val syncedMembersJoined: Long = 0L,
+    val cohortOffset: Long = 0L,
+    val lastAppliedTickId: String = "",
+    val completedNotificationSent: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -113,7 +125,7 @@ data class PromotionCampaign(
         status == "ACTIVE" && endsAtEpochMs > nowMs
 }
 
-// --- PHASE 9: COMMUNITIES ---
+// --- PHASE 9 + COMMUNITY 2.0: COMMUNITIES ---
 
 enum class CommunityRole(val id: String, val label: String) {
     OWNER("OWNER", "Owner"),
@@ -152,6 +164,24 @@ data class Community(
     val nextEventTimeLabel: String = "",
     val isFeaturedTrending: Boolean = false,
     val isSimulatedSeed: Boolean = false,
+    // Community 2.0 separated counts, rolling time buckets, acquisition sources, missions & private approvals
+    val realMemberCount: Long = 0L,
+    val simulatedMemberCount: Long = 0L,
+    val simulatedMembersJoinedTotal: Long = 0L,
+    val simulatedMembersLostTotal: Long = 0L,
+    val pendingJoinRequestUids: List<String> = emptyList(),
+    val verifiedCommunity: Boolean = false,
+    val growthBuckets: Map<String, Long> = emptyMap(),
+    val acquisitionBySource: Map<String, Long> = emptyMap(),
+    val appliedSyncKeys: List<String> = emptyList(),
+    val audienceCohortSeed: Long = 0L,
+    val historyStartedAtEpochMs: Long = 0L,
+    val lastSimulatedGrowthEpochMs: Long = 0L,
+    val claimedMilestoneIds: List<String> = emptyList(),
+    val claimedMissionIds: List<String> = emptyList(),
+    val activePollVotesCount: Long = 0L,
+    val activePromotionsCount: Long = 0L,
+    val previousRank24h: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -165,6 +195,32 @@ data class Community(
     @get:Exclude val isTrending: Boolean get() = isFeaturedTrending
     @get:Exclude val rulesList: List<String>
         get() = rules.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    /**
+     * Reconciled authenticated member count, preserving backward compatibility with pre-2.0 communities.
+     */
+    @get:Exclude val effectiveRealMemberCount: Long
+        get() = when {
+            realMemberCount > 0L -> realMemberCount
+            simulatedMemberCount > 0L -> memberUids.size.toLong()
+            isSimulatedSeed -> memberUids.size.toLong()
+            else -> memberUids.size.toLong().coerceAtLeast(1L)
+        }
+
+    /**
+     * Reconciled simulated audience member count, strictly separate from authenticated users.
+     */
+    @get:Exclude val effectiveSimulatedMemberCount: Long
+        get() = when {
+            simulatedMemberCount > 0L -> simulatedMemberCount
+            else -> (memberCount - effectiveRealMemberCount).coerceAtLeast(0L)
+        }
+
+    /**
+     * Authoritative total displayed member count = real + simulated.
+     */
+    @get:Exclude val reconciledMemberCount: Long
+        get() = (effectiveRealMemberCount + effectiveSimulatedMemberCount).coerceAtLeast(memberCount)
 
     fun roleFor(uid: String): CommunityRole? = when {
         uid.isBlank() -> null
@@ -194,6 +250,14 @@ data class CommunityPost(
     val pollOptions: List<String> = emptyList(),
     val pollVotes: List<Long> = emptyList(),
     val votedUids: List<String> = emptyList(),
+    // Community 2.0 atomic poll & bounded simulated voting fields
+    val pollDurationHours: Long = 0L,
+    val pollClosesAtEpochMs: Long = 0L,
+    val realPollVotes: List<Long> = emptyList(),
+    val simulatedPollVotes: List<Long> = emptyList(),
+    val userVoteChoices: Map<String, Int> = emptyMap(),
+    val simulatedVotersApplied: Long = 0L,
+    val lastPollSimEpochMs: Long = 0L,
     val eventTimeLabel: String = "",
     val likesCount: Long = 0L,
     val likedByUids: List<String> = emptyList(),
@@ -213,6 +277,25 @@ data class CommunityPost(
     @get:Exclude val eventTitle: String
         get() = if (postType == "EVENT") text.lines().firstOrNull().orEmpty().ifBlank { "Community Event" } else ""
     @get:Exclude val eventDateLabel: String get() = eventTimeLabel
+
+    fun isPollClosed(nowMs: Long = System.currentTimeMillis()): Boolean =
+        pollClosesAtEpochMs > 0L && nowMs >= pollClosesAtEpochMs
+
+    /**
+     * Returns reconciled vote counts per poll option (real + simulated, falling back cleanly to legacy pollVotes).
+     */
+    fun effectivePollVotes(): List<Long> {
+        val count = pollOptions.size
+        if (count == 0) return emptyList()
+        if (realPollVotes.isNotEmpty() || simulatedPollVotes.isNotEmpty()) {
+            return List(count) { idx ->
+                val r = realPollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L)
+                val s = simulatedPollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L)
+                r + s
+            }
+        }
+        return List(count) { idx -> pollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L) }
+    }
 }
 
 // --- PHASE 5: CEO & ADMIN TEAM RBAC ---

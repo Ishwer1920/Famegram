@@ -627,7 +627,9 @@ fun HomeFeedScreen(
                     val discoverCommunities = remember(rankedCommunities) {
                         rankedCommunities.filter { !it.isJoined && !it.isOwner }
                     }
+                    val communitiesListState = rememberLazyListState()
                     LazyColumn(
+                        state = communitiesListState,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("home_communities_page"),

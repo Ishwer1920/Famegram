@@ -404,7 +404,16 @@ object CreatorRecommendationEngine {
 }
 
 /**
- * Relevance-driven Community Discovery & Plan Limit Engine (Phase 11).
+ * Relevance-driven Community 2.0 Discovery, Multi-Factor Ranking & Plan Limit Engine.
+ *
+ * Balances:
+ * - User interests & creator category overlap
+ * - Followed AI characters / hosts
+ * - Recent 24h & 7d growth velocity from `CommunityLeagueEngine`
+ * - Recent post & poll activity
+ * - Community quality (description, rules, verification)
+ * - New-community fairness boost so promising small communities get real discovery
+ * - Category diversity interleaving so feeds never look repetitive
  */
 object CommunityDiscoveryEngine {
 
@@ -413,7 +422,9 @@ object CommunityDiscoveryEngine {
         val relevanceScore: Double,
         val reason: String,
         val isJoined: Boolean,
-        val isOwner: Boolean
+        val isOwner: Boolean,
+        val growth24h: Long = 0L,
+        val isRisingNew: Boolean = false
     )
 
     fun membershipKey(userId: String, profileId: String): String {
@@ -429,6 +440,11 @@ object CommunityDiscoveryEngine {
                 profile.userId.isNotBlank() && profile.userId in community.memberIds)
     }
 
+    fun isProfilePendingApproval(community: Community, profile: PlayerProfile): Boolean {
+        val key = membershipKey(profile.userId, profile.activeProfileId)
+        return key in community.pendingJoinRequestUids
+    }
+
     fun isProfileOwner(community: Community, profile: PlayerProfile): Boolean {
         if (community.isSimulatedSeed) return false
         if (community.ownerUserId != profile.userId) return false
@@ -442,66 +458,132 @@ object CommunityDiscoveryEngine {
         communities: List<Community>,
         profile: PlayerProfile,
         followedHandles: Set<String> = emptySet(),
-        searchQuery: String = ""
+        searchQuery: String = "",
+        nowEpochMs: Long = System.currentTimeMillis()
     ): List<RankedCommunity> {
         val q = searchQuery.trim().lowercase()
         val userInterests = (profile.interests + profile.contentPreferences + listOf(profile.category))
             .map { it.trim().lowercase() }
             .filter { it.isNotBlank() }
             .toSet()
+        val followedLower = followedHandles.map { it.trim().lowercase() }.toSet()
 
-        return communities
+        val scored = communities
             .filter { c ->
                 q.isEmpty() ||
                     c.name.lowercase().contains(q) ||
                     c.description.lowercase().contains(q) ||
                     c.category.lowercase().contains(q) ||
+                    c.ownerHandle.lowercase().contains(q) ||
                     c.interestTags.any { it.lowercase().contains(q) }
             }
             .map { c ->
                 val joined = isProfileMember(c, profile)
                 val owner = isProfileOwner(c, profile)
+                val growth24 = CommunityLeagueEngine.computePeriodGrowth(
+                    community = c,
+                    period = CommunityLeagueEngine.LeaderboardPeriod.HOURS_24,
+                    nowEpochMs = nowEpochMs
+                )
+                val net24 = growth24.netNewMembers.coerceAtLeast(0L)
+                val members = c.reconciledMemberCount
+                val isRisingNew = members in 10L..3_500L && net24 >= 10L
+
                 var score = 0.0
                 var reason = "Active ${c.category} community"
 
+                // 1. Ownership & membership signal
                 if (owner) {
-                    score += 60.0
+                    score += 68.0
                     reason = "Created by @${profile.username}"
                 } else if (joined) {
-                    score += 24.0
+                    score += 22.0
                     reason = "You're a member"
                 }
 
+                // 2. Interest & creator niche overlap
                 val tagTokens = (c.interestTags + listOf(c.category))
                     .map { it.trim().lowercase() }
+                    .filter { it.isNotBlank() }
                 val matched = userInterests.firstOrNull { u ->
                     tagTokens.any { t -> t.contains(u) || u.contains(t) } ||
                         c.description.lowercase().contains(u)
                 }
                 if (matched != null) {
-                    score += 42.0
+                    score += 44.0
                     if (!owner && !joined) {
-                        reason = "Matches your ${matched.replaceFirstChar { it.uppercase() }} niche"
+                        val pretty = matched.replaceFirstChar { it.uppercase() }
+                        reason = if (matched.equals(profile.category, ignoreCase = true)) {
+                            "Trending in your $pretty category"
+                        } else {
+                            "Because you follow $pretty creators"
+                        }
                     }
                 }
 
-                if (c.ownerHandle.lowercase() in followedHandles) {
-                    score += 20.0
-                    if (!owner && !joined) reason = "Hosted by @${c.ownerHandle} whom you follow"
+                // 3. Followed creator host boost
+                if (c.ownerHandle.lowercase() in followedLower) {
+                    score += 28.0
+                    if (!owner && !joined) {
+                        reason = "Hosted by @${c.ownerHandle} whom you follow"
+                    }
                 }
 
-                if (c.isTrending) score += 8.0
-                score += ln1p(c.memberCount.coerceAtLeast(0L).toDouble()) * 1.4
+                // 4. Recent 24h growth velocity
+                if (net24 > 0L) {
+                    score += ln1p(net24.toDouble()) * 3.8
+                    if (!owner && !joined && matched == null && net24 >= 100L) {
+                        reason = "Fast-growing • +$net24 in 24h"
+                    }
+                }
+
+                // 5. Recent posting & poll activity
+                score += ln1p((c.postCount + c.activePollVotesCount / 10L).coerceAtLeast(0L).toDouble()) * 2.1
+
+                // 6. Community completeness & quality
+                if (c.description.trim().length >= 25) score += 5.0
+                if (c.rulesList.isNotEmpty()) score += 3.0
+                if (c.verifiedCommunity) score += 6.0
+                if (c.isFeaturedTrending) score += 7.0
+
+                // 7. New-community fairness boost (prevents small promising communities from being buried)
+                if (isRisingNew && !owner) {
+                    score += 18.0
+                    if (!joined && matched == null) {
+                        reason = "Rising community in ${c.category}"
+                    }
+                }
+
+                // 8. Logarithmic size factor (secondary — never lets raw size monopolize)
+                score += ln1p(members.coerceAtLeast(0L).toDouble()) * 1.15
 
                 RankedCommunity(
                     community = c,
                     relevanceScore = score,
                     reason = reason,
                     isJoined = joined,
-                    isOwner = owner
+                    isOwner = owner,
+                    growth24h = net24,
+                    isRisingNew = isRisingNew
                 )
             }
-            .sortedByDescending { it.relevanceScore }
+            .sortedWith(
+                compareByDescending<RankedCommunity> { it.relevanceScore }
+                    .thenByDescending { it.growth24h }
+                    .thenBy { it.community.id }
+            )
+
+        // Category diversity interleaving for non-owned discovery recommendations
+        val owned = scored.filter { it.isOwner }
+        val pool = scored.filterNot { it.isOwner }.toMutableList()
+        val diversified = mutableListOf<RankedCommunity>()
+        while (pool.isNotEmpty()) {
+            val lastCat = diversified.lastOrNull()?.community?.category
+            val nextIdx = pool.indexOfFirst { !it.community.category.equals(lastCat, ignoreCase = true) }
+                .takeIf { it >= 0 } ?: 0
+            diversified.add(pool.removeAt(nextIdx))
+        }
+        return owned + diversified
     }
 }
 

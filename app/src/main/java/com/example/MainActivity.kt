@@ -633,6 +633,9 @@ private fun AuthenticatedFameGramApp(
     val isSearchingAdminUsers by adminVm.isSearchingRegisteredUsers.collectAsStateWithLifecycle()
     val ownAdminTeamAssignment by adminVm.ownTeamAssignment.collectAsStateWithLifecycle()
     val accountDeletionState by viewModel.accountDeletionState.collectAsStateWithLifecycle()
+    val isEquippingFrame by viewModel.isEquippingFrame.collectAsStateWithLifecycle()
+    val frameEquipError by viewModel.frameEquipError.collectAsStateWithLifecycle()
+    val isGeneratingSandboxFollowers by viewModel.isGeneratingSandboxFollowers.collectAsStateWithLifecycle()
     val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -1652,7 +1655,8 @@ private fun AuthenticatedFameGramApp(
                                             liveSessions = liveSessions,
                                             claimedEcosystemMissionIds = claimedEcosystemMissionIds,
                                             onClaimEcosystemMission = { viewModel.claimEcosystemMission(it) },
-                                            onOpenGoLive = { navigateTo(AppDestination.GoLive) }
+                                            onOpenGoLive = { navigateTo(AppDestination.GoLive) },
+                                            onFlexMilestone = { title -> viewModel.flexMilestonePlaque(title) }
                                         )
 
                                         AppDestination.Tasks -> TasksAndRewardsScreen(
@@ -1699,8 +1703,8 @@ private fun AuthenticatedFameGramApp(
                                             onUnblockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
                                             onSubmitSecretCode = { code, onErr -> viewModel.submitSandboxSecretCode(code, onErr) },
                                             onConfirmFollowerGenerator = { req -> viewModel.purchaseSandboxFollowers(req) },
-                                            onSetWorldSpeedMultiplier = { mult -> viewModel.setWorldSpeedMultiplier(mult) },
-                                            onFastForwardWorldHours = { hrs -> viewModel.fastForwardWorldHours(hrs) },
+                                            onSetWorldSpeedMultiplier = { mult -> viewModel.setWorldSpeedMultiplier(mult, isAdminAuthorized = isAdminSessionActive) },
+                                            onFastForwardWorldHours = { hrs -> viewModel.fastForwardWorldHours(hrs, isAdminAuthorized = isAdminSessionActive) },
                                             onUpdateLiveAndStorySettings = { cap, topCount ->
                                                 viewModel.updateLiveAndStorySettings(cap, topCount)
                                             },
@@ -1905,6 +1909,7 @@ private fun AuthenticatedFameGramApp(
                                             profile = profile,
                                             applications = verificationApplications,
                                             isSubmitting = isSubmittingVerification,
+                                            publishedPostCount = posts.size,
                                             onBack = { navigateBack() },
                                             onSubmitApplication = { knownAs, proof ->
                                                 viewModel.submitVerificationApplication(knownAs, proof)
@@ -2087,6 +2092,7 @@ private fun AuthenticatedFameGramApp(
                                             profile = profile,
                                             formattedSandboxPrice = billingState.sandboxFormattedPrice,
                                             isPlayStoreConnected = billingState.isPlayConnected,
+                                            isGeneratingFollowers = isGeneratingSandboxFollowers,
                                             onNavigateBack = { navigateBack() },
                                             onSubscribeSandbox = {
                                                 if (activity != null) {
@@ -2120,6 +2126,9 @@ private fun AuthenticatedFameGramApp(
 
                                         AppDestination.ProfileFrameStudio -> ProfileFrameStudioScreen(
                                             profile = profile,
+                                            isEquipping = isEquippingFrame,
+                                            equipError = frameEquipError,
+                                            onDismissError = { viewModel.clearFrameEquipError() },
                                             onBack = { navigateBack() },
                                             onEquipFrame = { frameId, customColorHex, speed, intensity ->
                                                 viewModel.equipProfileFrame(

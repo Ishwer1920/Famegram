@@ -137,7 +137,6 @@ class WorldSyncWorker(
             )
             if (netFollowerDelta != 0L) {
                 profileUpdates["followerCount"] = nextFollowers
-                profileUpdates["verifiedBadge"] = profile.verifiedBadge || nextFollowers >= 10_000L
                 profileUpdates["creatorBadgeTier"] = MilestoneAndTaskCatalog.badgeTierFor(nextFollowers)
             }
             if (summary.totalNewLikes > 0L) profileUpdates["totalLikes"] = FieldValue.increment(summary.totalNewLikes)

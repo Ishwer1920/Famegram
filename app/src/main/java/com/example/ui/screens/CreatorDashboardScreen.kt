@@ -120,7 +120,8 @@ fun CreatorDashboardScreen(
     liveSessions: List<com.example.model.LiveStreamSession> = emptyList(),
     claimedEcosystemMissionIds: Set<String> = emptySet(),
     onClaimEcosystemMission: (com.example.engine.CreatorEcosystemEngine.CreatorMission) -> Unit = {},
-    onOpenGoLive: () -> Unit = {}
+    onOpenGoLive: () -> Unit = {},
+    onFlexMilestone: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
     var weeklyPeriod by remember { mutableStateOf(true) }
@@ -1177,6 +1178,126 @@ fun CreatorDashboardScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "creator_hub_flex_trophies") {
+                        val plaques = remember { com.example.engine.ViralGameplayEngine.PLAQUES }
+                        com.example.ui.theme.LiquidGlassCard(
+                            variant = com.example.ui.theme.GlassVariant.CARD,
+                            accentColor = BrandAmber,
+                            contentPadding = PaddingValues(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("creator_hub_flex_trophies_card")
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Flex Milestone & Streak Trophies",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "Tap any unlocked plaque to share a celebratory Flex post",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = BrandAmber)
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("creator_hub_milestone_badges_row")
+                                ) {
+                                    items(plaques, key = { it.id }) { plaque ->
+                                        val unlocked = profile.followerCount >= plaque.thresholdFollowers
+                                        val accent = remember(plaque.accentHex) {
+                                            runCatching { Color(android.graphics.Color.parseColor(plaque.accentHex)) }
+                                                .getOrDefault(BrandAmber)
+                                        }
+                                        val shortBadge = when (plaque.thresholdFollowers) {
+                                            1_000L -> "1K"
+                                            10_000L -> "10K"
+                                            100_000L -> "100K"
+                                            1_000_000L -> "1M"
+                                            10_000_000L -> "10M"
+                                            100_000_000L -> "100M"
+                                            else -> "1B"
+                                        }
+                                        Surface(
+                                            onClick = { if (unlocked) onFlexMilestone(plaque.title) },
+                                            enabled = unlocked,
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (unlocked) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (unlocked) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .size(width = 66.dp, height = 56.dp)
+                                                .testTag("creator_hub_badge_${plaque.id}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = shortBadge,
+                                                    color = if (unlocked) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                    fontWeight = FontWeight.Black,
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                                Text(
+                                                    text = if (unlocked) "Flex" else "Locked",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    item(key = "streak_badge") {
+                                        val streakDays = profile.dailyLoginStreak.coerceAtLeast(1L)
+                                        val streakColor = Color(0xFFF97316)
+                                        Surface(
+                                            onClick = { onFlexMilestone("${streakDays}d Creator Streak") },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = streakColor.copy(alpha = 0.15f),
+                                            border = BorderStroke(1.dp, streakColor.copy(alpha = 0.55f)),
+                                            modifier = Modifier
+                                                .size(width = 78.dp, height = 56.dp)
+                                                .testTag("creator_hub_badge_streak")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize(),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = "${streakDays}d 🔥",
+                                                    color = streakColor,
+                                                    fontWeight = FontWeight.Black,
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                                Text(
+                                                    text = "Streak",
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

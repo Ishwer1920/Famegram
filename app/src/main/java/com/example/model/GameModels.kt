@@ -118,6 +118,11 @@ data class PlayerProfile(
     val profileFrameAnimationSpeed: Float = 1.0f,
     val profileFrameAnimationIntensity: Float = 1.0f,
     val profileFrameUpdatedAt: Long = 0L,
+    // FameGram 5.5 Authoritative Sandbox Daily Quota Tracking (resets at local midnight)
+    val sandboxQuotaDayKey: String = "",
+    val sandboxAttemptsUsedToday: Int = 0,
+    val sandboxFollowersTodayCount: Long = 0L,
+    val sandboxGeneratedFollowersTotal: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

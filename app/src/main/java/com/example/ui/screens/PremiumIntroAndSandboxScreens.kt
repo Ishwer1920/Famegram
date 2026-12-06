@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -283,9 +284,11 @@ fun CompactPremiumPromoBanner(
 }
 
 /**
- * Phase 6: Strictly Separate Sandbox Monthly Membership Screen (₹99/month).
+ * FameGram 5.5: Strictly Separate Sandbox Monthly Membership Screen (₹99/month).
  * ACCESSED ONLY VIA: Settings -> Sandbox.
- * NEVER bundled in Basic/Pro/Max and NEVER auto-granted by Premium tiers.
+ * - Inactive Sandbox -> Locked Access Glass Card (Subscribe ₹99/mo, backend Redeem Code, Restore, Close) with NO working controls exposed.
+ * - Active Sandbox -> Liquid Glass Control Center with Unlimited Simulated Coins flag (normal wallet untouched),
+ *   exact Basic/Pro/Max daily quotas, midnight reset timer, strict Follower Generator, and huge-count confirmation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -293,22 +296,65 @@ fun SandboxMembershipScreen(
     profile: PlayerProfile,
     formattedSandboxPrice: String?,
     isPlayStoreConnected: Boolean,
+    isGeneratingFollowers: Boolean = false,
     onNavigateBack: () -> Unit,
     onSubscribeSandbox: () -> Unit,
     onRestorePurchases: () -> Unit,
     onRedeemAccessCode: (String) -> Unit,
     onGenerateSandboxFollowers: (Long) -> Unit
 ) {
-    val isSandboxActive = QuotaAndLoyaltyEngine.hasActiveSandboxEntitlement(profile)
-    val displayPrice = formattedSandboxPrice ?: QuotaAndLoyaltyEngine.SANDBOX_PRICE_DISPLAY
+    val snapshot = remember(
+        profile.sandboxUnlimited,
+        profile.sandboxSubscriptionStatus,
+        profile.sandboxExpiresAtEpochMs,
+        profile.subscriptionTier,
+        profile.isPremium,
+        profile.sandboxQuotaDayKey,
+        profile.sandboxAttemptsUsedToday,
+        profile.sandboxFollowersTodayCount,
+        profile.sandboxGeneratedFollowersTotal,
+        profile.followerCount
+    ) {
+        com.example.engine.SandboxQuotaEngine.resolveSnapshot(profile)
+    }
+    val isSandboxActive = snapshot.sandboxActive
+    val displayPrice = formattedSandboxPrice ?: com.example.engine.SandboxQuotaEngine.SANDBOX_PRICE_DISPLAY
+    val resetCountdown = remember(snapshot.nextMidnightResetMs) {
+        com.example.engine.SandboxQuotaEngine.formatTimeUntilMidnight()
+    }
+    val presets = remember(snapshot.tier) {
+        com.example.engine.SandboxQuotaEngine.presetsForTier(snapshot.tier)
+    }
+
     var showAccessCodeDialog by remember { mutableStateOf(false) }
     var accessCodeInput by remember { mutableStateOf("") }
-    var customFollowersInput by remember { mutableStateOf("250000") }
+    var customFollowersInput by remember(snapshot.tier) {
+        mutableStateOf(presets.firstOrNull()?.toString() ?: "5000")
+    }
+    var inlineValidationError by remember { mutableStateOf<String?>(null) }
+    var pendingHugeAmount by remember { mutableStateOf<Long?>(null) }
+
+    fun submitGenerationRequest(rawAmount: Long?) {
+        val check = com.example.engine.SandboxQuotaEngine.validateGenerationRequest(profile, rawAmount)
+        when (check) {
+            is com.example.engine.SandboxQuotaEngine.ValidationResult.Invalid -> {
+                inlineValidationError = check.message
+            }
+            is com.example.engine.SandboxQuotaEngine.ValidationResult.Valid -> {
+                inlineValidationError = null
+                if (check.requiresConfirmation) {
+                    pendingHugeAmount = check.amount
+                } else {
+                    onGenerateSandboxFollowers(check.amount)
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Sandbox Mode", fontWeight = FontWeight.Bold) },
+                title = { Text("Sandbox Mode", fontWeight = FontWeight.ExtraBold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,
@@ -325,101 +371,77 @@ fun SandboxMembershipScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
                 .navigationBarsPadding()
                 .testTag("sandbox_membership_screen"),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Hero Sandbox Card
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(
-                    1.5.dp,
-                    if (isSandboxActive) BrandEmerald else BrandCopper.copy(alpha = 0.6f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            if (!isSandboxActive) {
+                // LOCKED ACCESS GLASS MODAL CARD (Zero functional generator controls exposed!)
+                com.example.ui.theme.LiquidGlassCard(
+                    variant = com.example.ui.theme.GlassVariant.MODAL,
+                    accentColor = BrandCopper,
+                    contentPadding = PaddingValues(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sandbox_locked_modal_card")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSandboxActive) BrandEmerald.copy(alpha = 0.2f)
-                                    else BrandCopper.copy(alpha = 0.2f)
-                                ),
-                            contentAlignment = Alignment.Center
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Science,
-                                contentDescription = null,
-                                tint = if (isSandboxActive) BrandEmerald else BrandCopperSoft,
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(BrandCopper.copy(alpha = 0.20f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Science,
+                                    contentDescription = null,
+                                    tint = BrandCopperSoft,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sandbox Access Locked",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "$displayPrice • Separate Monthly Add-On",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = BrandCopperSoft
+                                )
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "FameGram Sandbox",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (isSandboxActive) "Active Sandbox Membership" else "Standalone Monthly Add-On",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSandboxActive) BrandEmerald else BrandCopperSoft
-                            )
-                        }
-                    }
 
-                    Text(
-                        text = "Experiment freely with massive simulated audiences, follower boosts up to 1B+, and sandbox creator simulations. Strictly separate from Basic, Pro, and Max memberships.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
                         Text(
-                            text = displayPrice,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = BrandGold
+                            text = "Activate Sandbox Mode to experiment with unlimited simulated coins and the controlled Follower Generator. Activating Sandbox grants 0 automatic followers and keeps your normal wallet intact.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = "• 1-Month Subscription",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            IntroBenefitRow("Instant simulated follower generator (1K to 1B scale)")
-                            IntroBenefitRow("Test superstar live streams with multi-million simulated viewers")
-                            IntroBenefitRow("Independent of Basic, Pro, and Max plans")
-                            IntroBenefitRow("Billed monthly via Google Play (or verified access code)")
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                IntroBenefitRow("Unlimited simulated coins while Sandbox is active (normal coins preserved)")
+                                IntroBenefitRow("Basic plan quota: up to 20K/use, 5 uses/day, 100K/day")
+                                IntroBenefitRow("Pro plan quota: up to 60K/use, 10 uses/day, 600K/day")
+                                IntroBenefitRow("Max plan quota: unlimited daily follower generation (midnight reset)")
+                                IntroBenefitRow("Zero automatic followers on activation — generate only what you choose")
+                            }
                         }
-                    }
 
-                    if (!isSandboxActive) {
                         Button(
                             onClick = onSubscribeSandbox,
                             modifier = Modifier
@@ -439,157 +461,361 @@ fun SandboxMembershipScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+
                         if (!isPlayStoreConnected) {
                             Text(
-                                text = "Google Play Billing is connecting. Ensure the Play Store product ID '${QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID}' is active in Play Console.",
+                                text = "Google Play Billing is connecting. Product ID '${QuotaAndLoyaltyEngine.SANDBOX_MONTHLY_PRODUCT_ID}' is verified via Play Billing.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    } else {
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showAccessCodeDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sandbox_access_code_button"),
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Redeem Code")
+                            }
+                            OutlinedButton(
+                                onClick = onRestorePurchases,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sandbox_restore_button"),
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restore")
+                            }
+                        }
+
+                        TextButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("sandbox_locked_close_btn")
+                        ) {
+                            Text("Close", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            } else {
+                // ACTIVE SANDBOX LIQUID GLASS CONTROL CENTER
+                com.example.ui.theme.LiquidGlassCard(
+                    variant = com.example.ui.theme.GlassVariant.PREMIUM,
+                    accentColor = BrandEmerald,
+                    contentPadding = PaddingValues(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(BrandEmerald.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Science,
+                                    contentDescription = null,
+                                    tint = BrandEmerald,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sandbox Control Center",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Active (${profile.sandboxSource}) • Plan Tier: ${snapshot.tier.displayName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandEmerald,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // Unlimited Simulated Coins Flag Banner (Normal Wallet Intact!)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = BrandEmerald.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth()
+                            color = BrandGold.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sandbox_unlimited_coins_banner")
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = BrandEmerald)
-                                Text(
-                                    text = "Sandbox unlocked (${profile.sandboxSource}). Status: ${profile.sandboxSubscriptionStatus}.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = BrandEmerald,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Icon(Icons.Default.Bolt, contentDescription = null, tint = BrandGold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Unlimited Simulated Coins Active",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandGold
+                                    )
+                                    Text(
+                                        text = "Normal wallet balance (${com.example.core.formatCompactCount(profile.coins)} coins) stays safely preserved.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onRestorePurchases,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("sandbox_restore_button"),
-                            shape = RoundedCornerShape(20.dp)
+                        // Live Follower Counter & Quota Summary
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Restore")
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Total Followers",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    com.example.ui.motion.LiveRollingNumberCounter(
+                                        value = profile.followerCount,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${com.example.core.formatCompactCount(snapshot.totalSandboxFollowers)} from Sandbox",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Daily Reset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = if (snapshot.quota.isUnlimitedGameplay) "Unlimited" else "${snapshot.remainingAttemptsToday}/${snapshot.quota.maxUsesPerDay} left",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandEmerald
+                                    )
+                                    Text(
+                                        text = if (snapshot.quota.isUnlimitedGameplay) "Max Plan • Midnight sync" else "Resets in $resetCountdown",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { showAccessCodeDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("sandbox_access_code_button"),
-                            shape = RoundedCornerShape(20.dp)
-                        ) {
-                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Access Code")
+
+                        if (!snapshot.quota.isUnlimitedGameplay) {
+                            Text(
+                                text = "${snapshot.tier.displayName} Quota: Max ${com.example.core.formatCompactCount(snapshot.quota.maxPerUse)}/use • Remaining today: ${com.example.core.formatCompactCount(snapshot.remainingFollowersToday)} / ${com.example.core.formatCompactCount(snapshot.quota.maxFollowersPerDay)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
-            }
 
-            // Sandbox Creator Simulation Tools (Active when Sandbox entitlement is verified)
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                // FOLLOWER GENERATOR CARD (Strictly inside Settings -> Sandbox)
+                com.example.ui.theme.LiquidGlassCard(
+                    variant = com.example.ui.theme.GlassVariant.CARD,
+                    accentColor = BrandGold,
+                    contentPadding = PaddingValues(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sandbox_follower_generator_card")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, tint = BrandGold)
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = BrandGold)
+                            Text(
+                                text = "Follower Generator",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                         Text(
-                            text = "Sandbox Audience Simulator",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = "Choose a preset or enter a whole positive count. Failed or invalid attempts never consume your daily quota.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    Text(
-                        text = if (isSandboxActive) {
-                            "Boost simulated followers instantly to test superstar live streams, Top Viewers (≥ 1M), and viral engagement."
-                        } else {
-                            "Subscribe to Sandbox ($displayPrice) or redeem a Sandbox access code to enable instant simulated audience scaling."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            10_000L to "+10K",
-                            1_000_000L to "+1M",
-                            50_000_000L to "+50M",
-                            250_000_000L to "+250M"
-                        ).forEach { (amount, label) ->
-                            OutlinedButton(
-                                onClick = { onGenerateSandboxFollowers(amount) },
-                                enabled = isSandboxActive,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sandbox_boost_$amount"),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            presets.forEach { amount ->
+                                OutlinedButton(
+                                    onClick = { submitGenerationRequest(amount) },
+                                    enabled = !isGeneratingFollowers,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sandbox_boost_$amount"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "+${com.example.core.formatCompactCount(amount)}",
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = customFollowersInput,
-                            onValueChange = { customFollowersInput = it.filter(Char::isDigit).take(10) },
-                            label = { Text("Custom Followers") },
-                            enabled = isSandboxActive,
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                val parsed = customFollowersInput.toLongOrNull() ?: 0L
-                                if (parsed > 0L) onGenerateSandboxFollowers(parsed)
-                            },
-                            enabled = isSandboxActive,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandCopper)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Add")
+                            OutlinedTextField(
+                                value = customFollowersInput,
+                                onValueChange = {
+                                    customFollowersInput = it.filter(Char::isDigit).take(9)
+                                    inlineValidationError = null
+                                },
+                                label = { Text("Custom Followers") },
+                                enabled = !isGeneratingFollowers,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sandbox_custom_followers_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val parsed = com.example.engine.SandboxQuotaEngine.parseStrictFollowerInput(customFollowersInput)
+                                    submitGenerationRequest(parsed)
+                                },
+                                enabled = !isGeneratingFollowers,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandCopper),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("sandbox_generate_btn")
+                            ) {
+                                Text(if (isGeneratingFollowers) "Adding..." else "Generate", fontWeight = FontWeight.Bold)
+                            }
                         }
+
+                        if (!inlineValidationError.isNullOrBlank()) {
+                            Text(
+                                text = inlineValidationError!!,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("sandbox_validation_error")
+                            )
+                        }
+                    }
+                }
+
+                // Restore & Access Code footer buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRestorePurchases,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sandbox_restore_button"),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Restore")
+                    }
+                    OutlinedButton(
+                        onClick = { showAccessCodeDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sandbox_access_code_button"),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Redeem Code")
                     }
                 }
             }
         }
     }
 
+    if (pendingHugeAmount != null) {
+        val confirmCount = pendingHugeAmount!!
+        AlertDialog(
+            onDismissRequest = { pendingHugeAmount = null },
+            title = { Text("Confirm Large Follower Boost", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Generate +${com.example.core.formatCompactCount(confirmCount)} simulated Sandbox followers? This counts as 1 Sandbox attempt and is tracked separately from organic growth."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingHugeAmount = null
+                        onGenerateSandboxFollowers(confirmCount)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCopper)
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHugeAmount = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showAccessCodeDialog) {
         AlertDialog(
             onDismissRequest = { showAccessCodeDialog = false },
-            title = { Text("Have an access code?") },
+            title = { Text("Redeem Sandbox Code") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Enter a valid Sandbox access code. Codes are verified on the backend and grant only the Sandbox entitlement.",
+                        text = "Enter a valid Sandbox access code. Codes are verified exclusively on the backend.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

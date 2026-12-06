@@ -18,9 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.resolvePresetDrawable
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.SubscriptionTier
@@ -59,9 +65,24 @@ enum class ProfileFrameTier(val badgeLabel: String) {
 }
 
 enum class FrameRenderMode {
-    FULL,       // Large avatars (Profile header, Frame Studio, Public Profile)
+    FULL,       // Large avatars (Profile header, selected Frame Studio preview, Public Profile)
     SIMPLIFIED, // Medium avatars (Feed headers, Stories, Leaderboards, Community detail)
-    STATIC      // Dense lists, Battery Saver, Reduced Motion, or off-screen fallback
+    STATIC      // Dense lists, Studio thumbnails, Battery Saver, Reduced Motion, or paused lifecycle
+}
+
+enum class FrameMotif {
+    AURORA_FLOW,
+    CURIOUS_CAT,
+    PLAYFUL_PUPPY,
+    ROYAL_MAJESTY,
+    DRAGON_GUARDIAN,
+    PANDA_HUG,
+    PHOENIX_WINGS,
+    SPACE_EXPLORER,
+    MYSTIC_FOX,
+    BUTTERFLY_AURA,
+    OCEAN_SPIRIT,
+    INFINITY_CROWN
 }
 
 @Immutable
@@ -70,19 +91,23 @@ data class ProfileFrameSpec(
     val name: String,
     val subtitle: String,
     val requiredTier: ProfileFrameTier,
+    val motif: FrameMotif,
     val cycleDurationMs: Int,
     val palette: List<Color>,
     val accentGlow: Color,
     val hasOrbitParticles: Boolean = false,
     val hasSparkles: Boolean = false,
     val hasCrownEmblem: Boolean = false,
-    val hasCircuitSegments: Boolean = false
+    val hasCircuitSegments: Boolean = false,
+    val hasTopCharacterMotif: Boolean = false
 )
 
 /**
- * Complete 12-Frame Premium Animated Profile Frame Registry:
- * - PRO unlocks exactly 3 frames: Aurora Flow, Solar Pulse, Ocean Flow.
- * - MAX unlocks all 12 frames (the 3 Pro frames + 9 Max-exclusive frames).
+ * FameGram 5.5 — Complete 12-Frame Premium Animated Profile Frame Registry:
+ * Preserves all 12 canonical IDs for seamless backward compatibility with Firestore & existing accounts
+ * while upgrading visuals to distinctive animal, character, elemental, and royal emblem cosmetics.
+ * - PRO unlocks exactly 3 frames: Aurora Flow, Curious Cat, Playful Puppy.
+ * - MAX unlocks all 12 frames (the 3 Pro frames + 9 Max-exclusive signature frames).
  */
 object ProfileFrameRegistry {
 
@@ -103,97 +128,118 @@ object ProfileFrameRegistry {
         ProfileFrameSpec(
             id = FRAME_AURORA_FLOW,
             name = "Aurora Flow",
-            subtitle = "Purple, mint & soft pink traveling gradient",
+            subtitle = "Flowing purple, mint & rose liquid aurora ribbon",
             requiredTier = ProfileFrameTier.PRO,
-            cycleDurationMs = 6_000,
+            motif = FrameMotif.AURORA_FLOW,
+            cycleDurationMs = 5_800,
             palette = listOf(Color(0xFF9B5DE5), Color(0xFF43E8B5), Color(0xFFFF8FAB), Color(0xFF9B5DE5)),
-            accentGlow = Color(0xFF8B5CF6)
+            accentGlow = Color(0xFF8B5CF6),
+            hasSparkles = true
         ),
         ProfileFrameSpec(
             id = FRAME_SOLAR_PULSE,
-            name = "Solar Pulse",
-            subtitle = "Warm coral-orange & champagne gold breathing glow",
+            name = "Curious Cat",
+            subtitle = "Playful animated kitten ears & glowing amber whiskers",
             requiredTier = ProfileFrameTier.PRO,
-            cycleDurationMs = 2_600,
-            palette = listOf(Color(0xFFFF5733), Color(0xFFF5D08A), Color(0xFFFF8C61), Color(0xFFFF5733)),
-            accentGlow = Color(0xFFFF7052)
+            motif = FrameMotif.CURIOUS_CAT,
+            cycleDurationMs = 3_200,
+            palette = listOf(Color(0xFFFF7A59), Color(0xFFFDE68A), Color(0xFFFF9E7D), Color(0xFFFF7A59)),
+            accentGlow = Color(0xFFFF8C61),
+            hasTopCharacterMotif = true
         ),
         ProfileFrameSpec(
             id = FRAME_OCEAN_FLOW,
-            name = "Ocean Flow",
-            subtitle = "Deep blue & cyan fluid wave highlights",
+            name = "Playful Puppy",
+            subtitle = "Bouncy puppy ears & bright sky-blue paw shimmer",
             requiredTier = ProfileFrameTier.PRO,
-            cycleDurationMs = 5_000,
-            palette = listOf(Color(0xFF0B3D91), Color(0xFF06B6D4), Color(0xFF67E8F9), Color(0xFF0B3D91)),
-            accentGlow = Color(0xFF06B6D4)
+            motif = FrameMotif.PLAYFUL_PUPPY,
+            cycleDurationMs = 3_600,
+            palette = listOf(Color(0xFF38BDF8), Color(0xFFFDE047), Color(0xFF0EA5E9), Color(0xFF38BDF8)),
+            accentGlow = Color(0xFF38BDF8),
+            hasTopCharacterMotif = true
         )
     )
 
     val maxExclusiveFrames: List<ProfileFrameSpec> = listOf(
         ProfileFrameSpec(
             id = FRAME_ROYAL_GOLD,
-            name = "Royal Gold",
-            subtitle = "Metallic champagne gold with traveling shimmer",
+            name = "Royal Majesty",
+            subtitle = "Liquid champagne gold ring with jewelled tiara sheen",
             requiredTier = ProfileFrameTier.MAX,
+            motif = FrameMotif.ROYAL_MAJESTY,
             cycleDurationMs = 5_000,
             palette = listOf(Color(0xFFB8860B), Color(0xFFFFE5A3), Color(0xFFD4AF37), Color(0xFFFFF4D1), Color(0xFFB8860B)),
-            accentGlow = Color(0xFFF5D08A)
-        ),
-        ProfileFrameSpec(
-            id = FRAME_GALAXY_ORBIT,
-            name = "Galaxy Orbit",
-            subtitle = "Midnight blue & violet with orbiting stars",
-            requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 6_500,
-            palette = listOf(Color(0xFF1E1B4B), Color(0xFF6D28D9), Color(0xFFA78BFA), Color(0xFF312E81), Color(0xFF1E1B4B)),
-            accentGlow = Color(0xFF8B5CF6),
-            hasOrbitParticles = true
-        ),
-        ProfileFrameSpec(
-            id = FRAME_DIAMOND_FROST,
-            name = "Diamond Frost",
-            subtitle = "Ice blue, silver & white crystal sparkles",
-            requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 5_000,
-            palette = listOf(Color(0xFF93C5FD), Color(0xFFFFFFFF), Color(0xFFCBD5E1), Color(0xFFE0F2FE), Color(0xFF93C5FD)),
-            accentGlow = Color(0xFFBAE6FD),
+            accentGlow = Color(0xFFF5D08A),
+            hasCrownEmblem = true,
             hasSparkles = true
         ),
         ProfileFrameSpec(
-            id = FRAME_CRIMSON_FLAME,
-            name = "Crimson Flame",
-            subtitle = "Deep red & orange embers in fluid motion",
+            id = FRAME_GALAXY_ORBIT,
+            name = "Dragon Guardian",
+            subtitle = "Mythic emerald & obsidian scale crest with rising embers",
             requiredTier = ProfileFrameTier.MAX,
+            motif = FrameMotif.DRAGON_GUARDIAN,
+            cycleDurationMs = 5_400,
+            palette = listOf(Color(0xFF065F46), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFF064E3B), Color(0xFF065F46)),
+            accentGlow = Color(0xFF10B981),
+            hasOrbitParticles = true,
+            hasTopCharacterMotif = true
+        ),
+        ProfileFrameSpec(
+            id = FRAME_DIAMOND_FROST,
+            name = "Panda Hug",
+            subtitle = "Cozy panda ears with frosted bamboo leaf glints",
+            requiredTier = ProfileFrameTier.MAX,
+            motif = FrameMotif.PANDA_HUG,
+            cycleDurationMs = 4_600,
+            palette = listOf(Color(0xFFE2E8F0), Color(0xFF1E293B), Color(0xFF6EE7B7), Color(0xFFFFFFFF), Color(0xFFE2E8F0)),
+            accentGlow = Color(0xFF6EE7B7),
+            hasSparkles = true,
+            hasTopCharacterMotif = true
+        ),
+        ProfileFrameSpec(
+            id = FRAME_CRIMSON_FLAME,
+            name = "Phoenix Wings",
+            subtitle = "Radiant crimson & gold feather plumes with ember sparks",
+            requiredTier = ProfileFrameTier.MAX,
+            motif = FrameMotif.PHOENIX_WINGS,
             cycleDurationMs = 4_000,
-            palette = listOf(Color(0xFF991B1B), Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFBBF24), Color(0xFF991B1B)),
+            palette = listOf(Color(0xFF991B1B), Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFDE047), Color(0xFF991B1B)),
             accentGlow = Color(0xFFEF4444),
-            hasOrbitParticles = true
+            hasOrbitParticles = true,
+            hasTopCharacterMotif = true
         ),
         ProfileFrameSpec(
             id = FRAME_CYBER_CIRCUIT,
-            name = "Cyber Circuit",
-            subtitle = "Thin cyan tech ring with traveling circuit pulses",
+            name = "Space Explorer",
+            subtitle = "Cosmic cyan orbital track with mini-planet & starlight",
             requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 4_000,
-            palette = listOf(Color(0xFF0E7490), Color(0xFF22D3EE), Color(0xFFA5F3FC), Color(0xFF0284C7), Color(0xFF0E7490)),
+            motif = FrameMotif.SPACE_EXPLORER,
+            cycleDurationMs = 4_400,
+            palette = listOf(Color(0xFF0F172A), Color(0xFF22D3EE), Color(0xFF818CF8), Color(0xFF0284C7), Color(0xFF0F172A)),
             accentGlow = Color(0xFF22D3EE),
-            hasCircuitSegments = true
+            hasCircuitSegments = true,
+            hasOrbitParticles = true
         ),
         ProfileFrameSpec(
             id = FRAME_ECLIPSE,
-            name = "Eclipse",
-            subtitle = "Dark metallic ring with golden eclipse halo",
+            name = "Mystic Fox",
+            subtitle = "Kitsune ear crest & golden eclipse wisps in motion",
             requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 6_000,
-            palette = listOf(Color(0xFF18181B), Color(0xFF27272A), Color(0xFFF5D08A), Color(0xFFD97706), Color(0xFF18181B)),
-            accentGlow = Color(0xFFF5D08A)
+            motif = FrameMotif.MYSTIC_FOX,
+            cycleDurationMs = 5_200,
+            palette = listOf(Color(0xFF1E1B4B), Color(0xFFF97316), Color(0xFFF5D08A), Color(0xFF7C3AED), Color(0xFF1E1B4B)),
+            accentGlow = Color(0xFFF59E0B),
+            hasSparkles = true,
+            hasTopCharacterMotif = true
         ),
         ProfileFrameSpec(
             id = FRAME_PRISM,
-            name = "Prism",
-            subtitle = "Smooth holographic glass iridescence",
+            name = "Butterfly Aura",
+            subtitle = "Iridescent glass ring with animated fluttering wings",
             requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 7_000,
+            motif = FrameMotif.BUTTERFLY_AURA,
+            cycleDurationMs = 5_600,
             palette = listOf(
                 Color(0xFF93C5FD),
                 Color(0xFFC4B5FD),
@@ -202,24 +248,29 @@ object ProfileFrameRegistry {
                 Color(0xFF6EE7B7),
                 Color(0xFF93C5FD)
             ),
-            accentGlow = Color(0xFFC4B5FD)
+            accentGlow = Color(0xFFF9A8D4),
+            hasSparkles = true,
+            hasTopCharacterMotif = true
         ),
         ProfileFrameSpec(
             id = FRAME_CELESTIAL,
-            name = "Celestial",
-            subtitle = "Silver & lavender with soft star twinkles",
+            name = "Ocean Spirit",
+            subtitle = "Luminous pearl & aqua tidal waves with seafoam glints",
             requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 6_500,
-            palette = listOf(Color(0xFFE2E8F0), Color(0xFFC4B5FD), Color(0xFF94A3B8), Color(0xFFEDE9FE), Color(0xFFE2E8F0)),
-            accentGlow = Color(0xFFC4B5FD),
+            motif = FrameMotif.OCEAN_SPIRIT,
+            cycleDurationMs = 5_400,
+            palette = listOf(Color(0xFF0E7490), Color(0xFF67E8F9), Color(0xFFE0F2FE), Color(0xFF0284C7), Color(0xFF0E7490)),
+            accentGlow = Color(0xFF67E8F9),
+            hasOrbitParticles = true,
             hasSparkles = true
         ),
         ProfileFrameSpec(
             id = FRAME_INFINITY_CROWN,
             name = "Infinity Crown",
-            subtitle = "Signature gold & violet ring with crown emblem",
+            subtitle = "Signature gold & violet ring with animated floating crown",
             requiredTier = ProfileFrameTier.MAX,
-            cycleDurationMs = 6_000,
+            motif = FrameMotif.INFINITY_CROWN,
+            cycleDurationMs = 5_800,
             palette = listOf(Color(0xFFD4AF37), Color(0xFFFFECAD), Color(0xFF7C3AED), Color(0xFFA78BFA), Color(0xFFD4AF37)),
             accentGlow = Color(0xFFF5D08A),
             hasSparkles = true,
@@ -275,13 +326,6 @@ object ProfileFrameEntitlementManager {
     fun canUseMaxCustomizations(profile: PlayerProfile): Boolean =
         QuotaAndLoyaltyEngine.resolveActiveTier(profile) == SubscriptionTier.MAX
 
-    /**
-     * Resolves the effective equipped frame respecting downgrade & restoration rules:
-     * - Free/Basic: always returns null (static default frame).
-     * - Pro: allows Pro frames; if equipped frame was Max-exclusive, gracefully falls back to
-     *   a preferred Pro frame if eligible or null (never crashes or leaves an ineligible frame active).
-     * - Max: allows all 12 frames (and restores `preferredProfileFrameId` if equipped was cleared by a prior downgrade).
-     */
     fun resolveEffectiveEquippedFrameId(profile: PlayerProfile): String? {
         val tier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
         val equipped = profile.equippedProfileFrameId.trim()
@@ -297,11 +341,11 @@ object ProfileFrameEntitlementManager {
 }
 
 /**
- * Reusable Animated Profile Avatar (FameGram 4.0):
+ * Reusable Animated Profile Avatar (FameGram 5.5):
  * - ALWAYS renders the profile photograph as a perfect, stationary circle (zero rotation/distortion).
- * - Only the surrounding frame animates; outer padding is reserved so nearby UI never shifts or overlaps.
- * - Cleanly distinguishes unread Story Ring indicators from Premium Profile Frames.
- * - Automatically degrades to [FrameRenderMode.STATIC] when off-screen, backgrounded, in Battery Saver, or Reduced Motion.
+ * - Animal ears, crowns, wings & emblems sit strictly outside the circular photo boundary.
+ * - Automatically pauses animations when lifecycle is paused/backgrounded, in Battery Saver,
+ *   Reduced Motion, or when [FrameRenderMode.STATIC] is requested (e.g., Studio grid thumbnails).
  */
 @Composable
 fun AnimatedProfileAvatar(
@@ -321,28 +365,42 @@ fun AnimatedProfileAvatar(
     modifier: Modifier = Modifier
 ) {
     val runtime = LocalMotionRuntime.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isLifecycleResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val spec = remember(frameId) { ProfileFrameRegistry.findById(frameId) }
-    val effectiveMode = remember(renderMode, runtime.shouldAnimateProfileFrames) {
-        if (!runtime.shouldAnimateProfileFrames) FrameRenderMode.STATIC else renderMode
+    val effectiveMode = remember(renderMode, runtime.shouldAnimateProfileFrames, isLifecycleResumed) {
+        if (!runtime.shouldAnimateProfileFrames || !isLifecycleResumed) FrameRenderMode.STATIC else renderMode
     }
 
     val ringThickness = when {
-        size >= 84.dp -> 4.5.dp
+        size >= 84.dp -> 4.6.dp
         size >= 52.dp -> 3.2.dp
         else -> 2.4.dp
     }
     val hasFrameOrStory = spec != null || hasUnreadStory || hasSeenStory || isLive
-    val crownExtraTop = if (spec?.hasCrownEmblem == true && effectiveMode != FrameRenderMode.STATIC && size >= 52.dp) 10.dp else 0.dp
+    val hasTopDecoration = spec != null && (spec.hasCrownEmblem || spec.hasTopCharacterMotif) && size >= 44.dp
+    val topExtraSpace = if (hasTopDecoration) {
+        if (size >= 84.dp) 16.dp else 10.dp
+    } else 0.dp
     val outerDiameter = if (hasFrameOrStory) size + (ringThickness * 2) + 6.dp else size
 
-    val speedClamped = animationSpeed.coerceIn(0.6f, 1.6f)
-    val intensityClamped = (animationIntensity * runtime.settings.animationIntensity).coerceIn(0.4f, 1.5f)
+    val speedClamped = animationSpeed.coerceIn(0.5f, 1.6f)
+    val intensityClamped = (animationIntensity * runtime.settings.animationIntensity).coerceIn(0.3f, 1.4f)
     val cycleMs = remember(spec, speedClamped) {
         val base = spec?.cycleDurationMs ?: 4_000
-        (base / speedClamped).toInt().coerceIn(1_800, 12_000)
+        (base / speedClamped).toInt().coerceIn(1_600, 12_000)
     }
 
-    // Only attach an infinite transition when actually animating a visible frame or live pulse
     val phase = if (effectiveMode != FrameRenderMode.STATIC && (spec != null || isLive)) {
         val transition = rememberInfiniteTransition(label = "profile_frame_${spec?.id ?: "live"}")
         val value by transition.animateFloat(
@@ -356,7 +414,7 @@ fun AnimatedProfileAvatar(
         )
         value
     } else {
-        0.18f
+        0.22f
     }
 
     val customTintColor = remember(customTintHex) {
@@ -373,14 +431,14 @@ fun AnimatedProfileAvatar(
     }
 
     Box(
-        modifier = modifier.size(width = outerDiameter, height = outerDiameter + crownExtraTop),
+        modifier = modifier.size(width = outerDiameter, height = outerDiameter + topExtraSpace),
         contentAlignment = Alignment.BottomCenter
     ) {
         Box(
             modifier = Modifier.size(outerDiameter),
             contentAlignment = Alignment.Center
         ) {
-            // Surrounding Frame / Story Ring Canvas (photo itself stays strictly stationary inside)
+            // Surrounding Frame / Story Ring Canvas (photo stays strictly circular & stationary inside)
             if (spec != null) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawPremiumProfileFrame(
@@ -497,39 +555,199 @@ fun AnimatedProfileAvatar(
             }
         }
 
-        // Infinity Crown emblem perched cleanly above the ring (never overlapping the photo)
-        if (spec?.hasCrownEmblem == true && size >= 52.dp) {
-            val crownShimmer = 0.78f + 0.22f * sin(phase * 2f * PI).toFloat()
+        // Top Animal Ears / Character Crest / Royal Crown perched cleanly above the ring (never covering photo)
+        if (spec != null && hasTopDecoration) {
+            val badgeWidth = if (size >= 84.dp) outerDiameter * 0.72f else outerDiameter * 0.68f
+            val badgeHeight = if (size >= 84.dp) 22.dp else 14.dp
             Canvas(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .size(width = 24.dp, height = 14.dp)
+                    .size(width = badgeWidth, height = badgeHeight)
             ) {
-                val w = this.size.width
-                val h = this.size.height
-                val crownPath = Path().apply {
-                    moveTo(w * 0.10f, h * 0.90f)
-                    lineTo(w * 0.04f, h * 0.26f)
-                    lineTo(w * 0.32f, h * 0.56f)
-                    lineTo(w * 0.50f, h * 0.08f)
-                    lineTo(w * 0.68f, h * 0.56f)
-                    lineTo(w * 0.96f, h * 0.26f)
-                    lineTo(w * 0.90f, h * 0.90f)
-                    close()
-                }
-                drawPath(
-                    path = crownPath,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color(0xFFD4AF37),
-                            Color(0xFFFFF4D1).copy(alpha = crownShimmer),
-                            Color(0xFFF5B727)
-                        )
-                    )
+                drawTopFrameMotif(
+                    motif = spec.motif,
+                    palette = framePalette,
+                    phase = phase,
+                    animated = effectiveMode != FrameRenderMode.STATIC
                 )
-                drawCircle(Color(0xFFA78BFA), radius = 1.8.dp.toPx(), center = Offset(w * 0.50f, h * 0.58f))
             }
         }
+    }
+}
+
+private fun DrawScope.drawTopFrameMotif(
+    motif: FrameMotif,
+    palette: List<Color>,
+    phase: Float,
+    animated: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val primary = palette.firstOrNull() ?: Color(0xFFF5D08A)
+    val accent = palette.getOrElse(1) { Color.White }
+    val sway = if (animated) sin(phase * 2.0 * PI).toFloat() else 0f
+
+    when (motif) {
+        FrameMotif.CURIOUS_CAT -> {
+            // Animated twitching cat ears perched cleanly on the top rim
+            val twitch = sway * h * 0.12f
+            val leftEar = Path().apply {
+                moveTo(w * 0.14f, h * 0.96f)
+                lineTo(w * 0.22f + twitch * 0.3f, h * 0.12f + twitch)
+                lineTo(w * 0.39f, h * 0.88f)
+                close()
+            }
+            val rightEar = Path().apply {
+                moveTo(w * 0.86f, h * 0.96f)
+                lineTo(w * 0.78f - twitch * 0.3f, h * 0.12f - twitch)
+                lineTo(w * 0.61f, h * 0.88f)
+                close()
+            }
+            drawPath(leftEar, color = primary)
+            drawPath(rightEar, color = primary)
+            // Soft pink inner ears
+            val innerLeft = Path().apply {
+                moveTo(w * 0.20f, h * 0.86f)
+                lineTo(w * 0.24f + twitch * 0.2f, h * 0.34f + twitch)
+                lineTo(w * 0.33f, h * 0.84f)
+                close()
+            }
+            val innerRight = Path().apply {
+                moveTo(w * 0.80f, h * 0.86f)
+                lineTo(w * 0.76f - twitch * 0.2f, h * 0.34f - twitch)
+                lineTo(w * 0.67f, h * 0.84f)
+                close()
+            }
+            drawPath(innerLeft, color = Color(0xFFFFB3C1))
+            drawPath(innerRight, color = Color(0xFFFFB3C1))
+        }
+        FrameMotif.PLAYFUL_PUPPY -> {
+            // Rounded floppy puppy ears with playful bounce
+            val bounce = sway * h * 0.10f
+            drawOval(
+                color = primary,
+                topLeft = Offset(w * 0.08f, h * 0.22f + bounce),
+                size = Size(w * 0.24f, h * 0.72f)
+            )
+            drawOval(
+                color = primary,
+                topLeft = Offset(w * 0.68f, h * 0.22f - bounce),
+                size = Size(w * 0.24f, h * 0.72f)
+            )
+            drawCircle(color = accent, radius = h * 0.18f, center = Offset(w * 0.50f, h * 0.58f - bounce * 0.4f))
+        }
+        FrameMotif.PANDA_HUG -> {
+            // Iconic round dark panda ears with cute white highlights
+            val bob = sway * h * 0.06f
+            drawCircle(color = Color(0xFF1E293B), radius = h * 0.42f, center = Offset(w * 0.22f, h * 0.56f + bob))
+            drawCircle(color = Color(0xFF1E293B), radius = h * 0.42f, center = Offset(w * 0.78f, h * 0.56f - bob))
+            drawCircle(color = Color(0xFF6EE7B7).copy(alpha = 0.85f), radius = h * 0.14f, center = Offset(w * 0.22f, h * 0.52f + bob))
+            drawCircle(color = Color(0xFF6EE7B7).copy(alpha = 0.85f), radius = h * 0.14f, center = Offset(w * 0.78f, h * 0.52f - bob))
+        }
+        FrameMotif.MYSTIC_FOX -> {
+            // Tall sleek kitsune ears with glowing golden tips
+            val lift = sway * h * 0.09f
+            val leftFox = Path().apply {
+                moveTo(w * 0.15f, h * 0.96f)
+                lineTo(w * 0.18f, h * 0.04f + lift)
+                lineTo(w * 0.38f, h * 0.88f)
+                close()
+            }
+            val rightFox = Path().apply {
+                moveTo(w * 0.85f, h * 0.96f)
+                lineTo(w * 0.82f, h * 0.04f - lift)
+                lineTo(w * 0.62f, h * 0.88f)
+                close()
+            }
+            drawPath(leftFox, brush = Brush.verticalGradient(listOf(Color(0xFFF5D08A), Color(0xFFF97316))))
+            drawPath(rightFox, brush = Brush.verticalGradient(listOf(Color(0xFFF5D08A), Color(0xFFF97316))))
+        }
+        FrameMotif.DRAGON_GUARDIAN -> {
+            // Curved twin dragon horns + emerald jewel
+            val leftHorn = Path().apply {
+                moveTo(w * 0.22f, h * 0.95f)
+                quadraticTo(w * 0.08f, h * 0.45f, w * 0.16f, h * 0.08f)
+                quadraticTo(w * 0.26f, h * 0.45f, w * 0.36f, h * 0.90f)
+                close()
+            }
+            val rightHorn = Path().apply {
+                moveTo(w * 0.78f, h * 0.95f)
+                quadraticTo(w * 0.92f, h * 0.45f, w * 0.84f, h * 0.08f)
+                quadraticTo(w * 0.74f, h * 0.45f, w * 0.64f, h * 0.90f)
+                close()
+            }
+            drawPath(leftHorn, brush = Brush.verticalGradient(listOf(Color(0xFFF59E0B), Color(0xFF065F46))))
+            drawPath(rightHorn, brush = Brush.verticalGradient(listOf(Color(0xFFF59E0B), Color(0xFF065F46))))
+            drawCircle(Color(0xFF34D399), radius = h * 0.17f, center = Offset(w * 0.50f, h * 0.70f))
+        }
+        FrameMotif.PHOENIX_WINGS -> {
+            // Rising golden-crimson wing crest feathers
+            val wingLift = sway * h * 0.12f
+            val plumeLeft = Path().apply {
+                moveTo(w * 0.46f, h * 0.92f)
+                quadraticTo(w * 0.18f, h * 0.32f + wingLift, w * 0.06f, h * 0.18f + wingLift)
+                quadraticTo(w * 0.26f, h * 0.65f, w * 0.44f, h * 0.95f)
+                close()
+            }
+            val plumeRight = Path().apply {
+                moveTo(w * 0.54f, h * 0.92f)
+                quadraticTo(w * 0.82f, h * 0.32f - wingLift, w * 0.94f, h * 0.18f - wingLift)
+                quadraticTo(w * 0.74f, h * 0.65f, w * 0.56f, h * 0.95f)
+                close()
+            }
+            drawPath(plumeLeft, brush = Brush.linearGradient(listOf(Color(0xFFFDE047), Color(0xFFEF4444))))
+            drawPath(plumeRight, brush = Brush.linearGradient(listOf(Color(0xFFFDE047), Color(0xFFEF4444))))
+        }
+        FrameMotif.BUTTERFLY_AURA -> {
+            // Animated fluttering pastel butterfly perched on top right
+            val flap = 0.72f + 0.28f * sin(phase * 4.0 * PI).toFloat()
+            val bx = w * 0.50f
+            val by = h * 0.55f
+            drawOval(
+                color = Color(0xFFF9A8D4).copy(alpha = 0.92f),
+                topLeft = Offset(bx - w * 0.22f * flap, by - h * 0.34f),
+                size = Size(w * 0.22f * flap, h * 0.48f)
+            )
+            drawOval(
+                color = Color(0xFFC4B5FD).copy(alpha = 0.92f),
+                topLeft = Offset(bx, by - h * 0.34f),
+                size = Size(w * 0.22f * flap, h * 0.48f)
+            )
+            drawLine(
+                color = Color(0xFF7C3AED),
+                start = Offset(bx, by - h * 0.25f),
+                end = Offset(bx, by + h * 0.22f),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+        FrameMotif.ROYAL_MAJESTY, FrameMotif.INFINITY_CROWN -> {
+            val shimmer = 0.78f + 0.22f * sway
+            val floatY = if (animated) sway * h * 0.06f else 0f
+            val crownPath = Path().apply {
+                moveTo(w * 0.22f, h * 0.92f + floatY)
+                lineTo(w * 0.16f, h * 0.28f + floatY)
+                lineTo(w * 0.38f, h * 0.56f + floatY)
+                lineTo(w * 0.50f, h * 0.08f + floatY)
+                lineTo(w * 0.62f, h * 0.56f + floatY)
+                lineTo(w * 0.84f, h * 0.28f + floatY)
+                lineTo(w * 0.78f, h * 0.92f + floatY)
+                close()
+            }
+            drawPath(
+                path = crownPath,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color(0xFFD4AF37),
+                        Color(0xFFFFF4D1).copy(alpha = shimmer),
+                        Color(0xFFF5B727)
+                    )
+                )
+            )
+            val gemColor = if (motif == FrameMotif.INFINITY_CROWN) Color(0xFFA78BFA) else Color(0xFF38BDF8)
+            drawCircle(gemColor, radius = h * 0.13f, center = Offset(w * 0.50f, h * 0.62f + floatY))
+        }
+        else -> Unit
     }
 }
 
@@ -547,11 +765,7 @@ private fun DrawScope.drawPremiumProfileFrame(
 
     // 1. Soft restrained outer ambient illumination
     if (renderMode == FrameRenderMode.FULL) {
-        val glowAlpha = when (spec.id) {
-            ProfileFrameRegistry.FRAME_SOLAR_PULSE -> (0.28f * breathe * intensity).coerceIn(0.08f, 0.42f)
-            ProfileFrameRegistry.FRAME_ECLIPSE -> (0.24f * breathe * intensity).coerceIn(0.06f, 0.36f)
-            else -> (0.18f * intensity).coerceIn(0.05f, 0.30f)
-        }
+        val glowAlpha = (0.20f * breathe * intensity).coerceIn(0.06f, 0.36f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(spec.accentGlow.copy(alpha = glowAlpha), Color.Transparent),
@@ -565,17 +779,12 @@ private fun DrawScope.drawPremiumProfileFrame(
 
     // 2. Primary circular ring with traveling gradient / metallic reflection
     val safePalette = if (palette.size >= 2) palette else listOf(Color(0xFFF5D08A), Color(0xFF7C3AED), Color(0xFFF5D08A))
-    rotate(degrees = if (spec.id == ProfileFrameRegistry.FRAME_SOLAR_PULSE) 0f else angleDeg, pivot = center) {
-        val strokeWidth = if (spec.id == ProfileFrameRegistry.FRAME_SOLAR_PULSE && renderMode != FrameRenderMode.STATIC) {
-            ringPx * (0.92f + 0.16f * breathe)
-        } else {
-            ringPx
-        }
+    rotate(degrees = angleDeg, pivot = center) {
         drawCircle(
             brush = Brush.sweepGradient(safePalette, center = center),
             radius = radius,
             center = center,
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            style = Stroke(width = ringPx, cap = StrokeCap.Round)
         )
 
         // Traveling highlight reflection arc
@@ -583,20 +792,20 @@ private fun DrawScope.drawPremiumProfileFrame(
             val arcInset = (size.minDimension / 2f) - radius
             val arcDiameter = radius * 2f
             drawArc(
-                color = Color.White.copy(alpha = (0.55f * intensity).coerceIn(0.2f, 0.78f)),
+                color = Color.White.copy(alpha = (0.58f * intensity).coerceIn(0.2f, 0.80f)),
                 startAngle = -35f,
-                sweepAngle = if (spec.id == ProfileFrameRegistry.FRAME_ECLIPSE) 80f else 48f,
+                sweepAngle = if (spec.motif == FrameMotif.MYSTIC_FOX) 75f else 48f,
                 useCenter = false,
                 topLeft = Offset(arcInset, arcInset),
                 size = Size(arcDiameter, arcDiameter),
-                style = Stroke(width = strokeWidth * 0.45f, cap = StrokeCap.Round)
+                style = Stroke(width = ringPx * 0.44f, cap = StrokeCap.Round)
             )
         }
     }
 
-    // 3. Cyber Circuit segmented outer ring arcs
+    // 3. Space Explorer segmented orbital arcs
     if (spec.hasCircuitSegments && renderMode != FrameRenderMode.STATIC) {
-        val outerR = radius + ringPx * 0.55f
+        val outerR = radius + ringPx * 0.52f
         val inset = (size.minDimension / 2f) - outerR
         val diam = outerR * 2f
         for (seg in 0 until 4) {
@@ -613,23 +822,28 @@ private fun DrawScope.drawPremiumProfileFrame(
         }
     }
 
-    // 4. Orbiting celestial stars / embers (strictly bounded particle count <= 4)
+    // 4. Orbiting stars / embers / planets (strictly bounded <= 3 particles)
     if (spec.hasOrbitParticles && renderMode == FrameRenderMode.FULL) {
         val count = 3
         for (i in 0 until count) {
             val theta = (phase * 2.0 * PI) + (i * (2.0 * PI / count))
             val px = center.x + (radius + ringPx * 0.25f) * cos(theta).toFloat()
             val py = center.y + (radius + ringPx * 0.25f) * sin(theta).toFloat()
-            val pColor = if (spec.id == ProfileFrameRegistry.FRAME_CRIMSON_FLAME) Color(0xFFFDE047) else Color.White
+            val pColor = when (spec.motif) {
+                FrameMotif.PHOENIX_WINGS -> Color(0xFFFDE047)
+                FrameMotif.DRAGON_GUARDIAN -> Color(0xFF34D399)
+                FrameMotif.OCEAN_SPIRIT -> Color(0xFF67E8F9)
+                else -> Color.White
+            }
             drawCircle(
-                color = pColor.copy(alpha = 0.88f),
-                radius = (2.1.dp.toPx() * (0.7f + 0.3f * sin(theta * 2.0).toFloat())),
+                color = pColor.copy(alpha = 0.90f),
+                radius = (2.2.dp.toPx() * (0.7f + 0.3f * sin(theta * 2.0).toFloat())),
                 center = Offset(px, py)
             )
         }
     }
 
-    // 5. Restrained 4-point crystal / celestial sparkles (strictly bounded <= 3)
+    // 5. Restrained 4-point sparkles (strictly bounded <= 3)
     if (spec.hasSparkles && renderMode == FrameRenderMode.FULL) {
         val sparkleAngles = listOf(42.0, 168.0, 294.0)
         sparkleAngles.forEachIndexed { idx, deg ->

@@ -591,92 +591,134 @@ fun ModernCreateMenuSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     ) {
-        Column(
+        com.example.ui.theme.LiquidGlassSurface(
+            variant = com.example.ui.theme.GlassVariant.BOTTOM_SHEET,
+            shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 6.dp)
         ) {
-            Text(
-                text = "Create Studio",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Choose how you want to share with your FameGram audience",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // 2-column grid of rounded editorial creation tiles
-            val rows = CreateMenuOption.entries.chunked(2)
-            rows.forEach { pair ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    pair.forEach { option ->
-                        Surface(
-                            onClick = {
-                                onDismiss()
-                                onSelectOption(option)
-                            },
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (option == CreateMenuOption.GO_LIVE) BrandLiveRed.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag(option.testTagId)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Column {
+                        Text(
+                            text = "Create Studio",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Choose how you want to share with your audience",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    com.example.ui.theme.LiquidGlassPill(
+                        variant = com.example.ui.theme.GlassVariant.FLOATING_ACTION,
+                        onClick = onDismiss
+                    ) {
+                        Text(
+                            text = "Close",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // 2-column Liquid Glass grid preserving all 7 existing creation options
+                val rows = CreateMenuOption.entries.chunked(2)
+                rows.forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        pair.forEach { option ->
+                            com.example.ui.theme.LiquidGlassCard(
+                                variant = if (option == CreateMenuOption.GO_LIVE) {
+                                    com.example.ui.theme.GlassVariant.PREMIUM
+                                } else {
+                                    com.example.ui.theme.GlassVariant.CARD
+                                },
+                                accentColor = option.accent,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+                                onClick = {
+                                    onDismiss()
+                                    onSelectOption(option)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag(option.testTagId)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = option.accent.copy(alpha = 0.16f),
-                                    modifier = Modifier.size(40.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = option.icon,
-                                            contentDescription = option.title,
-                                            tint = option.accent,
-                                            modifier = Modifier.size(20.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = option.accent.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, option.accent.copy(alpha = 0.32f)),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = option.icon,
+                                                contentDescription = option.title,
+                                                tint = option.accent,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = option.title,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = option.subtitle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                Text(
-                                    text = option.title,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = option.subtitle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
-                    }
-                    if (pair.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }

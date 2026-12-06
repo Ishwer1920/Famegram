@@ -105,7 +105,44 @@ import com.example.ui.theme.FameAmber
 import com.example.ui.theme.FameEmerald
 import com.example.ui.theme.FameGold
 import com.example.ui.theme.FameRose
+import com.example.ui.theme.GlassVariant
+import com.example.ui.theme.LiquidGlassCard
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+/**
+ * Resolves a varied, category-matched cover asset key so communities never repeat
+ * the same generic placeholder cover across discovery cards and detail headers.
+ */
+internal fun resolveDistinctCommunityCoverKey(community: Community): String {
+    val raw = community.coverPreset.trim()
+    val isGenericDefault = raw.isBlank() ||
+        raw == MediaLibraryCatalog.DEFAULT_PRESET_KEY ||
+        raw == "preset_gaming" ||
+        raw == "preset_studio"
+    if (!isGenericDefault) return raw
+
+    val normalizedCat = community.category.trim().lowercase()
+    val mappedCatalogCategory = when {
+        normalizedCat.contains("fashion") || normalizedCat.contains("beauty") || normalizedCat.contains("lifestyle") || normalizedCat.contains("fitness") -> "Lifestyle Photography"
+        normalizedCat.contains("travel") || normalizedCat.contains("nature") || normalizedCat.contains("outdoor") -> "Nature & Travel"
+        normalizedCat.contains("photo") || normalizedCat.contains("street") || normalizedCat.contains("urban") || normalizedCat.contains("dance") -> "Urban Photography"
+        normalizedCat.contains("gaming") || normalizedCat.contains("tech") || normalizedCat.contains("music") || normalizedCat.contains("art") || normalizedCat.contains("creator") -> "Creative Studio"
+        normalizedCat.contains("food") || normalizedCat.contains("design") || normalizedCat.contains("business") || normalizedCat.contains("home") -> "Modern Interiors"
+        normalizedCat.contains("film") || normalizedCat.contains("cinema") || normalizedCat.contains("vlog") -> "Cinematic Landscapes"
+        else -> null
+    }
+    val exactPool = MediaLibraryCatalog.byCategory(community.category)
+    val mappedPool = mappedCatalogCategory?.let { MediaLibraryCatalog.byCategory(it) }.orEmpty()
+    val pool = when {
+        exactPool.isNotEmpty() -> exactPool
+        mappedPool.isNotEmpty() -> mappedPool
+        else -> MediaLibraryCatalog.ASSETS
+    }
+    if (pool.isEmpty()) return raw.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+    val seed = abs((community.id.ifBlank { community.name } + "|" + normalizedCat).hashCode())
+    return pool[seed % pool.size].key
+}
 
 /**
  * Community 2.0 Discovery Hub:
@@ -642,17 +679,21 @@ private fun FeaturedCommunityCarouselCard(
     onOpen: () -> Unit
 ) {
     val community = ranked.community
-    Surface(
-        onClick = onOpen,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    val resolvedCoverKey = remember(community.id, community.coverPreset, community.category) {
+        resolveDistinctCommunityCoverKey(community)
+    }
+    LiquidGlassCard(
+        variant = GlassVariant.CARD,
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(0.dp),
         modifier = Modifier
             .width(248.dp)
             .height(152.dp)
+            .clickable(onClick = onOpen)
             .testTag("featured_comm_${community.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            MediaArtwork(mediaKey = community.coverPreset, contentDescription = community.name, modifier = Modifier.fillMaxSize())
+            MediaArtwork(mediaKey = resolvedCoverKey, contentDescription = community.name, modifier = Modifier.fillMaxSize())
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -708,11 +749,14 @@ private fun CommunityHubCard(
     val isJoined = CommunityDiscoveryEngine.isProfileMember(community, profile)
     val isPending = !isJoined && CommunityDiscoveryEngine.isProfilePendingApproval(community, profile)
     val tier = CommunityLeagueEngine.LeagueTier.forMemberCount(community.reconciledMemberCount)
+    val resolvedCoverKey = remember(community.id, community.coverPreset, community.category) {
+        resolveDistinctCommunityCoverKey(community)
+    }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    LiquidGlassCard(
+        variant = GlassVariant.CARD,
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
@@ -724,7 +768,7 @@ private fun CommunityHubCard(
                     .fillMaxWidth()
                     .height(112.dp)
             ) {
-                MediaArtwork(mediaKey = community.coverPreset, contentDescription = community.name, modifier = Modifier.fillMaxSize())
+                MediaArtwork(mediaKey = resolvedCoverKey, contentDescription = community.name, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -986,11 +1030,6 @@ fun CommunityDetailScreen(
                     }
                 },
                 actions = {
-                    if (isOwner) {
-                        TextButton(onClick = { showPromoteSheet = true }, modifier = Modifier.testTag("community_promote_btn")) {
-                            Text("Promote", color = FameGold, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
                     TextButton(onClick = onToggleJoin, modifier = Modifier.testTag("community_detail_join_btn")) {
                         Text(
                             when {
@@ -1038,7 +1077,10 @@ fun CommunityDetailScreen(
                     .fillMaxWidth()
                     .height(132.dp)
             ) {
-                MediaArtwork(mediaKey = community.coverPreset, contentDescription = community.name, modifier = Modifier.fillMaxSize())
+                val detailCoverKey = remember(community.id, community.coverPreset, community.category) {
+                    resolveDistinctCommunityCoverKey(community)
+                }
+                MediaArtwork(mediaKey = detailCoverKey, contentDescription = community.name, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1089,7 +1131,12 @@ fun CommunityDetailScreen(
                     modifier = Modifier.testTag("owner_quick_actions_row")
                 ) {
                     item {
-                        OwnerQuickPill("Promote", Icons.Default.Campaign, highlight = true) { showPromoteSheet = true }
+                        OwnerQuickPill(
+                            label = "Promote",
+                            icon = Icons.Default.Campaign,
+                            highlight = true,
+                            modifier = Modifier.testTag("community_promote_btn")
+                        ) { showPromoteSheet = true }
                     }
                     item {
                         OwnerQuickPill(if (isBioLinked) "In Bio ✓" else "Add to Bio", Icons.Default.Link, highlight = isBioLinked) {
@@ -1582,12 +1629,14 @@ private fun OwnerQuickPill(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     highlight: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+        color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

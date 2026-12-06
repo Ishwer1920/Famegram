@@ -682,36 +682,38 @@ object LivingCommunityEngine {
         postType: String,
         ownerHandle: String
     ): String {
+        val catLower = category.lowercase().ifBlank { "creator" }
+        val shortFocus = topic.split(" ").filter { it.length >= 4 }.take(2).joinToString(" ").ifBlank { catLower }
         if (postType == "POLL") {
             return when (personality) {
-                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Voted right away! Really hoping this week's $category lineup focuses on $topic."
-                MemberPersonality.HELPFUL_EXPERT -> "Good split in the poll — if we pick the top option, let's share a quick breakdown guide in Discussions too."
-                MemberPersonality.CURIOUS_NEWCOMER -> "Just joined $communityName today and already voting! Which option do veterans usually prefer?"
-                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Close call between the top two choices. Could we run a follow-up thread for the runner-up next week?"
-                MemberPersonality.HUMOROUS_PARTICIPANT -> "Spent 3 minutes overthinking a $category poll like it's a championship finals vote."
-                MemberPersonality.LOYAL_VETERAN -> "Remember last month's poll? The turnout in $communityName has grown so much since then."
-                MemberPersonality.REGULAR_PARTICIPANT -> "Locked my vote in! Curious to see how the final percentages settle before the poll closes."
+                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Voted right away! Hoping this week's $catLower thread leans into that top pick."
+                MemberPersonality.HELPFUL_EXPERT -> "Good split so far — whichever wins, a quick breakdown guide in Discussions would help everyone."
+                MemberPersonality.CURIOUS_NEWCOMER -> "Just joined today and already voting! Which option do regulars usually go with?"
+                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Really close call between the top two. Maybe we do a follow-up thread for the runner-up next week?"
+                MemberPersonality.HUMOROUS_PARTICIPANT -> "Spent three minutes overthinking a $catLower poll like it was a championship tiebreaker."
+                MemberPersonality.LOYAL_VETERAN -> "The turnout on polls here has jumped so much compared to last month."
+                MemberPersonality.REGULAR_PARTICIPANT -> "Locked my vote in — curious to see where the percentages land before it closes."
             }
         }
         if (postType == "EVENT") {
             return when (personality) {
-                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Count me in for this $category event! Setting a reminder so I don't miss the start."
-                MemberPersonality.HELPFUL_EXPERT -> "Pro tip for anyone joining: prep your questions about $topic early so the Q&A moves smoothly."
-                MemberPersonality.CURIOUS_NEWCOMER -> "First event since joining $communityName — do newcomers need to submit anything beforehand?"
-                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Love the event format! Adding a recap summary in Announcements afterward would help folks in other timezones."
-                MemberPersonality.HUMOROUS_PARTICIPANT -> "Clearing my schedule and stocking snacks — this $category session is going to be wild."
-                MemberPersonality.LOYAL_VETERAN -> "Mod check-in: we'll keep the Questions channel organized once the event goes live!"
-                MemberPersonality.REGULAR_PARTICIPANT -> "Already shared the event with two friends in the $category club — see everyone there."
+                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Count me in for this session! Setting a reminder so I catch the opening."
+                MemberPersonality.HELPFUL_EXPERT -> "Tip for anyone joining: jot your $shortFocus questions down early so the Q&A flies smoothly."
+                MemberPersonality.CURIOUS_NEWCOMER -> "First live event here — do newcomers need to prep anything beforehand?"
+                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Love the format. A short recap thread afterward would really help folks in other timezones."
+                MemberPersonality.HUMOROUS_PARTICIPANT -> "Clearing my calendar and grabbing snacks — this $catLower hangout is going to be fun."
+                MemberPersonality.LOYAL_VETERAN -> "We'll keep the questions tidy once things kick off — see everyone there!"
+                MemberPersonality.REGULAR_PARTICIPANT -> "Already shared the invite with two friends from the $catLower scene."
             }
         }
         return when (personality) {
-            MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "The breakdown on \"$topic\" hit right on target — @$ownerHandle always keeps $communityName buzzing!"
-            MemberPersonality.HELPFUL_EXPERT -> "Building on \"$topic\": pairing tighter pacing with a clear hook in the first 3 seconds really boosts $category retention."
-            MemberPersonality.CURIOUS_NEWCOMER -> "New to $communityName — what's the best starting point if I want to dive deeper into $topic?"
-            MemberPersonality.REGULAR_PARTICIPANT -> "Been experimenting with $topic all week in my $category workflow and seeing way cleaner results."
-            MemberPersonality.CONSTRUCTIVE_CRITIC -> "Solid take on $topic. One small nuance: beginners might need a step-by-step example to apply it smoothly."
-            MemberPersonality.HUMOROUS_PARTICIPANT -> "Me trying to replicate \"$topic\" at 2 AM while telling myself it's strictly for $category research."
-            MemberPersonality.LOYAL_VETERAN -> "Love seeing how active $communityName is around $topic — pinned notes in General are super helpful for newcomers."
+            MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "This take on $shortFocus hit right on the mark — @$ownerHandle never misses!"
+            MemberPersonality.HELPFUL_EXPERT -> "Adding to that: tighter pacing plus a crisp hook in the first 3 seconds made a huge difference in my $catLower posts."
+            MemberPersonality.CURIOUS_NEWCOMER -> "Still learning the ropes here — what's the best starting point if I want to try this $shortFocus approach?"
+            MemberPersonality.REGULAR_PARTICIPANT -> "Tested something close to this all week and the clarity immediately improved."
+            MemberPersonality.CONSTRUCTIVE_CRITIC -> "Really solid perspective. One nuance: a quick step-by-step example would make it even easier for beginners."
+            MemberPersonality.HUMOROUS_PARTICIPANT -> "Me trying to pull off $shortFocus at 2 AM while insisting it's strictly $catLower research."
+            MemberPersonality.LOYAL_VETERAN -> "Love seeing thoughtful $catLower threads like this — definitely bookmarking for the weekend."
         }
     }
 
@@ -843,43 +845,45 @@ object LivingCommunityEngine {
         replyTarget: CommunityChatMessage?,
         rng: Random
     ): String {
+        val catLower = category.lowercase().ifBlank { "creator" }
         if (liveSessionActive && rng.nextDouble() < 0.40) {
-            return "@$ownerHandle is LIVE right now! Half the $category crew just jumped into the stream."
+            return "@$ownerHandle just went LIVE — half the $catLower crew is already in the stream!"
         }
         if (replyTarget != null) {
             return when (member.personality) {
-                MemberPersonality.HELPFUL_EXPERT -> "@${replyTarget.senderHandle} Agreed — testing two short variations in $category usually shows what sticks within 24h."
-                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "@${replyTarget.senderHandle} 100% with you on that! That energy is why ${community.name} stays so active."
-                MemberPersonality.CONSTRUCTIVE_CRITIC -> "@${replyTarget.senderHandle} Fair point, though balancing pacing and depth keeps casual members coming back too."
-                MemberPersonality.HUMOROUS_PARTICIPANT -> "@${replyTarget.senderHandle} Careful, you say that out loud and suddenly we're all doing a 3-hour $category marathon."
-                else -> "@${replyTarget.senderHandle} Totally! Drop your take in the Discussions tab if you have examples."
+                MemberPersonality.HELPFUL_EXPERT -> "@${replyTarget.senderHandle} Agreed — testing two short variations usually shows what sticks within a day."
+                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "@${replyTarget.senderHandle} 100% with you on that, the vibe in here tonight is unmatched."
+                MemberPersonality.CONSTRUCTIVE_CRITIC -> "@${replyTarget.senderHandle} Fair point! Balancing pacing and depth keeps casual members hooked too."
+                MemberPersonality.HUMOROUS_PARTICIPANT -> "@${replyTarget.senderHandle} Careful, say that out loud and we'll all end up on a 3-hour $catLower marathon."
+                else -> "@${replyTarget.senderHandle} Totally! Drop an example in Discussions if you've got one handy."
             }
         }
         val chLower = channelName.lowercase()
         return when {
             chLower.contains("intro") -> when (member.personality) {
-                MemberPersonality.CURIOUS_NEWCOMER -> "Hey ${community.name}! Found this club through a $category feed promo — excited to learn from everyone here."
-                MemberPersonality.LOYAL_VETERAN -> "Welcome to all the new $category creators joining today! Check pinned notes and jump into this week's poll."
-                else -> "Joining from the $category corner — mainly posting behind-the-scenes clips and trading feedback."
+                MemberPersonality.CURIOUS_NEWCOMER -> "Hey everyone! Found this space through a $catLower feed post — excited to swap ideas here."
+                MemberPersonality.LOYAL_VETERAN -> "Welcome to all the new faces joining today! Check the pinned notes and jump into the current poll."
+                else -> "Dropping in from the $catLower corner — mostly sharing behind-the-scenes clips and trading feedback."
             }
             chLower.contains("event") && nextEvent != null ->
-                "Who else is prepping for \"${nextEvent.eventTitle.take(40)}\"? The turnout looks huge already!"
+                "Who else is prepping for the upcoming ${nextEvent.eventType.lowercase().replace('_', ' ')}? Turnout already looks stacked!"
             chLower.contains("media") ->
-                "Just dropped a fresh $category framing test — natural lighting + clean contrast is winning this week."
-            openPoll != null && rng.nextDouble() < 0.38 ->
-                "Have you voted in \"${openPoll.pollQuestion.take(42)}\" yet? The top two options are neck-and-neck!"
-            latestPost != null && rng.nextDouble() < 0.45 -> {
-                val snippet = extractTopicSnippet(latestPost.text.ifBlank { latestPost.pollQuestion }, category)
-                "Still thinking about the latest post on \"$snippet\" — anyone else trying that in their $category setup today?"
+                "Just wrapped a quick $catLower framing test — natural lighting and clean contrast are winning this week."
+            openPoll != null && rng.nextDouble() < 0.36 ->
+                "Did everyone vote in the active poll yet? The top two options are practically tied!"
+            latestPost != null && rng.nextDouble() < 0.38 -> {
+                val shortKeyword = extractTopicSnippet(latestPost.text.ifBlank { latestPost.pollQuestion }, catLower)
+                    .split(" ").filter { it.length >= 4 }.take(2).joinToString(" ").ifBlank { catLower }
+                "Still thinking about the latest thread on $shortKeyword — anyone testing that in their setup today?"
             }
             else -> when (member.personality) {
-                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Look at ${community.name} climbing the $category charts — ${community.reconciledMemberCount} strong and growing!"
-                MemberPersonality.HELPFUL_EXPERT -> "Quick $category tip for anyone posting tonight: lead with the payoff in frame one, then explain the process."
-                MemberPersonality.CURIOUS_NEWCOMER -> "Quick question for the $category veterans here: what's your favorite tool or routine before publishing?"
-                MemberPersonality.REGULAR_PARTICIPANT -> "Anyone up for a collaborative $category challenge thread before the weekend leaderboard locks?"
-                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Honest feedback: our $category posts with clear questions at the end get way more real discussion."
-                MemberPersonality.HUMOROUS_PARTICIPANT -> "My draft folder has 14 unfinished $category ideas staring at me while I chat in ${community.name}."
-                MemberPersonality.LOYAL_VETERAN -> "Shoutout to @$ownerHandle and the regulars keeping $channelName respectful, helpful, and active!"
+                MemberPersonality.ENTHUSIASTIC_SUPPORTER -> "Wild seeing the momentum on the $catLower charts this week — everybody is bringing their A-game!"
+                MemberPersonality.HELPFUL_EXPERT -> "Quick tip for anyone posting tonight: show the payoff in the opening frame, then walk through how you did it."
+                MemberPersonality.CURIOUS_NEWCOMER -> "Question for the $catLower regulars: what's your go-to routine right before hitting publish?"
+                MemberPersonality.REGULAR_PARTICIPANT -> "Anyone up for a weekend $catLower challenge before the weekly league table locks?"
+                MemberPersonality.CONSTRUCTIVE_CRITIC -> "Honest observation: posts that end with a specific question are getting way better replies lately."
+                MemberPersonality.HUMOROUS_PARTICIPANT -> "My drafts folder has 14 unfinished $catLower ideas staring at me while I hang out in chat."
+                MemberPersonality.LOYAL_VETERAN -> "Shoutout to @$ownerHandle and the regulars for keeping #$channelName helpful and active."
             }
         }
     }

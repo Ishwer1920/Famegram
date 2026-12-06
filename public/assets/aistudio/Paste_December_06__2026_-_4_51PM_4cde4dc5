@@ -1,0 +1,1862 @@
+# FAMEGRAM 5.5 — LIQUID GLASS, PREMIUM EXPERIENCE, GAMEPLAY CORRECTIONS & PERFORMANCE REVOLUTION
+
+## MASTER IMPLEMENTATION PROMPT
+
+## 1. PRIMARY OBJECTIVE
+
+Act as a senior Android development team, professional UI/UX design team, motion graphics team, game simulation engineering team, Firebase security team and mobile performance optimization team.
+
+Upgrade the EXISTING FameGram application.
+
+This operation is primarily a corrective and refinement update.
+
+The previous FameGram updates introduced several new features, but some implementations are visually incorrect, some functionality is broken, and application loading and responsiveness have deteriorated.
+
+The objective is to transform FameGram into a smooth, professional, premium social media simulation game inspired by the visual sophistication of modern iOS Liquid Glass interfaces, Instagram, Snapchat and Discord, while maintaining its own identity.
+
+Prioritize:
+
+1. Fixing confirmed bugs.
+2. Improving application performance.
+3. Correcting incorrectly implemented animations.
+4. Implementing professional Liquid Glass surfaces.
+5. Improving communities and messaging.
+6. Repairing premium profile animations.
+7. Reorganizing profile and creator features.
+8. Implementing the revised Sandbox system.
+9. Simplifying settings.
+10. Securing administrative functionality.
+11. Implementing verification applications.
+12. Preserving all existing working gameplay.
+
+Do not create a new application.
+
+Do not blindly rewrite the existing project.
+
+---
+
+## 2. PROJECT PRESERVATION AND INITIAL AUDIT
+
+Before implementation:
+
+- Inspect the complete existing source code.
+- Identify the actual framework and architecture.
+- Inspect all previous FameGram 4.0 and 5.0 changes.
+- Inspect the attached bug screenshots.
+- Inspect the attached glassmorphism reference image.
+- Inspect the original animation reference videos.
+- Create a stable backup or checkpoint.
+- Run the current build and available tests.
+- Measure current startup time and screen responsiveness where tooling permits.
+- Identify broken features and performance bottlenecks.
+
+Preserve:
+
+- Existing player accounts.
+- Followers.
+- Posts.
+- Reels.
+- Stories.
+- Communities.
+- Membership records.
+- Wallet balances.
+- Existing subscriptions.
+- Existing billing identifiers.
+- Existing creator progression.
+- Community promotion functionality.
+- Community engagement simulation.
+- Community leaderboards.
+- Existing live functionality.
+- Existing rewards.
+- Existing navigation destinations.
+
+Use Kotlin and Jetpack Compose if the current application uses them.
+
+If another framework is already established, preserve it and implement equivalent functionality.
+
+Do not force a framework migration.
+
+---
+
+## 3. CRITICAL ANIMATION IMPLEMENTATION CORRECTION
+
+The previously uploaded animation videos were intended as MOTION REFERENCES, not as complete interface designs.
+
+A serious implementation mistake occurred when the visual skin of the number-counting reference was copied into the feed.
+
+The application now displays an unnecessary orange/red engagement capsule underneath posts.
+
+This is incorrect.
+
+### Required corrections
+
+Remove:
+
+- The orange/red engagement capsule underneath feed posts.
+- Duplicate like, comment and share statistics introduced by that capsule.
+- Any unnecessary embedded animation-reference graphics.
+- Any unintended reference-video logos or decorative elements introduced into post layouts.
+
+Inspect the reported bottom-left embedded logo or indicator in posts.
+
+Determine whether it is:
+
+- An application-generated overlay.
+- An animation-reference artifact.
+- A legitimate video view indicator.
+- An element embedded inside the original uploaded media.
+- A device-level overlay.
+
+Remove unintended application-generated artifacts.
+
+Do not alter original user-uploaded media merely to remove its embedded content.
+
+Preserve legitimate engagement controls.
+
+### Correct number animation
+
+Use the original existing number labels.
+
+Animate the numerical values directly.
+
+Examples:
+
+- Likes.
+- Comments.
+- Shares.
+- Views.
+- Followers.
+- Community members.
+- Wallet balance.
+- Poll votes.
+- Live viewers.
+
+Use:
+
+- Smooth numerical interpolation.
+- Rolling digits where appropriate.
+- Tabular number alignment.
+- Ease-out motion.
+- Subtle digit transitions.
+- Compact number formatting.
+
+Suggested duration: 350–800 milliseconds.
+
+Do not animate numbers unnecessarily on every screen recomposition.
+
+Do not introduce additional backgrounds, icons or containers simply because they appeared in an animation reference.
+
+The motion should be copied, not the skin.
+
+Apply this principle to all five previously uploaded animation references.
+
+---
+
+## 4. FAMEGRAM LIQUID GLASS DESIGN SYSTEM
+
+Use the newly attached glassmorphism image as the primary material reference.
+
+Study its:
+
+- Frosted translucent surface.
+- Soft internal reflections.
+- Rounded corners.
+- Thin reflective edges.
+- Layered glass depth.
+- Smooth highlights.
+- Subtle shadows.
+- Blurred background appearance.
+
+Recreate the material through reusable native UI components.
+
+Do not use the reference image as a stretched application background.
+
+The design should feel like premium iOS-inspired glass, not ordinary opaque gray cards.
+
+### Glass material types
+
+Create reusable variants:
+
+1. Navigation Glass.
+2. Floating Action Glass.
+3. Card Glass.
+4. Modal Glass.
+5. Bottom Sheet Glass.
+6. Messaging Glass.
+7. Premium Glass.
+8. Settings Glass.
+9. Media Overlay Glass.
+
+Use centralized tokens for:
+
+- Transparency.
+- Background tint.
+- Blur radius.
+- Border opacity.
+- Highlight intensity.
+- Shadow depth.
+- Corner radius.
+- Motion duration.
+- Light and dark theme adaptation.
+
+### Visual rules
+
+- Keep text readable.
+- Maintain clear visual hierarchy.
+- Avoid excessive neon colors.
+- Avoid excessive gradients.
+- Avoid heavy outlines.
+- Use restrained metallic highlights.
+- Preserve FameGram's brand identity.
+- Use gold only for appropriate premium or achievement elements.
+- Use consistent accent colors.
+
+Apply the glass design language throughout the application, but use expensive live backdrop blur selectively.
+
+Do not apply separate real-time blur shaders to every scrolling list item.
+
+---
+
+## 5. LIQUID GLASS BOTTOM NAVIGATION 3.0
+
+Do not remove or replace existing navigation destinations.
+
+Preserve the existing bottom navigation structure and center Plus button.
+
+Upgrade the navigation material to resemble the attached glass reference.
+
+### Appearance
+
+Implement:
+
+- Floating pill-shaped container.
+- Translucent frosted background.
+- Soft background blur where supported.
+- Thin reflective border.
+- Adaptive light and dark tint.
+- Subtle glass depth.
+- Clean icons.
+- Consistent spacing.
+- Floating active-tab indicator.
+
+The selected tab should feel like a small glass lens moving across the navigation bar.
+
+Avoid oversized solid cyan selection blocks.
+
+### Navigation motion
+
+When switching between destinations:
+
+- Animate the selected indicator toward the new tab.
+- Apply a smooth spring movement.
+- Use subtle compression and expansion.
+- Animate icon selection.
+- Preserve existing scroll positions.
+- Maintain immediate touch responsiveness.
+
+Suggested duration: 250–400 milliseconds.
+
+Use smooth, cinematic easing to create a slow-motion visual feeling without making navigation actually slow.
+
+Do not delay navigation until the animation completes.
+
+Support rapid tab switching without overlapping transitions.
+
+---
+
+## 6. GLASS PLUS BUTTON CREATION MENU
+
+Redesign the menu that opens when the center Plus button is pressed.
+
+Preserve all seven existing options:
+
+1. New Post.
+2. Video Post.
+3. Create Reel.
+4. 24-Hour Story.
+5. Go Live.
+6. Community.
+7. Schedule Post.
+
+### Design
+
+Use a floating frosted-glass menu or glass bottom sheet.
+
+Include:
+
+- Rounded glass container.
+- Soft reflective border.
+- Consistent icons.
+- Clear feature names.
+- Optional short descriptions.
+- Appropriate spacing.
+- Adaptive background dimming.
+
+### Opening animation
+
+- Plus button responds immediately.
+- Button rotates or morphs subtly.
+- Glass menu expands upward.
+- Menu items appear with a restrained stagger.
+- Background receives a subtle dim or blur effect.
+
+Suggested duration: 250–400 milliseconds.
+
+Keep the entire menu accessible immediately.
+
+Do not force users to wait for each item animation.
+
+### Closing behavior
+
+Support:
+
+- Outside tap.
+- Back navigation.
+- Drag dismissal where appropriate.
+- Selecting a menu option.
+
+Every existing option must remain functional.
+
+Do not add decorative nonfunctional buttons.
+
+---
+
+## 7. FEED AND REELS EXPERIENCE CORRECTIONS
+
+Preserve the cinematic feed layout.
+
+Remove unnecessary duplicated UI.
+
+### Feed
+
+- Keep clean photographic cards.
+- Keep creator identity overlays.
+- Keep existing engagement buttons.
+- Keep one authoritative set of engagement counters.
+- Improve caption readability.
+- Remove the incorrect orange engagement capsule.
+- Reduce oversized empty spacing.
+- Preserve media playback.
+- Improve image loading.
+
+### Reels
+
+Implement a smooth transition into the existing Reels destination.
+
+Use:
+
+- Media expansion where appropriate.
+- Subtle fade or slide.
+- Immersive portrait media presentation.
+- Minimal glass overlay controls.
+- Clean creator identity.
+- Readable captions.
+- Animated existing engagement counters.
+
+Suggested screen transition: 200–350 milliseconds.
+
+Ensure only the appropriate visible reel plays.
+
+Pause previous videos when swiping away.
+
+Preload only a small bounded number of adjacent media items.
+
+Do not load the entire reels library into memory.
+
+Preserve the current reel functionality and gameplay.
+
+Do not invent additional reels features based on incomplete requirements.
+
+---
+
+## 8. SUPER COMMUNITY 4.0 — PREMIUM COMMUNITY REDESIGN
+
+The current community interface remains too basic.
+
+The screenshots show oversized cards, repeated cover images, inconsistent colors, crowded controls and excessive vertical spacing.
+
+Redesign the community experience into a premium social destination.
+
+Preserve all existing Community 2.0 and 3.0 functionality.
+
+### Community discovery
+
+Create a visually attractive discovery screen containing:
+
+- Featured communities.
+- Trending communities.
+- Fastest-growing communities.
+- Recommended communities.
+- Joined communities.
+- Communities created by the player.
+- Community categories.
+- Search.
+- Community Hub.
+- Leaderboard access.
+
+Use a mixture of compact cards, horizontal featured sections and clean vertical lists.
+
+Use relevant and varied community cover images.
+
+Do not repeatedly assign the same generic image to unrelated communities.
+
+### Community cards
+
+Display:
+
+- Community avatar.
+- Community name.
+- Category.
+- Member count.
+- Recent growth.
+- Activity indicator.
+- Join or Manage action.
+- Relevant ranking or tier information.
+
+Use subtle glass surfaces.
+
+Avoid oversized buttons and unnecessary card height.
+
+### Community detail page
+
+Create:
+
+- Cinematic community cover.
+- Circular community avatar.
+- Community identity.
+- Membership status.
+- Compact statistics.
+- One clear primary action.
+- Organized secondary actions.
+- Clean navigation tabs.
+
+Remove duplicate Promote buttons where unnecessary.
+
+Move management actions into an organized glass menu.
+
+Ensure controls do not become inaccessible due to horizontal clipping.
+
+### Community navigation
+
+Preserve existing sections and provide organized access to:
+
+- Overview.
+- Feed.
+- Chat.
+- Polls.
+- Events.
+- Channels.
+- Members.
+- Leaderboard.
+- Insights.
+- Management.
+
+Do not place every section on the same screen simultaneously.
+
+### Community health dashboard
+
+Replace the oversized existing health panel with a compact professional analytics card.
+
+Display:
+
+- Total members.
+- Active simulated members.
+- Online simulated members.
+- Health score.
+- Loyalty score.
+- Growth trend.
+
+Do not repeat the same health score multiple times unnecessarily.
+
+Use expandable detailed insights.
+
+---
+
+## 9. COMMUNITY FUNCTIONAL BUG FIXES
+
+The previous screenshots show approximately 1.21 million members, 529.6K active simulated members and 109.1K online simulated members, but the Chat tab displays zero.
+
+Investigate whether Chat (0) represents:
+
+- Zero messages.
+- Zero unread messages.
+- A broken chat listener.
+- Missing simulation events.
+- An incorrect database query.
+- Incorrect community identifiers.
+- A disconnected chat engine.
+
+Do not assume the meaning without inspecting the source code.
+
+### Required fixes
+
+Ensure that eligible active simulated communities produce:
+
+- Likes.
+- Comments.
+- Replies.
+- Reactions.
+- Chat messages.
+- Poll participation.
+- Member-created discussions.
+- Event participation.
+
+Preserve audience simulation balancing.
+
+Do not generate arbitrary numbers in the UI.
+
+### Natural simulated conversations
+
+Improve existing simulated comments.
+
+Avoid:
+
+- Repeating the complete post title.
+- Repetitive generic responses.
+- Unnatural mentions.
+- Identical sentence structures.
+- Excessive repetitive community-name references.
+
+Generate contextual discussions with:
+
+- Questions.
+- Replies.
+- Opinions.
+- Helpful suggestions.
+- Relevant jokes.
+- Follow-up discussions.
+- Member-to-member interactions.
+
+Use bounded local templates and existing AI capabilities where appropriate.
+
+Do not create expensive AI requests for every simulated member.
+
+Clearly identify simulated participants.
+
+### Synchronization
+
+Ensure community membership and engagement statistics are consistent across:
+
+- Community discovery.
+- Community detail.
+- Creator dashboard.
+- Promotion analytics.
+- Leaderboards.
+- Community chat.
+
+Use one authoritative state source.
+
+Do not assume that small differences between screenshots necessarily indicate a bug, because membership may have changed between captures.
+
+---
+
+## 10. ADVANCED MESSAGING EXPERIENCE
+
+Upgrade the existing Messages section into a professional, interactive social messaging experience.
+
+Preserve all existing conversations and messaging functionality.
+
+### Messages home screen
+
+Include:
+
+- Search.
+- Recent conversations.
+- Unread indicators.
+- Pinned conversations.
+- Relevant online indicators.
+- Creator conversations.
+- Community conversations.
+- Existing message requests.
+
+Use compact glass conversation cards.
+
+### Conversation interface
+
+Implement:
+
+- Clean glass message bubbles.
+- Circular avatars.
+- Message timestamps.
+- Replies.
+- Reactions.
+- Typing indicators.
+- Message delivery states where supported.
+- Media attachments where supported.
+- Voice-message interface where supported.
+
+Do not display unsupported functionality as if it works.
+
+### Additional messaging features
+
+Add where compatible:
+
+1. Swipe-to-reply.
+2. Long-press reaction picker.
+3. Animated emoji reactions.
+4. Pinned messages.
+5. Conversation themes.
+6. Shared-media gallery.
+7. Message search.
+8. Creator collaboration cards.
+9. Community invitation cards.
+10. Interactive poll cards.
+11. Creator milestone sharing.
+12. Live-stream invitation cards.
+
+### Motion
+
+Use:
+
+- Message entrance: 150–250 ms.
+- Reaction animation: 200–400 ms.
+- Conversation transition: 200–350 ms.
+- Typing indicator: approximately 900 ms per cycle.
+- Glass action sheet: 250–350 ms.
+
+Use subtle motion.
+
+Do not turn every message into an elaborate animation.
+
+Simulated typing and online indicators must correspond to the simulation state.
+
+Do not falsely indicate that real users are typing.
+
+---
+
+## 11. PROFILE PAGE CLEANUP
+
+The public profile should look like a professional social media profile, not a creator-management dashboard.
+
+Remove creator milestone and management features from the public profile page.
+
+Move existing items such as:
+
+- Monkey Flex.
+- 10K Flex.
+- 100K Flex.
+- 1 Million Flex.
+- 10 Million Flex.
+- 1 Billion Flex.
+
+Move these to the existing Creator Center or Creator Dashboard.
+
+Preserve all underlying milestone progress and unlocked achievements.
+
+Do not delete achievement records.
+
+### Public profile should contain
+
+- Cover image.
+- Circular profile picture.
+- Equipped profile frame.
+- Creator name.
+- Username.
+- Biography.
+- Verification badge where approved.
+- Community link.
+- Followers.
+- Following.
+- Posts.
+- Follow or Edit Profile action.
+- Message action.
+- Existing media gallery.
+- Relevant public social information.
+
+### Creator Center should contain
+
+- Flex milestones.
+- Creator achievements.
+- Creator analytics.
+- Audience insights.
+- Revenue information.
+- Sponsorship management.
+- Creator missions.
+- Growth goals.
+- Creator tools.
+- Live analytics.
+- Community management shortcuts.
+- Other private creator-management features.
+
+Future creator-management features should be placed in the Creator Center by default, not directly on the public profile.
+
+---
+
+## 12. PROFILE FRAME PERMISSION ERROR — CRITICAL FIX
+
+The Profile Frame Studio screenshot displays:
+
+PERMISSION_DENIED: Missing or insufficient permissions.
+
+The Max plan shows all twelve frames unlocked, but equipping a frame appears to fail.
+
+Investigate the exact failing operation.
+
+Inspect:
+
+- Firebase Authentication state.
+- Current authenticated UID.
+- Profile document path.
+- Firestore security rules.
+- Existing subscription entitlement source.
+- Equipped frame field.
+- Profile update permissions.
+- Backend validation.
+- Document ownership.
+- Local state synchronization.
+- Missing required fields.
+
+Fix the actual permission problem.
+
+Do not solve this by allowing unrestricted database writes.
+
+Never use globally permissive production Firestore rules.
+
+Ensure users can update only their own authorized cosmetic preferences.
+
+Validate frame eligibility using trusted subscription entitlement data.
+
+Ensure frame selection persists after restart.
+
+Display a friendly error and retry option if an operation fails.
+
+Do not display an Equipped state before the authoritative update succeeds.
+
+---
+
+## 13. PREMIUM ANIMATED PROFILE FRAMES 2.0
+
+The existing profile frames appear too basic and may not animate correctly.
+
+Create a genuinely attractive animated cosmetic collection.
+
+Every profile photograph must remain perfectly circular.
+
+The profile photograph must not rotate or distort.
+
+Animate the surrounding cosmetic elements.
+
+### Preserve existing entitlement rules
+
+FREE:
+
+- Standard circular avatar.
+- Preview locked frames.
+- Cannot equip premium animated frames.
+
+PRO:
+
+- Exactly three animated frames.
+
+MAX:
+
+- All twelve animated frames.
+
+Preserve existing frame identifiers and previously equipped cosmetics where possible.
+
+Upgrade existing visual assets and migrate them safely rather than deleting player preferences.
+
+### Proposed upgraded collection
+
+#### PRO 01 — Aurora Flow
+
+- Smooth multicolor aurora ring.
+- Traveling reflective light.
+- Soft breathing glow.
+- Cycle: 5–7 seconds.
+
+#### PRO 02 — Curious Cat
+
+- Small animated cat peeks above the circular avatar.
+- Gentle ear movement.
+- Occasional blink.
+- Subtle paw interaction.
+- Cycle: 6–10 seconds.
+
+#### PRO 03 — Playful Puppy
+
+- Small puppy rests its paws on the frame.
+- Gentle tail movement.
+- Occasional head tilt.
+- Cycle: 6–10 seconds.
+
+#### MAX 04 — Royal Majesty
+
+- Metallic gold frame.
+- Small crown.
+- Traveling reflections.
+- Cycle: 5–7 seconds.
+
+#### MAX 05 — Dragon Guardian
+
+- Miniature dragon curves around the frame.
+- Gentle wing or tail movement.
+- Subtle ember particles.
+- Cycle: 7–10 seconds.
+
+#### MAX 06 — Panda Hug
+
+- Small panda hugs the lower edge of the avatar.
+- Occasional blinking and paw movement.
+- Cycle: 6–10 seconds.
+
+#### MAX 07 — Butterfly Aura
+
+- Small butterflies orbit the outer frame.
+- Restrained wing movement.
+- Soft particles.
+- Cycle: 6–8 seconds.
+
+#### MAX 08 — Mystic Fox
+
+- Small fox rests around the frame.
+- Gentle tail motion.
+- Subtle magical highlights.
+- Cycle: 7–10 seconds.
+
+#### MAX 09 — Space Explorer
+
+- Small astronaut floats around the avatar.
+- Gentle orbital movement.
+- Restrained stars.
+- Cycle: 8–12 seconds.
+
+#### MAX 10 — Phoenix Wings
+
+- Small stylized wings appear around the frame.
+- Controlled fire-like motion.
+- Soft golden reflections.
+- Cycle: 6–9 seconds.
+
+#### MAX 11 — Ocean Spirit
+
+- Small aquatic-inspired cosmetic.
+- Fluid water motion.
+- Occasional bubbles.
+- Cycle: 5–8 seconds.
+
+#### MAX 12 — Infinity Crown
+
+- Signature FameGram premium cosmetic.
+- Elegant crown.
+- Metallic gold and violet reflections.
+- Occasional celestial highlights.
+- Cycle: 6–9 seconds.
+
+The proposed collection is a visual upgrade direction. Preserve legacy cosmetics through compatible identifiers or a documented migration.
+
+Do not silently revoke previously purchased cosmetic access.
+
+### Animation quality
+
+Every frame should have distinctive motion.
+
+Do not implement twelve identical rotating gradient rings with different colors.
+
+Use original or properly licensed assets.
+
+Use native drawing, optimized vector animations, sprite animation, Lottie or Rive where appropriate.
+
+Avoid adding multiple animation libraries unnecessarily.
+
+### Performance
+
+- Full animation on the main profile and selected preview.
+- Simplified animation for small avatars.
+- Static thumbnails in dense lists.
+- Pause off-screen animations.
+- Respect reduced-motion settings.
+- Load detailed assets only when required.
+
+Make premium cosmetics desirable through quality and transparent previews, not intrusive purchase prompts.
+
+---
+
+## 14. PROFILE FRAME STUDIO REDESIGN
+
+Create a premium cosmetic selection experience.
+
+Display:
+
+- Large live avatar preview.
+- Current equipped frame.
+- Frame name.
+- Animation preview.
+- Pro collection.
+- Max collection.
+- Locked or unlocked state.
+- Equip action.
+- Remove action.
+- Restore Default action.
+
+Use glass cards and restrained premium highlights.
+
+Only the selected frame needs to run its full animation.
+
+Do not run twelve complex animations simultaneously.
+
+Show actual purchase or entitlement status.
+
+Ensure the preview and equipped frame remain synchronized.
+
+---
+
+## 15. SANDBOX SYSTEM COMPLETE REWORK
+
+The current Sandbox behavior and Follower Generator placement must be corrected.
+
+Sandbox should be an optional premium simulation mode.
+
+Proposed Sandbox subscription price: ₹99 per month.
+
+Preserve existing billing architecture.
+
+Do not change unrelated subscription prices.
+
+### Unlimited coins
+
+When Sandbox access is active:
+
+- Provide unlimited simulated in-game coins.
+- Allow coins to be used for eligible post boosts.
+- Allow eligible reel promotions.
+- Allow eligible story promotions.
+- Allow eligible community promotions.
+- Allow other supported coin-based gameplay actions.
+
+Represent unlimited coins using an entitlement or gameplay mode flag.
+
+Do not store Infinity as an ordinary database number.
+
+Do not repeatedly add enormous coin balances.
+
+Preserve the player's original normal-mode wallet.
+
+When Sandbox expires or is disabled, restore normal wallet behavior without corrupting the original balance.
+
+Unlimited coins must not bypass real-money billing or unlock unrelated paid subscriptions.
+
+### Followers
+
+Activating Sandbox must NOT automatically grant unlimited followers.
+
+Followers should be generated only when the player explicitly uses the Follower Generator.
+
+---
+
+## 16. MOVE FOLLOWER GENERATOR INTO SANDBOX
+
+Remove the standalone Follower Generator entry from the main Settings page.
+
+Move it into:
+
+Settings → Sandbox → Follower Generator.
+
+Preserve existing generated follower data.
+
+The generator should be available only when the player has valid Sandbox access.
+
+Use the player's applicable Basic, Pro or Max tier to determine limits.
+
+---
+
+## 17. SANDBOX BASIC, PRO AND MAX LIMITS
+
+Implement the following exact gameplay quotas.
+
+### BASIC
+
+- Maximum followers per generation: 20,000.
+- Maximum generations per day: 5.
+- Maximum total generated followers per day: 100,000.
+- Attempts reset at the next daily reset.
+
+### PRO
+
+- Maximum followers per generation: 60,000.
+- Maximum generations per day: 10.
+- Maximum total generated followers per day: 600,000.
+- Attempts reset at the next daily reset.
+
+### MAX
+
+- No gameplay limit on followers per generation.
+- Unlimited generation attempts.
+- No daily gameplay quota.
+
+Apply safe technical numeric limits to prevent overflow and database corruption.
+
+Do not use Infinity as a follower count.
+
+### Pricing and entitlement assumptions
+
+The requested ₹99 monthly Sandbox access is treated as a separate access entitlement.
+
+Basic, Pro and Max determine the Follower Generator quota using the player's existing tier.
+
+Do not create three additional paid products or change existing subscription prices without approval.
+
+If the current billing architecture requires a different mapping, report it before introducing conflicting products.
+
+### Daily reset
+
+Use a consistent authoritative reset schedule.
+
+Suggested default: midnight in the player's configured game/account timezone.
+
+Display the next reset time.
+
+Do not allow device-clock manipulation to reset attempts.
+
+Do not reset attempts simply because the application restarts.
+
+Do not allow plan switching to repeatedly replenish consumed attempts.
+
+Preserve usage history during upgrades and downgrades.
+
+---
+
+## 18. SANDBOX CONTROL CENTER UI
+
+Create a dedicated glass-themed Sandbox screen.
+
+Display:
+
+- Sandbox access status.
+- Current tier.
+- Subscription status.
+- Unlimited coin indicator.
+- Follower Generator.
+- Daily attempts remaining.
+- Maximum followers per use.
+- Next reset time.
+- Generation history.
+- Redeem code access.
+- Existing subscription management actions.
+
+### Follower Generator interface
+
+Include:
+
+- Current follower count.
+- Numeric input.
+- Quick amount selection.
+- Remaining attempt indicators.
+- Generate Followers button.
+- Confirmation for unusually large requests.
+- Success or failure feedback.
+
+Use animated existing number counters.
+
+### Validation
+
+Reject:
+
+- Empty input.
+- Negative values.
+- Zero.
+- Decimal follower counts.
+- Invalid text.
+- Values exceeding the applicable tier limit.
+- Requests exceeding safe numeric limits.
+- Requests with no attempts remaining.
+- Unauthorized requests.
+
+Deduct an attempt only when a valid generation operation succeeds.
+
+Prevent duplicate requests caused by repeated button taps.
+
+Use atomic or transactional updates.
+
+Ensure generated followers integrate correctly with existing simulated audience behavior.
+
+Clearly distinguish Sandbox-generated progression from standard competitive progression where necessary to preserve fair leaderboards.
+
+Do not silently reset existing player statistics.
+
+---
+
+## 19. SANDBOX LOCKED ACCESS EXPERIENCE
+
+The main Settings screen should display only a clean Sandbox entry.
+
+When tapped:
+
+### If access is active
+
+Open the Sandbox Control Center.
+
+### If access is inactive
+
+Display a professional glass access modal containing:
+
+- Sandbox benefits.
+- ₹99 monthly price.
+- Buy or Subscribe action.
+- Redeem Code action.
+- Restore Purchases where supported.
+- Close action.
+
+Do not expose working Sandbox controls to unauthorized users.
+
+### Redeem code
+
+Create a secure code-entry interface.
+
+Validate:
+
+- Code existence.
+- Expiration.
+- Usage limits.
+- Account eligibility.
+- Previous redemption.
+- Associated entitlement duration.
+
+Use trusted backend validation.
+
+Do not store redeem-code secrets in client-side source code.
+
+Do not allow arbitrary local entitlement changes.
+
+Show understandable errors for invalid or expired codes.
+
+---
+
+## 20. SETTINGS COMPLETE REORGANIZATION
+
+The current Settings page should not display every configuration control simultaneously.
+
+Create a clean categorized settings interface.
+
+Each category should initially appear as a compact row with:
+
+- Icon.
+- Title.
+- Optional subtitle.
+- Chevron.
+
+Open a dedicated subpage or expandable section when selected.
+
+### Required categories
+
+1. Account.
+2. Verification Center.
+3. App Appearance.
+4. Graphics & Motion.
+5. Sandbox.
+6. Live & Story Settings.
+7. Notifications.
+8. Privacy & Security.
+9. Subscription Management.
+10. Help & Support.
+11. About FameGram.
+
+Preserve existing settings that remain relevant.
+
+Do not delete user preferences.
+
+### App Appearance
+
+Move existing theme options inside this destination.
+
+Include:
+
+- Light.
+- Dark.
+- System.
+- Existing supported themes.
+- Glass appearance controls where appropriate.
+
+### Graphics & Motion
+
+Move graphics and animation controls inside this destination.
+
+Include:
+
+- Battery Saver.
+- Balanced.
+- Ultra.
+- Reduced Motion.
+- Glass blur.
+- Profile animation preferences.
+- Celebration effects.
+- Haptic feedback.
+
+### Live & Story Settings
+
+Move existing live and story creator settings into this destination.
+
+Preserve supported options.
+
+Do not expose unsupported camera or microphone controls in purely simulated gameplay.
+
+---
+
+## 21. DEVELOPER TIME CONTROLS — ADMIN ONLY
+
+Developer Time Controls must not be available to ordinary players.
+
+Only authorized administrators or the game owner should have access.
+
+Use trusted role-based authorization.
+
+Suggested roles:
+
+- Player.
+- Moderator.
+- Administrator.
+- Owner.
+
+Restrict Developer Time Controls to explicitly authorized Administrator or Owner roles.
+
+### Requirements
+
+- Hide the settings entry from unauthorized users.
+- Protect the navigation route.
+- Protect underlying API calls.
+- Protect database writes.
+- Validate authorization on the trusted backend where applicable.
+- Prevent client-side role manipulation.
+- Prevent direct unauthorized access through deep links.
+- Record important administrative actions.
+
+Do not rely solely on hiding the button.
+
+Do not hardcode owner passwords or secret access codes into the application.
+
+Preserve existing legitimate developer access.
+
+---
+
+## 22. BLUE TICK VERIFICATION APPLICATION SYSTEM
+
+Verification must no longer be automatically granted solely because a player reaches a follower milestone.
+
+Create a professional Verification Center.
+
+### Verification flow
+
+1. Player opens Verification Center.
+2. Application displays eligibility criteria.
+3. Player checks eligibility.
+4. Eligible player submits an application.
+5. Application enters Pending status.
+6. Trusted review or existing simulation review processes the application.
+7. Application becomes Approved or Rejected.
+8. Approved player receives the blue verification badge.
+
+Do not automatically grant the badge before an approved application exists.
+
+### Proposed eligibility criteria
+
+Use configurable requirements based on:
+
+- Minimum follower threshold.
+- Account age.
+- Profile completeness.
+- Recent creator activity.
+- Account standing.
+- Creator reputation.
+- Existing gameplay achievements where relevant.
+
+Do not invent permanent numerical eligibility thresholds without reviewing existing game balance.
+
+### Application states
+
+Support:
+
+- Not Eligible.
+- Eligible.
+- Not Applied.
+- Pending Review.
+- Approved.
+- Rejected.
+- Revoked.
+
+Display reasons and retry eligibility where appropriate.
+
+Prevent duplicate pending applications.
+
+Protect verification status against unauthorized client changes.
+
+Preserve legitimate existing verification records unless a migration is explicitly approved.
+
+Verification must represent an in-game achievement or approval, not actual external social media verification.
+
+---
+
+## 23. LIVE INTERFACE SIMPLIFICATION
+
+Preserve the previously approved live redesign.
+
+Ensure the main live screen remains simple.
+
+Display only essential controls:
+
+- Live status.
+- Creator identity.
+- Viewer count.
+- Stream duration.
+- Chat.
+- Reactions.
+- End Live.
+- More controls.
+
+Move advanced functionality into a glass bottom sheet.
+
+Ensure simulated viewers:
+
+- Join.
+- Leave.
+- React.
+- Comment.
+- Participate in supported interactions.
+
+Do not generate fake real-world audience activity.
+
+Preserve post-live analytics and existing revenue rules.
+
+Remove unnecessary visual clutter.
+
+---
+
+## 24. APPLICATION PERFORMANCE — CRITICAL PRIORITY
+
+The application has reportedly become slower as more features have been added.
+
+Do not continue adding decorative effects without addressing performance.
+
+Conduct a proper performance investigation.
+
+### Measure where possible
+
+- Cold startup time.
+- Warm startup time.
+- Time to first interactive screen.
+- Feed scrolling performance.
+- Community opening time.
+- Profile opening time.
+- Messages opening time.
+- Reels transition time.
+- Frame rendering time.
+- Memory usage.
+- CPU usage.
+- GPU workload.
+- Firebase read and write volume.
+- Network request frequency.
+
+Record the baseline before optimization.
+
+Do not claim performance improvements without measurement.
+
+---
+
+## 25. STARTUP OPTIMIZATION
+
+The application must not load every feature during startup.
+
+Load only essential startup information:
+
+- Authentication state.
+- Required player profile.
+- Essential gameplay state.
+- Initial navigation destination.
+- Required theme preferences.
+
+Defer:
+
+- Detailed community analytics.
+- Complete leaderboard history.
+- All profile frame assets.
+- All messages.
+- Full reels library.
+- Detailed creator insights.
+- Optional cosmetic assets.
+- Nonessential simulation history.
+
+Use lazy initialization.
+
+Load features when their screens are opened.
+
+Avoid blocking the first interactive screen on unrelated Firebase requests.
+
+Use cached state where safe.
+
+Do not introduce artificial loading delays.
+
+---
+
+## 26. GLASS PERFORMANCE OPTIMIZATION
+
+Real-time glass effects can be expensive.
+
+Implement adaptive glass rendering.
+
+### Battery Saver
+
+- Static translucent surfaces.
+- No expensive live backdrop blur.
+- Minimal reflections.
+- Static cosmetic previews.
+- Reduced particles.
+
+### Balanced
+
+- Optimized glass surfaces.
+- Limited backdrop blur.
+- Smooth navigation transitions.
+- Selected premium frame animations.
+- Normal microinteractions.
+
+### Ultra
+
+- Enhanced supported glass rendering.
+- Higher-quality reflections.
+- More detailed selected cosmetic animations.
+- Supported additional particles.
+
+Ultra must not cause uncontrolled resource usage.
+
+Use static or cached glass backgrounds in scrolling lists.
+
+Use genuine backdrop blur only on suitable supported surfaces.
+
+Avoid nested blur effects.
+
+Avoid blurring text and icons.
+
+Provide device-compatible fallbacks.
+
+---
+
+## 27. ANIMATION PERFORMANCE OPTIMIZATION
+
+Do not continuously run every animation.
+
+Use lifecycle-aware animation scheduling.
+
+Pause animations when:
+
+- Screen is not visible.
+- Application is backgrounded.
+- Avatar is off-screen.
+- List item is outside the visible viewport.
+- Battery Saver is active.
+- Reduced Motion is enabled.
+
+Avoid:
+
+- Multiple simultaneous infinite animations.
+- Excessive particles.
+- Full-screen blur during every transition.
+- Repeated unnecessary recomposition.
+- Unbounded animation queues.
+- Replaying entire MP4 files for simple effects.
+
+Use native animations for:
+
+- Counters.
+- Button states.
+- Navigation.
+- Loading indicators.
+- Poll bars.
+- Basic profile rings.
+
+Use optimized complex animation assets only where necessary.
+
+Keep gameplay state independent from animation callbacks.
+
+---
+
+## 28. FIREBASE AND SIMULATION OPTIMIZATION
+
+Do not create one database record or background task for every simulated follower.
+
+Support large simulated communities and Sandbox-generated follower counts using aggregated audience models.
+
+Use:
+
+- Aggregated audience cohorts.
+- Bounded visible simulated messages.
+- Batched updates.
+- Pagination.
+- Efficient queries.
+- Appropriate indexes.
+- Lifecycle-aware listeners.
+- Local caching.
+- Idempotent transactions.
+
+Prevent:
+
+- Duplicate Firebase listeners.
+- Repeated unnecessary document reads.
+- Writes on every animation frame.
+- Unlimited chat generation.
+- Excessive AI requests.
+- Unbounded simulation history.
+- Main-thread simulation processing.
+
+For very large follower counts, simulation workload should remain bounded rather than scaling linearly with the population.
+
+Use safe numeric representations.
+
+Test large-number calculations.
+
+---
+
+## 29. LIBRARY AND DEPENDENCY AUDIT
+
+Inspect existing dependencies.
+
+Identify:
+
+- Duplicate animation libraries.
+- Unused libraries.
+- Conflicting versions.
+- Excessive asset sizes.
+- Unnecessary SDK initialization.
+- Deprecated APIs.
+- Missing dependencies.
+- Build compatibility problems.
+
+Do not blindly update all libraries.
+
+Do not add new dependencies when native functionality is sufficient.
+
+Remove unused dependencies only after confirming they are not required.
+
+Run a build after dependency changes.
+
+If Kotlin and Jetpack Compose are used, inspect:
+
+- Recomposition behavior.
+- State stability.
+- Lazy list keys.
+- Lifecycle-aware collection.
+- Image caching.
+- Coroutine dispatchers.
+- Graphics layers.
+- Animation lifecycle.
+- Navigation state.
+
+Use equivalent optimizations for the existing framework if different.
+
+---
+
+## 30. ERROR HANDLING AND VALIDATION
+
+Audit every existing major feature.
+
+Fix confirmed errors in:
+
+- Authentication.
+- Profile editing.
+- Profile frame selection.
+- Community creation.
+- Community chat.
+- Community promotions.
+- Community polls.
+- Leaderboards.
+- Messages.
+- Live streaming.
+- Wallet.
+- Sandbox.
+- Follower Generator.
+- Redeem codes.
+- Subscription validation.
+- Verification applications.
+- Administrative controls.
+- Settings.
+- Navigation.
+
+Handle:
+
+- Missing permissions.
+- Network failure.
+- Offline state.
+- Invalid input.
+- Duplicate taps.
+- Missing records.
+- Expired subscriptions.
+- Invalid entitlement states.
+- Failed transactions.
+- Missing media.
+- Application restart.
+- Interrupted operations.
+
+Use professional user-facing error messages.
+
+Do not expose raw Firebase errors unnecessarily.
+
+Retain diagnostic information for development.
+
+Do not silently ignore important failures.
+
+---
+
+## 31. ACCESSIBILITY AND RESPONSIVENESS
+
+Support:
+
+- Light and dark themes.
+- Text scaling.
+- Reduced motion.
+- Accessible touch targets.
+- Screen readers.
+- Sufficient text contrast.
+- Different supported screen sizes.
+- System navigation insets.
+- Keyboard insets.
+
+Ensure glass backgrounds remain readable.
+
+Do not rely exclusively on color for important states.
+
+Avoid rapid flashing.
+
+Avoid unnecessary motion.
+
+Maintain immediate input response even when transitions are running.
+
+---
+
+## 32. IMPLEMENTATION ORDER
+
+Execute in controlled phases.
+
+### PHASE 0 — Audit and backup
+
+Inspect source code, screenshots, reference assets, existing tests and performance baseline.
+
+### PHASE 1 — Critical bug fixes
+
+Fix profile frame permission errors, incorrect feed animation overlays and confirmed community functionality problems.
+
+### PHASE 2 — Performance stabilization
+
+Optimize startup, simulation, Firebase usage, image loading and existing animations.
+
+### PHASE 3 — Liquid Glass design system
+
+Implement reusable glass materials, navigation and creation menu.
+
+### PHASE 4 — Community and messaging redesign
+
+Improve community discovery, community detail, chat functionality and messaging experience.
+
+### PHASE 5 — Profile and Creator Center
+
+Move Flex milestones and creator-management features into the Creator Center.
+
+### PHASE 6 — Premium profile animations
+
+Repair frame equipment and implement the upgraded cosmetic collection.
+
+### PHASE 7 — Sandbox system
+
+Implement unlimited simulated coins, access validation, follower generation quotas and redeem-code access.
+
+### PHASE 8 — Settings and security
+
+Reorganize settings, restrict Developer Time Controls and implement verification applications.
+
+### PHASE 9 — Live and Reels refinement
+
+Improve existing transitions, media handling and live interface simplicity.
+
+### PHASE 10 — Final optimization and regression testing
+
+Run available tests, measure performance and resolve critical regressions.
+
+Build and validate each major phase.
+
+Do not continue adding features to a broken build.
+
+---
+
+## 33. REQUIRED ACCEPTANCE TESTS
+
+### Feed and animations
+
+1. Incorrect orange engagement capsule is removed.
+2. Duplicate engagement statistics are removed.
+3. Existing engagement counters animate smoothly.
+4. Counter animations display authoritative values.
+5. Unintended application-generated reference overlays are removed.
+6. Original user media remains intact.
+
+### Liquid Glass
+
+7. Existing navigation destinations remain available.
+8. Navigation uses adaptive glass rendering.
+9. Tab switching responds immediately.
+10. All seven creation options remain functional.
+11. Creation menu uses the new glass material.
+12. Glass fallback works on unsupported devices.
+
+### Communities and messaging
+
+13. Active simulated communities generate appropriate engagement.
+14. Community chat functionality is verified.
+15. Simulated comments become more contextual.
+16. Community statistics remain synchronized.
+17. Community discovery is visually improved.
+18. Existing community promotions remain functional.
+19. Polls remain functional.
+20. Existing leaderboards remain functional.
+21. Existing messages are preserved.
+22. Supported message reactions and replies work.
+
+### Profile and Creator Center
+
+23. Public profile remains clean.
+24. Flex milestones move into Creator Center.
+25. Existing milestone progress remains intact.
+26. Creator-management features are organized correctly.
+27. Profile pictures remain circular.
+
+### Premium frames
+
+28. Profile frame permission error is resolved.
+29. Free users cannot equip premium frames.
+30. Pro users can equip exactly three frames.
+31. Max users can equip all twelve frames.
+32. Frame selection persists after restart.
+33. Animations visibly work when enabled.
+34. Off-screen animations pause.
+35. Unauthorized frame equipment is rejected.
+
+### Sandbox
+
+36. Unauthorized users cannot access Sandbox controls.
+37. Active Sandbox provides unlimited simulated coins.
+38. Normal wallet balance remains preserved.
+39. Sandbox activation does not automatically grant followers.
+40. Standalone Follower Generator is removed from main Settings.
+41. Basic allows at most 20,000 followers per use.
+42. Basic allows five successful generations per day.
+43. Pro allows at most 60,000 followers per use.
+44. Pro allows ten successful generations per day.
+45. Max has no gameplay generation quota.
+46. Daily reset works correctly.
+47. Restarting does not reset consumed attempts.
+48. Failed generation does not consume an attempt.
+49. Duplicate generation requests are prevented.
+50. Invalid numeric inputs are rejected.
+51. Redeem-code validation works securely.
+52. Expired Sandbox access disables its benefits correctly.
+
+### Settings and security
+
+53. Settings are organized into compact destinations.
+54. Theme controls are inside App Appearance.
+55. Motion controls are inside Graphics & Motion.
+56. Sandbox has its own destination.
+57. Live and Story settings are grouped.
+58. Ordinary players cannot see Developer Time Controls.
+59. Ordinary players cannot access developer functionality through direct requests.
+60. Verification requires an application.
+61. Verification cannot be granted through unauthorized client changes.
+62. Application status persists correctly.
+
+### Performance
+
+63. Startup does not eagerly load every feature.
+64. Feed media is loaded efficiently.
+65. Only appropriate visible reels play.
+66. Off-screen animations stop.
+67. Firebase listeners are not duplicated.
+68. Large simulated communities remain responsive.
+69. Large Sandbox follower counts do not cause linear simulation workload growth.
+70. Graphics modes function correctly.
+71. Reduced Motion works.
+72. No critical memory leaks are introduced.
+73. Existing gameplay data remains intact.
+74. Available build and regression tests pass or failures are documented.
+75. Performance results are compared against the measured baseline.
+
+---
+
+## 34. REQUIRED FINAL DEVELOPMENT REPORT
+
+Provide:
+
+- Original build status.
+- Root causes of confirmed bugs.
+- Corrected animation implementations.
+- Profile frame permission fix.
+- Community engagement fixes.
+- Messaging improvements.
+- Liquid Glass components.
+- Creator Center migration.
+- Sandbox entitlement implementation.
+- Basic, Pro and Max quota implementation.
+- Verification workflow.
+- Administrative security changes.
+- Modified files.
+- Newly created files.
+- Database changes.
+- Security-rule changes.
+- Dependency changes.
+- Startup performance comparison.
+- Rendering performance comparison.
+- Memory observations.
+- Tests executed.
+- Tests passed.
+- Tests failed.
+- Remaining limitations.
+- Manual configuration requirements.
+
+For every feature, classify it as:
+
+- Implemented and tested.
+- Implemented but untested.
+- Partially implemented.
+- Blocked.
+- Not implemented.
+
+Do not invent test results.
+
+Do not claim a feature works merely because its interface exists.
+
+---
+
+## 35. FINAL EXECUTION COMMAND
+
+Implement working source-code changes in the existing FameGram project.
+
+Do not respond with only a plan, theory, mockup or pseudocode.
+
+Correct the previous animation implementation mistake.
+
+Use the uploaded animation references for motion behavior, not their visual skins.
+
+Use the newly attached glassmorphism image as the material reference for the professional Liquid Glass redesign.
+
+Make communities attractive and active.
+
+Make messaging interactive and professional.
+
+Move creator achievements and management features away from the public profile.
+
+Repair and improve premium animated profile frames.
+
+Implement the corrected Sandbox system with unlimited simulated coins and tier-based follower generation.
+
+Organize Settings into dedicated destinations.
+
+Restrict administrative features to authorized roles.
+
+Require verification applications.
+
+Improve startup speed and overall responsiveness.
+
+Prioritize performance over unnecessary decorative complexity.
+
+Preserve all existing working gameplay.
+
+If the complete upgrade cannot be safely implemented in one operation, finish the highest-priority phases, preserve a working checkpoint and report exactly what remains.
+
+Do not publish or deploy without explicit approval.
+
+END OF FAMEGRAM 5.5 MASTER IMPLEMENTATION PROMPT.

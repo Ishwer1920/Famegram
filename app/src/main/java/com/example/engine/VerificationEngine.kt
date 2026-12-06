@@ -128,4 +128,79 @@ object VerificationEngine {
             )
         }
     }
+
+    /**
+     * Application-only verification lifecycle states (FameGram 5.5).
+     * Never auto-granted by follower thresholds alone.
+     */
+    enum class VerificationLifecycleState(val displayLabel: String) {
+        NOT_ELIGIBLE("Not Eligible"),
+        ELIGIBLE("Eligible to Apply"),
+        NOT_APPLIED("Not Applied"),
+        PENDING_REVIEW("Pending Review"),
+        APPROVED("Verified"),
+        REJECTED("Rejected"),
+        REVOKED("Revoked")
+    }
+
+    data class VerificationEligibilityConfig(
+        val minFollowers: Long = 1_000L,
+        val requireCompletedProfile: Boolean = true,
+        val minPublishedPosts: Int = 1
+    )
+
+    data class VerificationEligibilityReport(
+        val state: VerificationLifecycleState,
+        val followersMet: Boolean,
+        val profileCompleteMet: Boolean,
+        val activityStandingMet: Boolean,
+        val hasPendingApplication: Boolean,
+        val canSubmitApplication: Boolean,
+        val config: VerificationEligibilityConfig
+    )
+
+    fun evaluateEligibility(
+        followerCount: Long,
+        verifiedBadge: Boolean,
+        displayName: String,
+        bio: String,
+        publishedPostCount: Int,
+        applications: List<com.example.model.VerificationApplication>,
+        config: VerificationEligibilityConfig = VerificationEligibilityConfig()
+    ): VerificationEligibilityReport {
+        val followersMet = followerCount >= config.minFollowers
+        val profileCompleteMet = !config.requireCompletedProfile ||
+            (displayName.trim().length >= 2 && bio.trim().length >= 6)
+        val activityStandingMet = publishedPostCount >= config.minPublishedPosts
+
+        val hasPending = applications.any { it.status.equals("PENDING", ignoreCase = true) }
+        val latestStatus = applications.maxByOrNull { it.appliedAtEpochMs }?.status?.uppercase().orEmpty()
+
+        val state = when {
+            verifiedBadge -> VerificationLifecycleState.APPROVED
+            hasPending -> VerificationLifecycleState.PENDING_REVIEW
+            latestStatus == "REVOKED" -> VerificationLifecycleState.REVOKED
+            latestStatus == "REJECTED" -> VerificationLifecycleState.REJECTED
+            !followersMet || !profileCompleteMet || !activityStandingMet -> VerificationLifecycleState.NOT_ELIGIBLE
+            applications.isEmpty() -> VerificationLifecycleState.ELIGIBLE
+            else -> VerificationLifecycleState.NOT_APPLIED
+        }
+
+        val canSubmit = !verifiedBadge &&
+            !hasPending &&
+            followersMet &&
+            profileCompleteMet &&
+            activityStandingMet
+
+        return VerificationEligibilityReport(
+            state = state,
+            followersMet = followersMet,
+            profileCompleteMet = profileCompleteMet,
+            activityStandingMet = activityStandingMet,
+            hasPendingApplication = hasPending,
+            canSubmitApplication = canSubmit,
+            config = config
+        )
+    }
 }
+

@@ -169,23 +169,8 @@ fun LiquidGlassBottomNavBar(
         else -> 0
     }
 
-    val glassSurfaceColor by animateColorAsState(
-        targetValue = if (isDark) {
-            Color(0xFF171921).copy(alpha = if (runtime.settings.glassBlurEnabled) 0.84f else 0.94f)
-        } else {
-            Color(0xFFFFFFFF).copy(alpha = if (runtime.settings.glassBlurEnabled) 0.88f else 0.96f)
-        },
-        animationSpec = tween(runtime.settings.scaleDurationMs(260)),
-        label = "glass_nav_bg"
-    )
-    val glassBorderColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFFE2E6EE)
-    val glassHighlightBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = if (isDark) 0.12f else 0.72f),
-            Color.Transparent
-        )
-    )
-    val indicatorColor = if (isDark) cs.primary.copy(alpha = 0.22f) else cs.primary.copy(alpha = 0.13f)
+    val glassLensTop = if (isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.92f)
+    val glassLensBottom = if (isDark) cs.primary.copy(alpha = 0.24f) else cs.primary.copy(alpha = 0.14f)
     val activeTint = cs.primary
     val inactiveTint = cs.onSurfaceVariant
 
@@ -197,54 +182,56 @@ fun LiquidGlassBottomNavBar(
             .testTag("flat_editorial_bottom_bar"),
         contentAlignment = Alignment.BottomCenter
     ) {
-        Surface(
-            shape = RoundedCornerShape(MotionTokens.RadiusGlassNav),
-            color = glassSurfaceColor,
-            border = BorderStroke(1.dp, glassBorderColor),
-            shadowElevation = if (isDark) 14.dp else 10.dp,
+        com.example.ui.theme.LiquidGlassSurface(
+            variant = com.example.ui.theme.GlassVariant.NAVIGATION,
+            accentColor = cs.primary,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
         ) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(glassHighlightBrush)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
-                ) {
-                    val slotWidth = maxWidth / 5f
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = slotWidth * selectedIndex,
-                        animationSpec = if (runtime.isReducedMotion) tween(1) else MotionTokens.navIndicatorSpring(),
-                        label = "liquid_glass_indicator_x"
-                    )
+                val slotWidth = maxWidth / 5f
+                val indicatorOffset by animateDpAsState(
+                    targetValue = slotWidth * selectedIndex,
+                    animationSpec = if (runtime.isReducedMotion) tween(1) else MotionTokens.navIndicatorSpring(),
+                    label = "liquid_glass_indicator_x"
+                )
 
-                    // Sliding Liquid Glass Active Pill (never blurs icons)
-                    if (selectedIndex != 2) {
-                        Box(
-                            modifier = Modifier
-                                .offset(x = indicatorOffset)
-                                .width(slotWidth)
-                                .fillMaxHeight()
-                                .padding(horizontal = 4.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(indicatorColor)
-                                .border(
-                                    width = 1.dp,
-                                    color = activeTint.copy(alpha = if (isDark) 0.34f else 0.22f),
-                                    shape = RoundedCornerShape(22.dp)
+                // Sliding Liquid Glass Lens Active Pill (never blurs foreground icons)
+                if (selectedIndex != 2) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = indicatorOffset)
+                            .width(slotWidth)
+                            .fillMaxHeight()
+                            .padding(horizontal = 4.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(glassLensTop, glassLensBottom)
                                 )
-                        )
-                    }
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.36f else 0.95f),
+                                        activeTint.copy(alpha = if (isDark) 0.35f else 0.24f)
+                                    )
+                                ),
+                                shape = RoundedCornerShape(22.dp)
+                            )
+                    )
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                         // 1. Feed (Home)
                         val homeSelected = activeRoute == "home"
                         val homeScale by animateFloatAsState(
@@ -472,7 +459,6 @@ fun LiquidGlassBottomNavBar(
             }
         }
     }
-}
 
 // =================================================================================================
 // ANIMATION 09 — DYNAMIC ACTIVITY CAPSULE (In-App Compact Batched Event Capsule)

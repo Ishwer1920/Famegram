@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -1209,8 +1210,7 @@ fun EditProfileAndPreviewScreen(
                     }
                 }
 
-                item(key = "verified_badge_toggle") {
-                    val eligible = profile.followerCount >= 10_000L || profile.sandboxUnlimited
+                item(key = "verified_badge_status") {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1222,17 +1222,25 @@ fun EditProfileAndPreviewScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Verified-Style Creator Badge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = if (eligible) "Unlocked! Toggle badge visibility on your public profile." else "Unlocks at 10,000 followers.",
+                                    text = if (profile.verifiedBadge) "Blue Tick Verified" else "Blue Tick Verification",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (profile.verifiedBadge) {
+                                        "Approved by FameGram review. Visible on your public profile."
+                                    } else {
+                                        "Verification is granted by application review only. Apply in Settings → Verification Center."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
-                                checked = verifiedBadge && eligible,
-                                enabled = eligible,
-                                onCheckedChange = { verifiedBadge = it }
+                            Icon(
+                                imageVector = Icons.Default.Verified,
+                                contentDescription = null,
+                                tint = if (profile.verifiedBadge) Color(0xFF3897F0) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

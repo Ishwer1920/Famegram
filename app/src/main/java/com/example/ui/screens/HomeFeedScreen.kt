@@ -1809,6 +1809,7 @@ private fun EditorialOwnPostCard(
                         icon = if (post.likedByPlayer) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
                         tint = if (post.likedByPlayer) BrandCoral else Color.White,
                         label = formatCompactCount(post.likesCount),
+                        countValue = post.likesCount,
                         tag = "like_post_${post.id}",
                         onClick = onLike
                     )
@@ -1816,6 +1817,7 @@ private fun EditorialOwnPostCard(
                         icon = Icons.Default.ChatBubbleOutline,
                         tint = Color.White,
                         label = formatCompactCount(post.commentsCount),
+                        countValue = post.commentsCount,
                         tag = "comment_post_${post.id}",
                         onClick = onCommentClick
                     )
@@ -1823,6 +1825,7 @@ private fun EditorialOwnPostCard(
                         icon = Icons.AutoMirrored.Filled.Send,
                         tint = Color.White,
                         label = formatCompactCount(post.sharesCount),
+                        countValue = post.sharesCount,
                         tag = "share_post_${post.id}",
                         onClick = onShare
                     )
@@ -1830,6 +1833,7 @@ private fun EditorialOwnPostCard(
                         icon = if (post.savedByPlayer) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
                         tint = if (post.savedByPlayer) BrandGold else Color.White,
                         label = if (post.savedByPlayer) "Saved" else "Save",
+                        countValue = null,
                         tag = "save_post_${post.id}",
                         onClick = onSave
                     )
@@ -1963,21 +1967,12 @@ private fun EditorialOwnPostCard(
                 )
             }
 
-            // Caption & Metadata Footer
+            // Caption & Metadata Footer (clean, zero duplicate engagement capsules)
             var captionExpanded by remember(post.id) { mutableStateOf(false) }
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // Uploaded Reference 05: Live Rolling Engagement Capsule Pill
-                if (post.likesCount > 0L || post.commentsCount > 0L || post.sharesCount > 0L) {
-                    com.example.ui.motion.EngagementCapsulePill(
-                        likesCount = post.likesCount,
-                        commentsCount = post.commentsCount,
-                        followersOrSharesCount = post.sharesCount,
-                        modifier = Modifier.testTag("post_engagement_capsule_${post.id}")
-                    )
-                }
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
@@ -2242,6 +2237,7 @@ private fun FloatingPostAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
     label: String,
+    countValue: Long? = null,
     tag: String,
     onClick: () -> Unit
 ) {
@@ -2253,7 +2249,8 @@ private fun FloatingPostAction(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.42f)
+            color = Color.Black.copy(alpha = 0.42f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f))
         ) {
             Icon(
                 imageVector = icon,
@@ -2265,12 +2262,23 @@ private fun FloatingPostAction(
             )
         }
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold
-        )
+        if (countValue != null) {
+            com.example.ui.motion.LiveRollingNumberCounter(
+                value = countValue,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = Color.White
+            )
+        } else {
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 

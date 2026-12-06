@@ -2,8 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,13 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,26 +67,29 @@ import com.example.ui.frames.ProfileFrameRegistry
 import com.example.ui.frames.ProfileFrameSpec
 import com.example.ui.frames.ProfileFrameTier
 import com.example.ui.motion.premiumCardShimmer
+import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandStarGold
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.GlassVariant
+import com.example.ui.theme.LiquidGlassCard
 import com.example.ui.theme.parseHexColor
 import kotlin.math.roundToInt
 
 /**
- * Dedicated Profile Frame Studio (FameGram 4.0):
- * - Accessible from Profile -> Edit Profile -> Profile Frame Studio, Profile shortcut, and Premium Benefits.
- * - Live circular avatar preview (profile photo always stays circular and stationary).
- * - Lets ALL users preview locked frames without equipping them or auto-triggering purchases.
- * - Enforces strict entitlement validation:
- *   FREE / BASIC -> 0 animated frames equippable
- *   PRO -> exactly 3 frames (Aurora Flow, Solar Pulse, Ocean Flow)
- *   MAX -> all 12 frames + custom tint color, speed & intensity controls.
+ * Dedicated Profile Frame Studio (FameGram 5.5 — Liquid Glass Redesign):
+ * - Live circular avatar stage: ONLY the selected frame runs FULL animation; grid cards use STATIC.
+ * - Authoritative save feedback: displays saving spinner & friendly Retry card if an error occurs;
+ *   never shows "Equipped" before the backend update actually succeeds.
+ * - Strict entitlement rules: Free/Basic preview-only, Pro = 3 frames, Max = all 12 + customization.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileFrameStudioScreen(
     profile: PlayerProfile,
+    isEquipping: Boolean = false,
+    equipError: String? = null,
+    onDismissError: () -> Unit = {},
     onBack: () -> Unit,
     onEquipFrame: (frameId: String, customTintHex: String, speed: Float, intensity: Float) -> Unit,
     onRemoveFrame: () -> Unit,
@@ -121,7 +124,8 @@ fun ProfileFrameStudioScreen(
     val isPreviewUnlocked = remember(activeTier, previewFrameId) {
         ProfileFrameEntitlementManager.canEquipFrame(activeTier, previewFrameId)
     }
-    val isCurrentlyEquipped = previewFrameId.isNotBlank() &&
+    val isCurrentlyEquipped = !isEquipping &&
+        previewFrameId.isNotBlank() &&
         previewFrameId == effectiveEquippedId &&
         draftTintHex == profile.profileFrameColor &&
         kotlin.math.abs(draftSpeed - profile.profileFrameAnimationSpeed) < 0.05f &&
@@ -161,16 +165,64 @@ fun ProfileFrameStudioScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Live Circular Avatar Stage
+            // Friendly Error & Retry Banner if save failed
+            if (!equipError.isNullOrBlank()) {
+                item(key = "frame_equip_error_banner") {
+                    LiquidGlassCard(
+                        variant = GlassVariant.CARD,
+                        accentColor = BrandCoral,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.testTag("frame_studio_error_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = BrandCoral)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Frame save failed",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BrandCoral
+                                )
+                                Text(
+                                    text = equipError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    onDismissError()
+                                    if (previewSpec != null && isPreviewUnlocked) {
+                                        onEquipFrame(
+                                            previewSpec.id,
+                                            if (canUseMaxCustom) draftTintHex else "",
+                                            if (canUseMaxCustom) draftSpeed else 1.0f,
+                                            if (canUseMaxCustom) draftIntensity else 1.0f
+                                        )
+                                    } else {
+                                        onRemoveFrame()
+                                    }
+                                },
+                                modifier = Modifier.testTag("frame_studio_retry_btn")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1. Live Liquid Glass Circular Avatar Stage (ONLY active FULL-animation frame on screen)
             item(key = "live_preview_stage") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (previewSpec?.requiredTier == ProfileFrameTier.MAX) BrandStarGold.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
+                LiquidGlassCard(
+                    variant = GlassVariant.PREMIUM,
+                    accentColor = if (previewSpec?.requiredTier == ProfileFrameTier.MAX) BrandStarGold else ElectricViolet,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .premiumCardShimmer(
@@ -179,9 +231,7 @@ fun ProfileFrameStudioScreen(
                         .testTag("frame_studio_live_preview")
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 22.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -254,7 +304,7 @@ fun ProfileFrameStudioScreen(
                                         draftIntensity = 1.0f
                                         onRemoveFrame()
                                     },
-                                    enabled = effectiveEquippedId.isNotBlank(),
+                                    enabled = !isEquipping && effectiveEquippedId.isNotBlank(),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -264,13 +314,14 @@ fun ProfileFrameStudioScreen(
                                     Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        if (effectiveEquippedId.isBlank()) "Default Active" else "Restore Default",
+                                        if (isEquipping) "Saving..." else if (effectiveEquippedId.isBlank()) "Default Active" else "Restore Default",
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             } else if (isPreviewUnlocked) {
                                 Button(
                                     onClick = {
+                                        onDismissError()
                                         onEquipFrame(
                                             previewSpec.id,
                                             if (canUseMaxCustom) draftTintHex else "",
@@ -278,26 +329,38 @@ fun ProfileFrameStudioScreen(
                                             if (canUseMaxCustom) draftIntensity else 1.0f
                                         )
                                     },
-                                    enabled = !isCurrentlyEquipped,
+                                    enabled = !isEquipping && !isCurrentlyEquipped,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
                                         .testTag("frame_studio_equip_btn")
                                 ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        if (isCurrentlyEquipped) "Equipped" else "Equip Frame",
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    if (isEquipping) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Saving Frame...", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (isCurrentlyEquipped) "Equipped" else "Equip Frame",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                                 if (effectiveEquippedId.isNotBlank()) {
                                     OutlinedButton(
                                         onClick = {
+                                            onDismissError()
                                             previewFrameId = ""
                                             onRemoveFrame()
                                         },
+                                        enabled = !isEquipping,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .height(48.dp)
@@ -345,7 +408,7 @@ fun ProfileFrameStudioScreen(
                 }
             }
 
-            // 2. Pro Collection (3 Frames: Aurora Flow, Solar Pulse, Ocean Flow)
+            // 2. Pro Collection (3 Frames: Aurora Flow, Curious Cat, Playful Puppy)
             item(key = "pro_collection_header") {
                 FrameCollectionHeader(
                     title = "Pro Collection (3 Frames)",
@@ -362,11 +425,14 @@ fun ProfileFrameStudioScreen(
                     equippedId = effectiveEquippedId,
                     initials = initials,
                     mediaKey = profile.avatarPreset.ifBlank { null },
-                    onSelectPreview = { previewFrameId = it }
+                    onSelectPreview = {
+                        onDismissError()
+                        previewFrameId = it
+                    }
                 )
             }
 
-            // 3. Max Exclusive Collection (9 Frames — All 12 Unlocked on Max)
+            // 3. Max Exclusive Collection (9 Signature Frames — All 12 Unlocked on Max)
             item(key = "max_collection_header") {
                 FrameCollectionHeader(
                     title = "Max Signature Collection (9 Exclusive Frames)",
@@ -383,22 +449,22 @@ fun ProfileFrameStudioScreen(
                     equippedId = effectiveEquippedId,
                     initials = initials,
                     mediaKey = profile.avatarPreset.ifBlank { null },
-                    onSelectPreview = { previewFrameId = it }
+                    onSelectPreview = {
+                        onDismissError()
+                        previewFrameId = it
+                    }
                 )
             }
 
             // 4. Optional Max Customization Controls (Color Tint, Speed, Intensity)
             item(key = "max_customization_controls") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                LiquidGlassCard(
+                    variant = GlassVariant.CARD,
+                    accentColor = BrandStarGold,
+                    contentPadding = PaddingValues(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -561,32 +627,28 @@ private fun FrameSpecGrid(
                     val unlocked = ProfileFrameEntitlementManager.canEquipFrame(activeTier, spec.id)
                     val isSelected = selectedPreviewId == spec.id
                     val isEquipped = equippedId == spec.id
-                    Surface(
+                    LiquidGlassCard(
+                        variant = if (isSelected) GlassVariant.PREMIUM else GlassVariant.CARD,
+                        accentColor = if (isSelected) MaterialTheme.colorScheme.primary else spec.accentGlow,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                         onClick = { onSelectPreview(spec.id) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("frame_card_${spec.id}")
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(contentAlignment = Alignment.TopEnd) {
+                                // Performance rule: grid thumbnails stay STATIC so only the main preview stage animates!
                                 AnimatedProfileAvatar(
                                     initials = initials,
                                     mediaKey = mediaKey,
-                                    size = 46.dp,
+                                    size = 44.dp,
                                     frameId = spec.id,
-                                    renderMode = if (isSelected) FrameRenderMode.FULL else FrameRenderMode.SIMPLIFIED
+                                    renderMode = FrameRenderMode.STATIC
                                 )
                                 if (!unlocked) {
                                     Surface(

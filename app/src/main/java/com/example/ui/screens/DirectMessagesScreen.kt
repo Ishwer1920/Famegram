@@ -145,11 +145,22 @@ import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandLiveRed
+import com.example.ui.theme.BrandViolet
 import com.example.ui.theme.ChatSentCoral
+import com.example.ui.theme.GlassVariant
+import com.example.ui.theme.LiquidGlassPill
+import com.example.ui.theme.LiquidGlassSurface
 import com.example.viewmodel.AiChatUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+private enum class ChatGlassTheme(val label: String, val accent: Color) {
+    EDITORIAL("Editorial", ChatSentCoral),
+    AURORA("Aurora", Color(0xFF4CC9F0)),
+    ROSE_GLASS("Rose Glass", Color(0xFFE05297)),
+    OBSIDIAN_GOLD("Gold", BrandGold)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -824,6 +835,11 @@ fun DirectMessageRoomScreen(
     var fullScreenMediaMsg by remember { mutableStateOf<ChatMessage?>(null) }
     var showAppealDialog by remember { mutableStateOf(false) }
     var appealReasonDraft by remember { mutableStateOf("") }
+    var chatTheme by remember(persona.id) { mutableStateOf(ChatGlassTheme.EDITORIAL) }
+    var pinnedMessageId by remember(persona.id) { mutableStateOf<String?>(null) }
+    val pinnedMessage = remember(messages, pinnedMessageId) {
+        pinnedMessageId?.let { pid -> messages.firstOrNull { it.id == pid && !it.deleted } }
+    }
     val isConversationBlocked = remember(thread?.moderationBlocked, thread?.warningCount) {
         ModerationEngine.isConversationBlocked(thread)
     }
@@ -1041,6 +1057,94 @@ fun DirectMessageRoomScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            // Compact Liquid Glass Chat Theme & Quick Share Strip
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(ChatGlassTheme.entries, key = { "theme_${it.name}" }) { themeOpt ->
+                    val selected = chatTheme == themeOpt
+                    LiquidGlassPill(
+                        accentColor = if (selected) themeOpt.accent else MaterialTheme.colorScheme.outline,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .clickable { chatTheme = themeOpt }
+                            .testTag("chat_theme_${themeOpt.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = themeOpt.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) themeOpt.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                item(key = "quick_share_milestone") {
+                    LiquidGlassPill(
+                        accentColor = BrandEmerald,
+                        modifier = Modifier
+                            .clickable {
+                                if (!aiState.isStreaming && !isConversationBlocked) {
+                                    onSendMessage(
+                                        "Just unlocked a new creator milestone on FameGram! Would love your reaction.",
+                                        "TEXT",
+                                        "",
+                                        "",
+                                        0L
+                                    )
+                                }
+                            }
+                            .testTag("chat_quick_share_milestone")
+                    ) {
+                        Text(
+                            text = "Share Milestone",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BrandEmerald,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            if (pinnedMessage != null) {
+                LiquidGlassSurface(
+                    variant = GlassVariant.MESSAGING,
+                    shape = RoundedCornerShape(14.dp),
+                    accentColor = chatTheme.accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_pinned_message_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned message",
+                            tint = chatTheme.accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = pinnedMessage.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { pinnedMessageId = null },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Unpin", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
         }
 
         // Messages List with Swipe-Right-to-Reply & Animated Arrivals
@@ -1058,6 +1162,7 @@ fun DirectMessageRoomScreen(
                     SwipeableChatBubble(
                         message = msg,
                         isPlayer = isPlayer,
+                        bubbleAccent = chatTheme.accent,
                         isPlayingVoice = playingVoiceMsgId == msg.id,
                         onTogglePlayVoice = {
                             if (playingVoiceMsgId == msg.id) {
@@ -1675,6 +1780,14 @@ fun DirectMessageRoomScreen(
                             Text("Copy")
                         }
                         TextButton(onClick = {
+                            pinnedMessageId = if (pinnedMessageId == selectedMsg.id) null else selectedMsg.id
+                            actionTargetMessage = null
+                        }) {
+                            Icon(Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (pinnedMessageId == selectedMsg.id) "Unpin" else "Pin")
+                        }
+                        TextButton(onClick = {
                             forwardTargetText = selectedMsg.text
                             actionTargetMessage = null
                         }) {
@@ -1777,6 +1890,7 @@ fun DirectMessageRoomScreen(
 private fun SwipeableChatBubble(
     message: ChatMessage,
     isPlayer: Boolean,
+    bubbleAccent: Color = ChatSentCoral,
     isStreaming: Boolean = false,
     isPlayingVoice: Boolean = false,
     onTogglePlayVoice: () -> Unit = {},
@@ -1826,27 +1940,25 @@ private fun SwipeableChatBubble(
                 .offset { IntOffset(animatedOffset.roundToInt(), 0) },
             horizontalAlignment = if (isPlayer) Alignment.End else Alignment.Start
         ) {
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 18.dp,
-                    topEnd = 18.dp,
-                    bottomStart = if (isPlayer) 18.dp else 4.dp,
-                    bottomEnd = if (isPlayer) 4.dp else 18.dp
-                ),
-                color = if (isPlayer) ChatSentCoral else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .widthIn(max = 296.dp)
-                    .combinedClickable(
-                        onClick = {
-                            if ((message.messageType == "IMAGE" || message.messageType == "VIDEO") && message.mediaUri.isNotBlank()) {
-                                onOpenMedia()
-                            } else {
-                                onOpenActions()
-                            }
-                        },
-                        onLongClick = onOpenActions
-                    )
-            ) {
+            val bubbleShape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isPlayer) 18.dp else 4.dp,
+                bottomEnd = if (isPlayer) 4.dp else 18.dp
+            )
+            val bubbleModifier = Modifier
+                .widthIn(max = 296.dp)
+                .combinedClickable(
+                    onClick = {
+                        if ((message.messageType == "IMAGE" || message.messageType == "VIDEO") && message.mediaUri.isNotBlank()) {
+                            onOpenMedia()
+                        } else {
+                            onOpenActions()
+                        }
+                    },
+                    onLongClick = onOpenActions
+                )
+            val bubbleBody: @Composable () -> Unit = {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     if (message.replyToText.isNotBlank()) {
                         Surface(
@@ -1902,7 +2014,7 @@ private fun SwipeableChatBubble(
                             Icon(
                                 imageVector = if (isPlayingVoice) Icons.Default.Stop else Icons.Default.PlayArrow,
                                 contentDescription = "Play or stop voice note",
-                                tint = if (isPlayer) Color.White else ChatSentCoral,
+                                tint = if (isPlayer) Color.White else bubbleAccent,
                                 modifier = Modifier.size(22.dp)
                             )
                             LiveAudioWaveformIndicator(
@@ -1952,6 +2064,24 @@ private fun SwipeableChatBubble(
                             )
                         }
                     }
+                }
+            }
+            if (isPlayer) {
+                Surface(
+                    shape = bubbleShape,
+                    color = bubbleAccent,
+                    modifier = bubbleModifier
+                ) {
+                    bubbleBody()
+                }
+            } else {
+                LiquidGlassSurface(
+                    variant = GlassVariant.MESSAGING,
+                    shape = bubbleShape,
+                    accentColor = bubbleAccent.copy(alpha = 0.6f),
+                    modifier = bubbleModifier
+                ) {
+                    bubbleBody()
                 }
             }
             if (message.reaction.isNotBlank()) {

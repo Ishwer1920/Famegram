@@ -17,8 +17,10 @@ import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
 import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.CommunityDiscoveryEngine
+import com.example.engine.CreatorEcosystemEngine
 import com.example.engine.DemoCommunityAccounts
 import com.example.engine.FollowerSimulationEngine
+import com.example.engine.LivingCommunityEngine
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MediaValidationEngine
 import com.example.engine.MilestoneAndTaskCatalog
@@ -45,6 +47,7 @@ import com.example.model.ChatThread
 import com.example.model.CoinTransaction
 import com.example.model.CollaborationInvite
 import com.example.model.Community
+import com.example.model.CommunityChatMessage
 import com.example.model.CommunityPost
 import com.example.model.ContactRole
 import com.example.model.CreatorPost
@@ -66,6 +69,11 @@ import com.example.notifications.DeepLinkPayload
 import com.example.notifications.FcmTokenManager
 import com.example.notifications.InAppNotificationBus
 import com.example.notifications.NotificationChannels
+import com.example.ui.frames.ProfileFrameEntitlementManager
+import com.example.ui.frames.ProfileFrameRegistry
+import com.example.ui.motion.ActivityCapsuleCategory
+import com.example.ui.motion.ActivityCapsuleEvent
+import com.example.ui.motion.MotionEventDispatcher
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
@@ -128,6 +136,32 @@ class GameViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    val motionDispatcher = MotionEventDispatcher()
+    val activeActivityCapsule: StateFlow<ActivityCapsuleEvent?> = motionDispatcher.activeCapsule
+
+    fun dismissActivityCapsule() {
+        motionDispatcher.dismissCapsule()
+    }
+
+    fun emitActivityCapsule(
+        title: String,
+        subtitle: String = "",
+        category: ActivityCapsuleCategory = ActivityCapsuleCategory.FOLLOWERS,
+        deltaValue: Long = 0L
+    ) {
+        val now = System.currentTimeMillis()
+        motionDispatcher.emitCapsule(
+            ActivityCapsuleEvent(
+                id = "${category.name}_$now",
+                category = category,
+                title = title,
+                detail = subtitle,
+                deltaValue = deltaValue,
+                timestampMs = now
+            )
+        )
+    }
 
     private val _celebrationMilestone = MutableStateFlow<MilestoneDefinition?>(null)
     val celebrationMilestone: StateFlow<MilestoneDefinition?> = _celebrationMilestone.asStateFlow()
@@ -446,6 +480,24 @@ class GameViewModel(
                 .catch { emit(CommunityRepository.starterPostsFor(cid)) }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _selectedCommunityChannel = MutableStateFlow("General")
+    val selectedCommunityChannel: StateFlow<String> = _selectedCommunityChannel.asStateFlow()
+
+    val activeCommunityChat: StateFlow<List<CommunityChatMessage>> = _activeCommunityId
+        .flatMapLatest { cid ->
+            if (cid.isNullOrBlank()) flowOf(emptyList())
+            else (communityRepository?.observeCommunityChat(cid, limitCount = 80L)
+                ?: flowOf(emptyList()))
+                .catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val lastSimChatTickByCommunity = mutableMapOf<String, Long>()
+    private val lastSimMemberPostByCommunity = mutableMapOf<String, Long>()
+    private val settledLiveSessionIds = mutableSetOf<String>()
+    private val _claimedEcosystemMissionIds = MutableStateFlow<Set<String>>(emptySet())
+    val claimedEcosystemMissionIds: StateFlow<Set<String>> = _claimedEcosystemMissionIds.asStateFlow()
 
     private val _isLaunchingPromotion = MutableStateFlow(false)
     val isLaunchingPromotion: StateFlow<Boolean> = _isLaunchingPromotion.asStateFlow()
@@ -1781,8 +1833,8 @@ class GameViewModel(
                 elapsedSimulatedMs = summary.elapsedSimulatedMs,
                 nowMs = realNowMs
             )
-            // Progressive bounded simulated poll participation for active community polls
-            tickActiveCommunityPolls(nowMs = realNowMs)
+            // Living Community 3.0 tick: post engagement, polls, health/loyalty, cohorts, chat & member posts
+            tickLivingCommunities(profile = profile, nowMs = realNowMs)
 
             // Offline AI check-in & Collab invite when returning from >= 45m away (or fast-forward)
             if (summary.triggerOfflineAiPersonaId != null) {
@@ -3085,7 +3137,20 @@ class GameViewModel(
                     "privateAccount" to target.privateAccount,
                     "interests" to target.interests,
                     "contentPreferences" to target.contentPreferences,
-                    "verifiedBadge" to target.verifiedBadge
+                    "verifiedBadge" to target.verifiedBadge,
+                    "equippedProfileFrameId" to (
+                        ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(
+                            current.copy(
+                                equippedProfileFrameId = target.equippedProfileFrameId,
+                                preferredProfileFrameId = target.preferredProfileFrameId
+                            )
+                        ).orEmpty()
+                    ),
+                    "preferredProfileFrameId" to target.preferredProfileFrameId,
+                    "profileFrameColor" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameColor else "",
+                    "profileFrameAnimationSpeed" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationSpeed else 1.0f,
+                    "profileFrameAnimationIntensity" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationIntensity else 1.0f,
+                    "profileFrameUpdatedAt" to target.profileFrameUpdatedAt
                 )
             )
             if (switchRes.isSuccess) {
@@ -3204,7 +3269,7 @@ class GameViewModel(
         )
         val localRes = com.example.data.PersistentBackupManager.writeBackupToPhoneStorage(context, snapshot)
         return if (localRes.isSuccess) {
-            val savedPath = localRes.getOrNull()?.toString().orEmpty().ifBlank { "Documents/FameGram" }
+            val savedPath = localRes.getOrNull().orEmpty().ifBlank { "Documents/FameGram" }
             _lastBackupEpochMs.value = nowMs
             _accountDeletionState.value = com.example.model.AccountDeletionUiState(
                 status = com.example.model.AccountDeletionStatus.REQUESTED,
@@ -3817,29 +3882,171 @@ class GameViewModel(
         }
     }
 
-    private suspend fun tickActiveCommunityPolls(nowMs: Long) {
+    /**
+     * FameGram 5.0 Living Community Tick:
+     * Fixes the critical Community Inactivity Bug by advancing post engagement (likes, reactions,
+     * bounded contextual comments, shares, saves, event participants), polls, community health/loyalty,
+     * online/daily active cohorts, contextual chat bursts, and member discussion posts across
+     * ALL owned/joined communities (not just the currently open screen).
+     */
+    private suspend fun tickLivingCommunities(profile: PlayerProfile, nowMs: Long) {
         val repo = communityRepository ?: return
-        val openCommId = _activeCommunityId.value?.takeIf { it.isNotBlank() } ?: return
-        val community = communities.value.firstOrNull { it.id == openCommId }
-            ?: _fetchedActiveCommunity.value?.takeIf { it.id == openCommId }
-            ?: return
-        val openPolls = activeCommunityPosts.value.filter {
-            it.postType == "POLL" && !it.id.startsWith("seed_") && !it.isPollClosed(nowMs)
-        }
-        openPolls.take(5).forEach { poll ->
-            val simDelta = SmartAudienceConversionEngine.computeSimulatedPollVoteDelta(
-                post = poll,
-                community = community,
+        val activeId = _activeCommunityId.value?.takeIf { it.isNotBlank() }
+        val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+
+        val candidates = buildList {
+            if (activeId != null) {
+                val activeComm = communities.value.firstOrNull { it.id == activeId }
+                    ?: _fetchedActiveCommunity.value?.takeIf { it.id == activeId }
+                if (activeComm != null) add(activeComm)
+            }
+            communities.value
+                .filter { !it.isSimulatedSeed }
+                .filter { comm ->
+                    comm.ownerUid == currentUserId ||
+                        CommunityDiscoveryEngine.isProfileMember(comm, profile) ||
+                        (comm.id == profile.bioCommunityId && profile.bioCommunityId.isNotBlank())
+                }
+                .sortedByDescending { it.reconciledMemberCount }
+                .forEach { add(it) }
+        }.distinctBy { it.id }.take(6)
+
+        candidates.forEach { comm ->
+            tickSingleLivingCommunityInternal(
+                repo = repo,
+                comm = comm,
+                isCurrentlyOpen = comm.id == activeId,
+                activeProfileId = activePid,
                 nowMs = nowMs
             )
-            if (simDelta.hasChanges) {
-                repo.applySimulatedPollVotesAtomic(
-                    communityId = community.id,
-                    postId = poll.id,
-                    optionDeltas = simDelta.optionVoteDeltas,
-                    totalNewVoters = simDelta.totalNewSimulatedVoters,
+        }
+    }
+
+    private suspend fun tickSingleLivingCommunityInternal(
+        repo: CommunityRepository,
+        comm: Community,
+        isCurrentlyOpen: Boolean,
+        @Suppress("UNUSED_PARAMETER") activeProfileId: String,
+        nowMs: Long
+    ) {
+        val recentPosts = if (isCurrentlyOpen && activeCommunityPosts.value.isNotEmpty()) {
+            activeCommunityPosts.value.take(12)
+        } else {
+            repo.getRecentCommunityPosts(comm.id, limitCount = 12L)
+        }
+        val chatCount = if (isCurrentlyOpen) activeCommunityChat.value.size else 0
+        val healthReport = LivingCommunityEngine.computeCommunityHealth(
+            community = comm,
+            recentPosts = recentPosts,
+            recentChatCount = chatCount,
+            nowMs = nowMs
+        )
+        val cohorts = LivingCommunityEngine.computeAudienceCohorts(
+            totalSimulatedMembers = comm.effectiveSimulatedMemberCount,
+            healthReport = healthReport,
+            nowMs = nowMs
+        )
+        val warScore = LivingCommunityEngine.computeNormalizedWarScore(
+            community = comm.copy(
+                healthScore = healthReport.score,
+                loyaltyScore = healthReport.loyaltyScore,
+                onlineSimulatedCount = cohorts.onlineNowMembers,
+                dailyActiveSimulatedCount = cohorts.dailyActiveMembers
+            ),
+            category = LivingCommunityEngine.CompetitionCategory.HIGHEST_ENGAGEMENT,
+            nowMs = nowMs
+        )
+
+        val shouldPersistHealth = !comm.isSimulatedSeed &&
+            comm.ownerUid == currentUserId &&
+            (nowMs - comm.lastEngagementTickEpochMs >= 18_000L ||
+                kotlin.math.abs(comm.healthScore - healthReport.score) >= 2 ||
+                comm.onlineSimulatedCount == 0L && cohorts.onlineNowMembers > 0L)
+        if (shouldPersistHealth) {
+            repo.updateCommunityHealthAndStatsAtomic(
+                communityId = comm.id,
+                healthScore = healthReport.score,
+                loyaltyScore = healthReport.loyaltyScore,
+                onlineSimulatedCount = cohorts.onlineNowMembers,
+                dailyActiveSimulatedCount = cohorts.dailyActiveMembers,
+                warScore = warScore,
+                nowMs = nowMs
+            )
+        }
+
+        // Advance post engagement & polls for up to 8 recent non-seed posts
+        recentPosts.filterNot { it.id.startsWith("seed_") }.take(8).forEach { post ->
+            val engDelta = LivingCommunityEngine.simulateCommunityPostEngagement(
+                post = post,
+                community = comm,
+                healthReport = healthReport,
+                cohorts = cohorts,
+                nowMs = nowMs
+            )
+            if (engDelta.hasChanges) {
+                repo.applyCommunityPostEngagementAtomic(comm.id, post.id, engDelta)
+            }
+            if (post.postType == "POLL" && !post.isPollClosed(nowMs)) {
+                val simDelta = SmartAudienceConversionEngine.computeSimulatedPollVoteDelta(
+                    post = post,
+                    community = comm,
                     nowMs = nowMs
                 )
+                if (simDelta.hasChanges) {
+                    repo.applySimulatedPollVotesAtomic(
+                        communityId = comm.id,
+                        postId = post.id,
+                        optionDeltas = simDelta.optionVoteDeltas,
+                        totalNewVoters = simDelta.totalNewSimulatedVoters,
+                        nowMs = nowMs
+                    )
+                }
+            }
+        }
+
+        // Generate bounded contextual chat messages for the currently open community
+        if (isCurrentlyOpen && !comm.isSimulatedSeed && cohorts.onlineNowMembers >= 1L) {
+            val lastChatMs = lastSimChatTickByCommunity[comm.id] ?: 0L
+            val currentChannel = _selectedCommunityChannel.value.ifBlank { "General" }
+            val channelMsgs = activeCommunityChat.value.filter { it.channelName.equals(currentChannel, ignoreCase = true) }
+            val needsInitialSpark = channelMsgs.size < 3 && (nowMs - lastChatMs >= 12_000L)
+            val needsPeriodicBuzz = nowMs - lastChatMs >= 42_000L && healthReport.score >= 25
+            if (needsInitialSpark || needsPeriodicBuzz) {
+                lastSimChatTickByCommunity[comm.id] = nowMs
+                val batch = LivingCommunityEngine.generateContextualChatBatch(
+                    community = comm,
+                    channelName = currentChannel,
+                    healthReport = healthReport,
+                    cohorts = cohorts,
+                    recentPosts = recentPosts,
+                    recentMessages = channelMsgs,
+                    desiredCount = if (needsInitialSpark) 3 else 2,
+                    nowMs = nowMs
+                )
+                if (batch.isNotEmpty()) {
+                    repo.addSimulatedChatMessagesBatch(comm, batch)
+                }
+            }
+        }
+
+        // Occasionally generate a realistic simulated member discussion post in healthy owned communities
+        if (!comm.isSimulatedSeed &&
+            comm.ownerUid == currentUserId &&
+            healthReport.score >= 45 &&
+            comm.effectiveSimulatedMemberCount >= 200L
+        ) {
+            val lastSimPostMs = lastSimMemberPostByCommunity[comm.id] ?: 0L
+            val existingSimCount = recentPosts.count { it.isSimulatedAiAuthor }
+            if (existingSimCount < 3 && nowMs - lastSimPostMs >= 10L * 60_000L) {
+                lastSimMemberPostByCommunity[comm.id] = nowMs
+                val simPost = LivingCommunityEngine.buildSimulatedMemberDiscussionPost(
+                    community = comm,
+                    healthReport = healthReport,
+                    nowMs = nowMs
+                )
+                if (simPost != null) {
+                    repo.publishSimulatedMemberPost(comm.id, simPost)
+                }
             }
         }
     }
@@ -4085,6 +4292,7 @@ class GameViewModel(
 
     fun openCommunity(communityId: String) {
         _activeCommunityId.value = communityId
+        _selectedCommunityChannel.value = "General"
         if (communityId.isBlank()) {
             _fetchedActiveCommunity.value = null
             return
@@ -4092,13 +4300,249 @@ class GameViewModel(
         val cached = communities.value.firstOrNull { it.id == communityId }
         if (cached != null) {
             _fetchedActiveCommunity.value = cached
-        } else {
-            viewModelScope.launch {
-                val fetched = communityRepository?.getCommunityById(communityId)
+        }
+        viewModelScope.launch {
+            val resolved = cached ?: communityRepository?.getCommunityById(communityId)?.also {
                 if (_activeCommunityId.value == communityId) {
-                    _fetchedActiveCommunity.value = fetched
+                    _fetchedActiveCommunity.value = it
                 }
             }
+            val repo = communityRepository
+            val profile = currentProfile()
+            if (resolved != null && repo != null && profile != null) {
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                tickSingleLivingCommunityInternal(
+                    repo = repo,
+                    comm = resolved,
+                    isCurrentlyOpen = true,
+                    activeProfileId = activePid,
+                    nowMs = System.currentTimeMillis()
+                )
+            }
+        }
+    }
+
+    fun selectCommunityChannel(channelName: String) {
+        val clean = channelName.trim().ifBlank { "General" }.take(32)
+        _selectedCommunityChannel.value = clean
+        val comm = activeCommunity.value ?: return
+        val repo = communityRepository ?: return
+        if (comm.isSimulatedSeed) return
+        viewModelScope.launch {
+            val nowMs = System.currentTimeMillis()
+            val channelMsgs = activeCommunityChat.value.filter { it.channelName.equals(clean, ignoreCase = true) }
+            if (channelMsgs.size < 2 && comm.effectiveSimulatedMemberCount >= 10L) {
+                val health = LivingCommunityEngine.computeCommunityHealth(comm, activeCommunityPosts.value, channelMsgs.size, nowMs)
+                val cohorts = LivingCommunityEngine.computeAudienceCohorts(comm.effectiveSimulatedMemberCount, health, nowMs)
+                val batch = LivingCommunityEngine.generateContextualChatBatch(
+                    community = comm,
+                    channelName = clean,
+                    healthReport = health,
+                    cohorts = cohorts,
+                    recentPosts = activeCommunityPosts.value,
+                    recentMessages = channelMsgs,
+                    desiredCount = 2,
+                    nowMs = nowMs
+                )
+                if (batch.isNotEmpty()) {
+                    repo.addSimulatedChatMessagesBatch(comm, batch)
+                }
+            }
+        }
+    }
+
+    fun sendCommunityChatMessage(
+        communityId: String,
+        channelName: String,
+        text: String,
+        replyToHandle: String = "",
+        replyToSnippet: String = ""
+    ) {
+        val profile = currentProfile() ?: return
+        val repo = communityRepository ?: return
+        val comm = communities.value.firstOrNull { it.id == communityId }
+            ?: _fetchedActiveCommunity.value?.takeIf { it.id == communityId }
+            ?: return
+        val role = comm.roleFor(currentUserId)?.id ?: "MEMBER"
+        viewModelScope.launch {
+            repo.sendCommunityChatMessage(
+                community = comm,
+                channelName = channelName,
+                senderHandle = profile.username.ifBlank { "creator" },
+                senderDisplayName = profile.displayName.ifBlank { profile.username },
+                senderRole = role,
+                text = text,
+                replyToHandle = replyToHandle,
+                replyToSnippet = replyToSnippet
+            ).onSuccess {
+                // Trigger a contextual simulated member reply shortly after owner/member speaks
+                if (!comm.isSimulatedSeed && comm.effectiveSimulatedMemberCount >= 15L) {
+                    kotlinx.coroutines.delay(1_800L)
+                    val nowMs = System.currentTimeMillis()
+                    val latestMsgs = activeCommunityChat.value.filter { it.channelName.equals(channelName, ignoreCase = true) }
+                    val health = LivingCommunityEngine.computeCommunityHealth(comm, activeCommunityPosts.value, latestMsgs.size, nowMs)
+                    val cohorts = LivingCommunityEngine.computeAudienceCohorts(comm.effectiveSimulatedMemberCount, health, nowMs)
+                    val replyBatch = LivingCommunityEngine.generateContextualChatBatch(
+                        community = comm,
+                        channelName = channelName,
+                        healthReport = health,
+                        cohorts = cohorts,
+                        recentPosts = activeCommunityPosts.value,
+                        recentMessages = latestMsgs,
+                        desiredCount = if (comm.effectiveSimulatedMemberCount >= 50_000L) 2 else 1,
+                        nowMs = nowMs
+                    )
+                    if (replyBatch.isNotEmpty()) {
+                        repo.addSimulatedChatMessagesBatch(comm, replyBatch)
+                    }
+                }
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(CreatorEcosystemEngine.userSafeErrorMessage(err, "Could not send message."))
+            }
+        }
+    }
+
+    fun reactToCommunityChat(communityId: String, messageId: String, emoji: String) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.reactToCommunityChatMessage(communityId, messageId, emoji)
+        }
+    }
+
+    fun togglePinCommunityChat(communityId: String, messageId: String, pinned: Boolean) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.togglePinCommunityChatMessage(communityId, messageId, pinned).onSuccess {
+                _snackbarEvents.tryEmit(if (pinned) "Message pinned to channel." else "Message unpinned.")
+            }
+        }
+    }
+
+    fun updateCommunityChannels(communityId: String, channels: List<String>) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.updateCommunityChannels(communityId, channels).onSuccess {
+                _snackbarEvents.tryEmit("Updated community channels!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(CreatorEcosystemEngine.userSafeErrorMessage(err, "Could not update channels."))
+            }
+        }
+    }
+
+    fun claimCommunityEventReward(communityId: String, eventPostId: String, eventTitle: String) {
+        val repo = communityRepository ?: return
+        viewModelScope.launch {
+            repo.claimCommunityEventRewardAtomic(communityId, eventPostId).onSuccess { coins ->
+                emitActivityCapsule(
+                    title = "+$coins Coins • Event Completed",
+                    subtitle = eventTitle.take(40),
+                    category = ActivityCapsuleCategory.ACHIEVEMENT
+                )
+                _snackbarEvents.tryEmit("Claimed +$coins Creator Coins for $eventTitle!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(CreatorEcosystemEngine.userSafeErrorMessage(err, "Could not claim event reward."))
+            }
+        }
+    }
+
+    /**
+     * Strictly idempotent settlement for Live Experience 3.0 post-live rewards.
+     * Credits confirmed coins, adds new followers, and optionally funnels new community members
+     * once per unique [settlementKey].
+     */
+    fun settleLiveStreamRewards(
+        settlementKey: String,
+        streamTitle: String,
+        newFollowersGained: Long,
+        newCommunityMembersGained: Long,
+        linkedCommunityId: String,
+        confirmedCoins: Long
+    ) {
+        val cleanKey = settlementKey.trim()
+        if (cleanKey.isBlank() || cleanKey in settledLiveSessionIds) return
+        val profile = currentProfile() ?: return
+        settledLiveSessionIds.add(cleanKey)
+
+        viewModelScope.launch {
+            val safeFollowersDelta = newFollowersGained.coerceIn(0L, 50_000_000L)
+            val safeCoinsDelta = confirmedCoins.coerceIn(0L, 1_000_000L)
+            val nextFollowers = CreatorEcosystemEngine.safeAddNonNegative(profile.followerCount, safeFollowersDelta)
+            val nextCoins = CreatorEcosystemEngine.safeAddNonNegative(profile.coins, safeCoinsDelta, 2_000_000_000L)
+            val nextEarned = CreatorEcosystemEngine.safeAddNonNegative(profile.totalCoinsEarned, safeCoinsDelta, 2_000_000_000L)
+            val nextRep = (profile.reputation + (if (safeFollowersDelta >= 100L) 3L else 1L)).coerceAtMost(1_000L)
+
+            val updates = mutableMapOf<String, Any>(
+                "followerCount" to nextFollowers,
+                "coins" to nextCoins,
+                "totalCoinsEarned" to nextEarned,
+                "reputation" to nextRep
+            )
+            if (safeFollowersDelta >= 5L) {
+                updates["growthHistory"] = (profile.growthHistory + nextFollowers).takeLast(30)
+            }
+            repository.updateGameplayStats(currentUserId, updates)
+            if (safeCoinsDelta > 0L) {
+                repository.addTransaction(
+                    userId = currentUserId,
+                    title = "Live Stream Revenue: ${streamTitle.take(36)}",
+                    category = "LIVE_REVENUE",
+                    amount = safeCoinsDelta,
+                    balanceAfter = nextCoins
+                )
+            }
+            if (linkedCommunityId.isNotBlank() && newCommunityMembersGained > 0L) {
+                communityRepository?.applyCommunityGrowthAtomic(
+                    communityId = linkedCommunityId,
+                    joinedDelta = newCommunityMembersGained,
+                    lostDelta = 0L,
+                    source = "LIVE",
+                    syncKey = "live_$cleanKey",
+                    nowEpochMs = System.currentTimeMillis()
+                )
+            }
+            evaluateMilestones(profile, nextFollowers, nextCoins)
+            if (safeCoinsDelta > 0L || safeFollowersDelta > 0L) {
+                emitActivityCapsule(
+                    title = "Live Rewards Settled",
+                    subtitle = "+${formatCompactCount(safeFollowersDelta)} followers • +${formatCompactCount(safeCoinsDelta)} coins",
+                    category = ActivityCapsuleCategory.ACHIEVEMENT
+                )
+            }
+        }
+    }
+
+    /**
+     * Strictly idempotent claim for Creator Ecosystem missions in Creator Studio.
+     */
+    fun claimEcosystemMission(mission: CreatorEcosystemEngine.CreatorMission) {
+        if (!mission.isCompleted || mission.id in _claimedEcosystemMissionIds.value) return
+        val profile = currentProfile() ?: return
+        _claimedEcosystemMissionIds.value = _claimedEcosystemMissionIds.value + mission.id
+        viewModelScope.launch {
+            val nextCoins = CreatorEcosystemEngine.safeAddNonNegative(profile.coins, mission.rewardCoins, 2_000_000_000L)
+            val nextEarned = CreatorEcosystemEngine.safeAddNonNegative(profile.totalCoinsEarned, mission.rewardCoins, 2_000_000_000L)
+            val nextRep = (profile.reputation + mission.rewardReputation).coerceAtMost(1_000L)
+            repository.updateGameplayStats(
+                currentUserId,
+                mapOf(
+                    "coins" to nextCoins,
+                    "totalCoinsEarned" to nextEarned,
+                    "reputation" to nextRep
+                )
+            )
+            repository.addTransaction(
+                userId = currentUserId,
+                title = "Mission: ${mission.title}",
+                category = "MISSION",
+                amount = mission.rewardCoins,
+                balanceAfter = nextCoins
+            )
+            emitActivityCapsule(
+                title = "+${mission.rewardCoins} Coins Claimed",
+                subtitle = mission.title,
+                category = ActivityCapsuleCategory.ACHIEVEMENT
+            )
+            _snackbarEvents.tryEmit("Claimed +${mission.rewardCoins} Coins & +${mission.rewardReputation} Rep!")
         }
     }
 
@@ -4172,6 +4616,120 @@ class GameViewModel(
                     else "Removed community link from bio."
                 )
             }
+        }
+    }
+
+    /**
+     * Equips a Pro or Max animated profile frame after verifying subscription entitlement.
+     * - Free & Basic plans cannot equip any animated frame (preview-only).
+     * - Pro unlocks the 3 Pro frames.
+     * - Max unlocks all 12 frames plus custom accent color, speed, and intensity.
+     */
+    fun equipProfileFrame(
+        frameId: String,
+        customColorHex: String = "",
+        animationSpeed: Float = 1.0f,
+        animationIntensity: Float = 1.0f
+    ) {
+        val profile = currentProfile() ?: return
+        val cleanId = frameId.trim()
+        if (cleanId.isEmpty()) {
+            removeProfileFrame()
+            return
+        }
+        val spec = ProfileFrameRegistry.findById(cleanId)
+        if (spec == null) {
+            _snackbarEvents.tryEmit("Selected profile frame is unavailable.")
+            return
+        }
+        if (!ProfileFrameEntitlementManager.canEquipFrame(profile, cleanId)) {
+            val neededPlan = if (spec.requiredTier == com.example.ui.frames.ProfileFrameTier.MAX) "Max" else "Pro"
+            _snackbarEvents.tryEmit("${spec.name} requires FameGram $neededPlan.")
+            return
+        }
+        val allowCustom = ProfileFrameEntitlementManager.canUseMaxCustomizations(profile)
+        val safeColor = if (allowCustom) customColorHex.trim().take(16) else ""
+        val safeSpeed = if (allowCustom) animationSpeed.coerceIn(0.5f, 1.5f) else 1.0f
+        val safeIntensity = if (allowCustom) animationIntensity.coerceIn(0.3f, 1.3f) else 1.0f
+        val nowMs = System.currentTimeMillis()
+
+        viewModelScope.launch {
+            val fields = mapOf<String, Any>(
+                "equippedProfileFrameId" to cleanId,
+                "preferredProfileFrameId" to cleanId,
+                "profileFrameColor" to safeColor,
+                "profileFrameAnimationSpeed" to safeSpeed,
+                "profileFrameAnimationIntensity" to safeIntensity,
+                "profileFrameUpdatedAt" to nowMs
+            )
+            repository.updateProfileCustomization(currentUserId, fields).onSuccess {
+                val updated = profile.copy(
+                    equippedProfileFrameId = cleanId,
+                    preferredProfileFrameId = cleanId,
+                    profileFrameColor = safeColor,
+                    profileFrameAnimationSpeed = safeSpeed,
+                    profileFrameAnimationIntensity = safeIntensity,
+                    profileFrameUpdatedAt = nowMs
+                )
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                val slot = updated.toProfileSlot(activePid, isPrimary = activePid == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                repository.upsertCreatorProfileSlot(currentUserId, slot)
+                repository.syncPublicProfileIndex(currentUserId, slot)
+                emitActivityCapsule(
+                    title = "${spec.name} equipped",
+                    subtitle = "Live across your profile & feed",
+                    category = ActivityCapsuleCategory.ACHIEVEMENT
+                )
+                _snackbarEvents.tryEmit("${spec.name} frame equipped!")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not save profile frame right now.")
+            }
+        }
+    }
+
+    fun removeProfileFrame(clearPreference: Boolean = false) {
+        val profile = currentProfile() ?: return
+        val nowMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            val nextPref = if (clearPreference) "" else profile.preferredProfileFrameId
+            val fields = mapOf<String, Any>(
+                "equippedProfileFrameId" to "",
+                "preferredProfileFrameId" to nextPref,
+                "profileFrameColor" to "",
+                "profileFrameAnimationSpeed" to 1.0f,
+                "profileFrameAnimationIntensity" to 1.0f,
+                "profileFrameUpdatedAt" to nowMs
+            )
+            repository.updateProfileCustomization(currentUserId, fields).onSuccess {
+                val updated = profile.copy(
+                    equippedProfileFrameId = "",
+                    preferredProfileFrameId = nextPref,
+                    profileFrameColor = "",
+                    profileFrameAnimationSpeed = 1.0f,
+                    profileFrameAnimationIntensity = 1.0f,
+                    profileFrameUpdatedAt = nowMs
+                )
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                val slot = updated.toProfileSlot(activePid, isPrimary = activePid == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                repository.upsertCreatorProfileSlot(currentUserId, slot)
+                repository.syncPublicProfileIndex(currentUserId, slot)
+                _snackbarEvents.tryEmit("Restored default clean circular avatar.")
+            }
+        }
+    }
+
+    fun restorePreferredProfileFrame() {
+        val profile = currentProfile() ?: return
+        val pref = profile.preferredProfileFrameId.trim()
+        if (pref.isNotBlank() && ProfileFrameEntitlementManager.canEquipFrame(profile, pref)) {
+            equipProfileFrame(
+                frameId = pref,
+                customColorHex = profile.profileFrameColor,
+                animationSpeed = profile.profileFrameAnimationSpeed,
+                animationIntensity = profile.profileFrameAnimationIntensity
+            )
+        } else {
+            _snackbarEvents.tryEmit("No eligible saved frame to restore.")
         }
     }
 
@@ -4494,13 +5052,26 @@ class GameViewModel(
         pollOptions: List<String> = emptyList(),
         eventTitle: String = "",
         eventDateLabel: String = "",
-        pollDurationHours: Long = 0L
+        pollDurationHours: Long = 0L,
+        channelName: String = "General",
+        eventType: String = "Q_AND_A",
+        eventDurationMinutes: Long = 60L,
+        eventRewardCoins: Long = 100L,
+        eventRules: String = "",
+        allowMultipleChoice: Boolean = false
     ) {
         val profile = currentProfile() ?: return
         val repo = communityRepository ?: return
         val community = communities.value.firstOrNull { it.id == communityId }
             ?: _fetchedActiveCommunity.value?.takeIf { it.id == communityId }
             ?: return
+        if (postType == "POLL") {
+            val pollErr = CreatorEcosystemEngine.validateCommunityPoll(pollQuestion, pollOptions)
+            if (pollErr != null) {
+                _snackbarEvents.tryEmit(pollErr)
+                return
+            }
+        }
         val effectiveText = if (postType == "EVENT" && eventTitle.isNotBlank()) {
             if (text.isBlank()) eventTitle else "$eventTitle\n$text"
         } else text
@@ -4518,11 +5089,32 @@ class GameViewModel(
                 pollQuestion = pollQuestion,
                 pollOptions = pollOptions,
                 pollDurationHours = pollDurationHours,
-                eventTimeLabel = eventDateLabel
+                eventTimeLabel = eventDateLabel,
+                channelName = channelName,
+                eventType = eventType,
+                eventDurationMinutes = eventDurationMinutes,
+                eventRewardCoins = eventRewardCoins,
+                eventRules = eventRules,
+                allowMultipleChoice = allowMultipleChoice
             ).onSuccess {
-                _snackbarEvents.tryEmit(if (postType == "POLL") "Poll published to ${community.name}!" else "Published to ${community.name}!")
+                val label = when (postType) {
+                    "POLL" -> "Poll published to ${community.name}!"
+                    "EVENT" -> "Event launched in ${community.name}!"
+                    else -> "Published to ${community.name}!"
+                }
+                _snackbarEvents.tryEmit(label)
+                // Gently spark living audience reactions shortly after publishing so healthy communities respond naturally
+                kotlinx.coroutines.delay(2_200L)
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                tickSingleLivingCommunityInternal(
+                    repo = repo,
+                    comm = community,
+                    isCurrentlyOpen = _activeCommunityId.value == communityId,
+                    activeProfileId = activePid,
+                    nowMs = System.currentTimeMillis()
+                )
             }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not post to community.")
+                _snackbarEvents.tryEmit(CreatorEcosystemEngine.userSafeErrorMessage(err, "Could not post to community."))
             }
         }
     }

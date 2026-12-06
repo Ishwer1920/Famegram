@@ -166,6 +166,7 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PersonaProfileScreen
 import com.example.ui.screens.PremiumIntroPopup
 import com.example.ui.screens.PremiumMembershipScreen
+import com.example.ui.screens.ProfileFrameStudioScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PromoteContentBottomSheet
 import com.example.ui.screens.QuotaLimitDialog
@@ -175,6 +176,12 @@ import com.example.ui.screens.SettingsAndSandboxScreen
 import com.example.ui.screens.StoryAccountDeck
 import com.example.ui.screens.StorySegmentItem
 import com.example.ui.screens.TasksAndRewardsScreen
+import com.example.ui.frames.ProfileFrameEntitlementManager
+import com.example.ui.motion.DynamicActivityCapsuleOverlay
+import com.example.ui.motion.LiquidGlassBottomNavBar
+import com.example.ui.motion.MotionPreferencesManager
+import com.example.ui.motion.MotionSettings
+import com.example.ui.motion.ProvideFameGramMotion
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.FameGramTheme
@@ -293,6 +300,7 @@ private sealed interface AppDestination {
     data object Settings : AppDestination
     data object Sandbox : AppDestination
     data object Premium : AppDestination
+    data object ProfileFrameStudio : AppDestination
     data object ManageProfiles : AppDestination
     data object Verification : AppDestination
     data object AdminDashboard : AppDestination
@@ -319,6 +327,8 @@ private fun AppRoot(
     val rootScope = rememberCoroutineScope()
     val themePrefs = remember(context) { ThemePreferencesManager(context) }
     val selectedThemeMode by themePrefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.EDITORIAL_WHITE)
+    val motionPrefs = remember(context) { MotionPreferencesManager(context) }
+    val motionSettings by motionPrefs.settingsFlow.collectAsStateWithLifecycle(initialValue = MotionSettings())
 
     val guestManager = remember(context) { GuestSessionManager(context) }
     val guestSession by guestManager.session.collectAsStateWithLifecycle()
@@ -388,31 +398,37 @@ private fun AppRoot(
             val pendingGuestMigration = if (guestSession.guestId.isNotBlank()) guestSession else null
             // Key composition and ViewModel by uid + restartNonce so surrender / account switch cleanly resets everything
             key(uid, restartNonce) {
-                AuthenticatedFameGramApp(
-                    currentUserId = uid,
-                    userDisplayName = user.displayName ?: "New Creator",
-                    userEmail = user.email ?: "creator@famegram.app",
-                    selectedThemeMode = selectedThemeMode,
-                    onSelectThemeMode = { mode ->
-                        rootScope.launch { themePrefs.setThemeMode(mode) }
-                    },
-                    pendingDeepLinkFlow = pendingDeepLinkFlow,
-                    pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
-                    onDeepLinkConsumed = onDeepLinkConsumed,
-                    pendingGuestSession = pendingGuestMigration,
-                    onClearGuestSession = { guestManager.clearGuestSession() },
-                    onSignedOutOrSwitchedAccount = {
-                        skipAutoSignIn = true
-                        currentUser = null
-                    },
-                    onRestartGameAfterSurrender = {
-                        guestManager.clearGuestSession()
-                        skipAutoSignIn = true
-                        currentUser = null
-                        showBrandIntro = true
-                        restartNonce += 1
-                    }
-                )
+                ProvideFameGramMotion(settings = motionSettings) {
+                    AuthenticatedFameGramApp(
+                        currentUserId = uid,
+                        userDisplayName = user.displayName ?: "New Creator",
+                        userEmail = user.email ?: "creator@famegram.app",
+                        selectedThemeMode = selectedThemeMode,
+                        onSelectThemeMode = { mode ->
+                            rootScope.launch { themePrefs.setThemeMode(mode) }
+                        },
+                        motionSettings = motionSettings,
+                        onUpdateMotionSettings = { next ->
+                            rootScope.launch { motionPrefs.saveSettings(next) }
+                        },
+                        pendingDeepLinkFlow = pendingDeepLinkFlow,
+                        pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
+                        onDeepLinkConsumed = onDeepLinkConsumed,
+                        pendingGuestSession = pendingGuestMigration,
+                        onClearGuestSession = { guestManager.clearGuestSession() },
+                        onSignedOutOrSwitchedAccount = {
+                            skipAutoSignIn = true
+                            currentUser = null
+                        },
+                        onRestartGameAfterSurrender = {
+                            guestManager.clearGuestSession()
+                            skipAutoSignIn = true
+                            currentUser = null
+                            showBrandIntro = true
+                            restartNonce += 1
+                        }
+                    )
+                }
             }
         }
     }
@@ -425,6 +441,8 @@ private fun AuthenticatedFameGramApp(
     userEmail: String,
     selectedThemeMode: ThemeMode,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    motionSettings: MotionSettings = MotionSettings(),
+    onUpdateMotionSettings: (MotionSettings) -> Unit = {},
     pendingDeepLinkFlow: StateFlow<String?>,
     pendingNotificationDocIdFlow: StateFlow<String?>,
     onDeepLinkConsumed: () -> Unit,
@@ -546,6 +564,7 @@ private fun AuthenticatedFameGramApp(
 
     val billingState by billingManager.state.collectAsStateWithLifecycle()
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val activeActivityCapsule by viewModel.activeActivityCapsule.collectAsStateWithLifecycle()
     val posts by viewModel.posts.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
     val followers by viewModel.followers.collectAsStateWithLifecycle()
@@ -597,6 +616,9 @@ private fun AuthenticatedFameGramApp(
     val communities by viewModel.communities.collectAsStateWithLifecycle()
     val activeCommunity by viewModel.activeCommunity.collectAsStateWithLifecycle()
     val activeCommunityPosts by viewModel.activeCommunityPosts.collectAsStateWithLifecycle()
+    val activeCommunityChat by viewModel.activeCommunityChat.collectAsStateWithLifecycle()
+    val selectedCommunityChannel by viewModel.selectedCommunityChannel.collectAsStateWithLifecycle()
+    val claimedEcosystemMissionIds by viewModel.claimedEcosystemMissionIds.collectAsStateWithLifecycle()
     val isLaunchingPromotion by viewModel.isLaunchingPromotion.collectAsStateWithLifecycle()
     val globalAdminConfig by adminVm.globalConfig.collectAsStateWithLifecycle()
     val adminSession by adminVm.adminSession.collectAsStateWithLifecycle()
@@ -935,10 +957,21 @@ private fun AuthenticatedFameGramApp(
                                         .take(2)
                                         .joinToString("") { it.first().uppercaseChar().toString() }
                                         .ifBlank { profile.username.take(2).uppercase() }
-                                    FlatEditorialBottomBar(
+                                    val effectiveNavFrameId = remember(
+                                        profile.equippedProfileFrameId,
+                                        profile.subscriptionTier,
+                                        profile.isPremium,
+                                        profile.premiumSubscriptionStatus,
+                                        profile.premiumExpiresAtEpochMs
+                                    ) {
+                                        ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+                                    }
+                                    LiquidGlassBottomNavBar(
                                         activeRoute = activeTab.route,
                                         profileAvatarKey = profile.avatarPreset.ifBlank { null },
                                         profileInitials = dockInitials,
+                                        profileFrameId = effectiveNavFrameId,
+                                        unreadNotifications = unreadNotifCount,
                                         onSelectHome = { navigateTo(AppDestination.Main(MainTab.HOME)) },
                                         onSelectExplore = { navigateTo(AppDestination.Main(MainTab.EXPLORE)) },
                                         onLongPressSearch4s = {
@@ -1307,7 +1340,8 @@ private fun AuthenticatedFameGramApp(
                                                         ) {
                                                             onSignedOutOrSwitchedAccount()
                                                         }
-                                                    }
+                                                    },
+                                                    onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) }
                                                 )
                                             }
                                         }
@@ -1460,8 +1494,11 @@ private fun AuthenticatedFameGramApp(
                                                 GoLiveScreen(
                                                     profile = profile,
                                                     liveState = activeLive,
-                                                    chatMessages = activeLiveChat,
-                                                    onStartLive = { title, cat, aud, cover, camOn, micOn, frontCam ->
+                                                    liveChat = activeLiveChat,
+                                                    communities = communities,
+                                                    liveSessions = liveSessions,
+                                                    onBack = { navigateBack() },
+                                                    onStartLive = { title, cat, aud, cover, camOn, micOn, frontCam, commId, commName, commMembers, goalLabel, goalTarget ->
                                                         realtimeVm.startLiveStream(
                                                             profile = profile,
                                                             title = title,
@@ -1472,31 +1509,42 @@ private fun AuthenticatedFameGramApp(
                                                             micEnabled = micOn,
                                                             useFrontCamera = frontCam,
                                                             adminViewerCap = globalAdminConfig.defaultLiveViewerCap,
-                                                            adminGrowthScaleFactor = globalAdminConfig.liveGrowthScaleFactor
+                                                            adminGrowthScaleFactor = globalAdminConfig.liveGrowthScaleFactor,
+                                                            linkedCommunityId = commId,
+                                                            linkedCommunityName = commName,
+                                                            linkedCommunityMembers = commMembers,
+                                                            initialGoalLabel = goalLabel,
+                                                            initialGoalTarget = goalTarget
                                                         )
                                                     },
                                                     onToggleCamera = { realtimeVm.toggleLiveCamera() },
                                                     onToggleMic = { realtimeVm.toggleLiveMic() },
                                                     onFlipCamera = { realtimeVm.flipLiveCamera() },
-                                                    onSendComment = { text -> realtimeVm.sendLiveComment(profile, text) },
-                                                    onSendHeart = { realtimeVm.sendLiveHeartReaction() },
                                                     onToggleSlowChat = { realtimeVm.toggleSlowChatMode() },
-                                                    onSendQuickReaction = { reaction -> realtimeVm.sendLiveQuickReaction(reaction) },
+                                                    onSendComment = { text -> realtimeVm.sendLiveComment(profile, text) },
+                                                    onQuickReaction = { reaction -> realtimeVm.sendLiveQuickReaction(reaction) },
                                                     onInviteGuest = { guest -> realtimeVm.inviteGuestToLive(guest) },
                                                     onRemoveGuest = { guestId -> realtimeVm.removeGuestFromLive(guestId) },
                                                     onMuteViewer = { handle -> realtimeVm.muteLiveViewer(handle) },
-                                                    onEndLive = { realtimeVm.endLiveStream() },
-                                                    onShareLive = {
-                                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                            type = "text/plain"
-                                                            putExtra(
-                                                                Intent.EXTRA_TEXT,
-                                                                "Watch @${profile.username} live on FameGram: ${activeLive.title.ifBlank { "Creator Live Studio" }}"
+                                                    onPinComment = { text -> realtimeVm.pinLiveComment(text) },
+                                                    onClearPinnedComment = { realtimeVm.clearPinnedLiveComment() },
+                                                    onSetLiveGoal = { lbl, tgt -> realtimeVm.setLiveGoal(lbl, tgt) },
+                                                    onStartLivePoll = { q, opts -> realtimeVm.startLivePoll(q, opts) },
+                                                    onVoteLivePoll = { idx -> realtimeVm.voteLivePoll(idx) },
+                                                    onCloseLivePoll = { realtimeVm.closeLivePoll() },
+                                                    onEndLive = {
+                                                        realtimeVm.endLiveStream { summary ->
+                                                            viewModel.settleLiveStreamRewards(
+                                                                settlementKey = summary.settlementKey,
+                                                                streamTitle = summary.title,
+                                                                newFollowersGained = summary.newFollowersGained,
+                                                                newCommunityMembersGained = summary.newCommunityMembersGained,
+                                                                linkedCommunityId = summary.linkedCommunityId,
+                                                                confirmedCoins = summary.confirmedRevenueCoins
                                                             )
                                                         }
-                                                        context.startActivity(Intent.createChooser(shareIntent, "Share Live Stream"))
                                                     },
-                                                    onBack = { navigateBack() }
+                                                    onDismissSummary = { realtimeVm.dismissPostLiveSummary() }
                                                 )
                                             }
                                         }
@@ -1600,7 +1648,11 @@ private fun AuthenticatedFameGramApp(
                                             onExploreTrend = { trendQuery ->
                                                 exploreInitialQuery = trendQuery
                                                 navigateTo(AppDestination.Main(MainTab.EXPLORE))
-                                            }
+                                            },
+                                            liveSessions = liveSessions,
+                                            claimedEcosystemMissionIds = claimedEcosystemMissionIds,
+                                            onClaimEcosystemMission = { viewModel.claimEcosystemMission(it) },
+                                            onOpenGoLive = { navigateTo(AppDestination.GoLive) }
                                         )
 
                                         AppDestination.Tasks -> TasksAndRewardsScreen(
@@ -1662,6 +1714,11 @@ private fun AuthenticatedFameGramApp(
                                             },
                                             onOpenVerification = {
                                                 navigateTo(AppDestination.Verification)
+                                            },
+                                            motionSettings = motionSettings,
+                                            onUpdateMotionSettings = onUpdateMotionSettings,
+                                            onOpenFrameStudio = {
+                                                navigateTo(AppDestination.ProfileFrameStudio)
                                             },
                                             onSwitchGoogleAccount = {
                                                 signOutWithCleanup(
@@ -1984,6 +2041,43 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenCommunity = { cid ->
                                                         viewModel.openCommunity(cid)
                                                         navigateTo(AppDestination.CommunityDetail(cid))
+                                                    },
+                                                    chatMessages = activeCommunityChat,
+                                                    selectedChannel = selectedCommunityChannel,
+                                                    onSelectChannel = { viewModel.selectCommunityChannel(it) },
+                                                    onSendChatMessage = { ch, txt, rHandle, rSnippet ->
+                                                        viewModel.sendCommunityChatMessage(community.id, ch, txt, rHandle, rSnippet)
+                                                    },
+                                                    onReactChat = { msgId, emoji ->
+                                                        viewModel.reactToCommunityChat(community.id, msgId, emoji)
+                                                    },
+                                                    onTogglePinChat = { msgId, pinned ->
+                                                        viewModel.togglePinCommunityChat(community.id, msgId, pinned)
+                                                    },
+                                                    onUpdateChannels = { updated ->
+                                                        viewModel.updateCommunityChannels(community.id, updated)
+                                                    },
+                                                    onClaimEventReward = { evId, evTitle ->
+                                                        viewModel.claimCommunityEventReward(community.id, evId, evTitle)
+                                                    },
+                                                    onPublishPost50 = { type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours, chName, evType, evDurMin, evCoins, evRules, multiChoice ->
+                                                        viewModel.publishCommunityPost(
+                                                            communityId = community.id,
+                                                            postType = type,
+                                                            text = text,
+                                                            mediaKey = media,
+                                                            pollQuestion = pollQ,
+                                                            pollOptions = pollOpts,
+                                                            eventTitle = evTitle,
+                                                            eventDateLabel = evDate,
+                                                            pollDurationHours = pollHours,
+                                                            channelName = chName,
+                                                            eventType = evType,
+                                                            eventDurationMinutes = evDurMin,
+                                                            eventRewardCoins = evCoins,
+                                                            eventRules = evRules,
+                                                            allowMultipleChoice = multiChoice
+                                                        )
                                                     }
                                                 )
                                             }
@@ -2020,7 +2114,23 @@ private fun AuthenticatedFameGramApp(
                                             onRestoreSubscription = { billingManager.restoreSubscriptions(silent = false) },
                                             onRedeemAccessCode = { code, onErr ->
                                                 viewModel.redeemPremiumAccessCode(code, onErr)
-                                            }
+                                            },
+                                            onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) }
+                                        )
+
+                                        AppDestination.ProfileFrameStudio -> ProfileFrameStudioScreen(
+                                            profile = profile,
+                                            onBack = { navigateBack() },
+                                            onEquipFrame = { frameId, customColorHex, speed, intensity ->
+                                                viewModel.equipProfileFrame(
+                                                    frameId = frameId,
+                                                    customColorHex = customColorHex,
+                                                    animationSpeed = speed,
+                                                    animationIntensity = intensity
+                                                )
+                                            },
+                                            onRemoveFrame = { viewModel.removeProfileFrame() },
+                                            onOpenUpgrade = { navigateTo(AppDestination.Premium) }
                                         )
 
                                         is AppDestination.Followers -> FollowersAndFollowingScreen(
@@ -2117,7 +2227,8 @@ private fun AuthenticatedFameGramApp(
                                                 viewModel.saveProfileCustomization(
                                                     handle, name, bio, web, cat, av, theme, layout, verified, cover, coverOffsetY
                                                 )
-                                            }
+                                            },
+                                            onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) }
                                         )
 
                                         is AppDestination.OwnStoryView,
@@ -2280,6 +2391,15 @@ private fun AuthenticatedFameGramApp(
                                 }
                             }
                         }
+
+                        // FameGram 4.0 Dynamic Live Activity Capsule Overlay (Animation 09)
+                        DynamicActivityCapsuleOverlay(
+                            event = activeActivityCapsule,
+                            onDismiss = { viewModel.dismissActivityCapsule() },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                        )
                     }
 
                     // Global Rolling 24h Quota Limit Upgrade Prompt

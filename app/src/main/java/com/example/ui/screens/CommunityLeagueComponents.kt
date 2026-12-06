@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
 import com.example.engine.CommunityLeagueEngine
+import com.example.engine.LivingCommunityEngine
 import com.example.model.Community
 import com.example.model.CommunityPost
 import com.example.model.PlayerProfile
@@ -196,6 +197,87 @@ fun GlobalCommunityLeaguePanel(
                     label = { Text(mode.label) },
                     modifier = Modifier.testTag("league_mode_${mode.id}")
                 )
+            }
+        }
+
+        // FameGram 5.0 Size-Normalized Community Wars Strip
+        var selectedWarCategory by remember { mutableStateOf(LivingCommunityEngine.CompetitionCategory.HIGHEST_ENGAGEMENT) }
+        val warStandings = remember(communities, selectedWarCategory) {
+            communities
+                .map { comm ->
+                    Triple(
+                        comm,
+                        LivingCommunityEngine.computeNormalizedWarScore(comm, selectedWarCategory),
+                        LivingCommunityEngine.sizeBracketFor(comm.reconciledMemberCount)
+                    )
+                }
+                .sortedByDescending { it.second }
+                .take(5)
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("community_wars_normalized_card")
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Community Wars • Size-Normalized Brackets",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(LivingCommunityEngine.CompetitionCategory.entries, key = { it.id }) { cat ->
+                        FilterChip(
+                            selected = selectedWarCategory == cat,
+                            onClick = { selectedWarCategory = cat },
+                            label = { Text(cat.label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("war_cat_${cat.id}")
+                        )
+                    }
+                }
+                warStandings.forEachIndexed { idx, (comm, warScore, bracket) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenCommunity(comm.id) }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "#${idx + 1}",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (idx == 0) FameGold else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column {
+                                Text(comm.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = "$bracket • Health ${comm.healthScore}/100",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(8.dp), color = FameEmerald.copy(alpha = 0.16f)) {
+                            Text(
+                                text = "$warScore pts",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = FameEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 

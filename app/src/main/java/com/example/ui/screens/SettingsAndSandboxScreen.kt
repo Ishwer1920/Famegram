@@ -54,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -94,6 +95,8 @@ import com.example.ui.theme.BrandGold
 import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandViolet
 import com.example.ui.theme.PremiumLuxuryGradient
+import com.example.ui.motion.GraphicsQualityMode
+import com.example.ui.motion.MotionSettings
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ThemeModeSelectorGrid
 import java.text.SimpleDateFormat
@@ -151,7 +154,10 @@ fun SettingsAndSandboxScreen(
     onBackupNow: () -> Unit = {},
     onImportBackupFile: () -> Unit = {},
     onSelectBackupFolder: () -> Unit = {},
-    onOpenVerification: () -> Unit = {}
+    onOpenVerification: () -> Unit = {},
+    motionSettings: MotionSettings = MotionSettings(),
+    onUpdateMotionSettings: (MotionSettings) -> Unit = {},
+    onOpenFrameStudio: () -> Unit = {}
 ) {
     var accessCodeInput by remember { mutableStateOf("") }
     var codeError by remember { mutableStateOf<String?>(null) }
@@ -385,6 +391,136 @@ fun SettingsAndSandboxScreen(
                                     onToggleDarkMode(mode.isDark)
                                 }
                             )
+                        }
+                    }
+
+                    // Motion & Graphics Quality Engine Card (FameGram 4.0)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_motion_graphics_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Graphics & Motion Quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "${motionSettings.qualityMode.displayName} • ${motionSettings.qualityMode.subtitle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GraphicsQualityMode.entries.forEach { preset ->
+                                    val selected = motionSettings.qualityMode == preset
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onUpdateMotionSettings(MotionSettings.forPreset(preset, motionSettings)) },
+                                        label = {
+                                            Text(
+                                                text = when (preset) {
+                                                    GraphicsQualityMode.BATTERY_SAVER -> "Battery"
+                                                    GraphicsQualityMode.BALANCED -> "Balanced"
+                                                    GraphicsQualityMode.ULTRA_EXPERIENCE -> "Ultra"
+                                                },
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("graphics_preset_${preset.name.lowercase()}")
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            MotionToggleRow(
+                                title = "Glass Blur Effects",
+                                subtitle = "Floating translucent navigation dock & glass overlays",
+                                checked = motionSettings.glassBlurEnabled,
+                                testTag = "toggle_glass_blur",
+                                onCheckedChange = { onUpdateMotionSettings(motionSettings.copy(glassBlurEnabled = it)) }
+                            )
+                            MotionToggleRow(
+                                title = "Animated Profile Frames",
+                                subtitle = "Animate equipped Pro & Max profile avatar rings",
+                                checked = motionSettings.animatedProfileFramesEnabled,
+                                testTag = "toggle_animated_frames",
+                                onCheckedChange = { onUpdateMotionSettings(motionSettings.copy(animatedProfileFramesEnabled = it)) }
+                            )
+                            MotionToggleRow(
+                                title = "Celebration Particles",
+                                subtitle = "Achievement medal sparkles, heart bursts & confetti",
+                                checked = motionSettings.celebrationParticlesEnabled,
+                                testTag = "toggle_celebration_particles",
+                                onCheckedChange = { onUpdateMotionSettings(motionSettings.copy(celebrationParticlesEnabled = it)) }
+                            )
+                            MotionToggleRow(
+                                title = "Haptic Feedback",
+                                subtitle = "Tactile confirmation on likes, saves & frame equips",
+                                checked = motionSettings.hapticFeedbackEnabled,
+                                testTag = "toggle_haptic_feedback",
+                                onCheckedChange = { onUpdateMotionSettings(motionSettings.copy(hapticFeedbackEnabled = it)) }
+                            )
+                            MotionToggleRow(
+                                title = "Reduced Motion",
+                                subtitle = "Minimize continuous loops & use crisp fade transitions",
+                                checked = motionSettings.reducedMotionEnabled,
+                                testTag = "toggle_reduced_motion",
+                                onCheckedChange = { onUpdateMotionSettings(motionSettings.copy(reducedMotionEnabled = it)) }
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Animation Intensity", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "${(motionSettings.animationIntensity * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Slider(
+                                    value = motionSettings.animationIntensity,
+                                    onValueChange = { onUpdateMotionSettings(motionSettings.copy(animationIntensity = it.coerceIn(0.5f, 1.5f))) },
+                                    valueRange = 0.5f..1.5f,
+                                    enabled = !motionSettings.reducedMotionEnabled,
+                                    modifier = Modifier.testTag("slider_animation_intensity")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenFrameStudio,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_frame_studio_btn")
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Profile Frame Studio", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1605,3 +1741,31 @@ private fun CalculatorRow(
         )
     }
 }
+
+@Composable
+private fun MotionToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+

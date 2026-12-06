@@ -1361,6 +1361,88 @@ test("Community 2.0 & Play Billing rules: private post isolation, poll voting, a
   );
 });
 
+test("FameGram 4.0 Profile Frame Entitlements enforce Free/Basic/Pro/Max boundaries in Firestore rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, created))
+  );
+
+  // FREE user attempting to equip Pro or Max frame -> MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "aurora_flow",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "infinity_crown",
+      updatedAt: updated,
+    })
+  );
+
+  // FREE user clearing frame to empty string -> succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "",
+      updatedAt: updated,
+    })
+  );
+
+  // Elevate to PRO via Admin bypass
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      isPremium: true,
+      subscriptionTier: "PRO",
+    });
+  });
+
+  // PRO user can equip Pro frame (aurora_flow), cannot equip Max frame or customize color
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "aurora_flow",
+      preferredProfileFrameId: "aurora_flow",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "royal_gold",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      profileFrameColor: "#F5D08A",
+      updatedAt: updated,
+    })
+  );
+
+  // Elevate to MAX via Admin bypass
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      isPremium: true,
+      subscriptionTier: "MAX",
+    });
+  });
+
+  // MAX user can equip Max frame AND customize accent color, speed, and intensity
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      equippedProfileFrameId: "infinity_crown",
+      preferredProfileFrameId: "infinity_crown",
+      profileFrameColor: "#F5D08A",
+      profileFrameAnimationSpeed: 1.25,
+      profileFrameAnimationIntensity: 1.15,
+      profileFrameUpdatedAt: Date.now(),
+      updatedAt: updated,
+    })
+  );
+});
+
 
 
 

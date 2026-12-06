@@ -153,7 +153,13 @@ object ProfileIsolationEngine {
         joinedCommunityIds = profile.joinedCommunityIds,
         recentSearches = profile.recentSearches,
         bioCommunityId = profile.bioCommunityId,
-        bioCommunityName = profile.bioCommunityName
+        bioCommunityName = profile.bioCommunityName,
+        equippedProfileFrameId = profile.equippedProfileFrameId,
+        preferredProfileFrameId = profile.preferredProfileFrameId,
+        profileFrameColor = profile.profileFrameColor,
+        profileFrameAnimationSpeed = profile.profileFrameAnimationSpeed,
+        profileFrameAnimationIntensity = profile.profileFrameAnimationIntensity,
+        profileFrameUpdatedAt = profile.profileFrameUpdatedAt
     )
 
     data class LegacyRecordInput(

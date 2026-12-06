@@ -459,111 +459,16 @@ fun MilestoneCelebrationDialog(
     milestone: MilestoneDefinition,
     onDismiss: () -> Unit
 ) {
-    val scale = remember { Animatable(0.75f) }
-    LaunchedEffect(milestone.id) {
-        scale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        )
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .scale(scale.value)
-                .border(2.dp, GoldEmpireGradient, RoundedCornerShape(26.dp))
-                .testTag("milestone_celebration_dialog")
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(GoldEmpireGradient),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.EmojiEvents,
-                        contentDescription = "Milestone Trophy",
-                        tint = Color.White,
-                        modifier = Modifier.size(38.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    text = "MILESTONE UNLOCKED",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = BrandAmber,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = milestone.title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "${formatCompactCount(milestone.requiredFollowers)} Followers Reached",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Reward: +${formatCompactCount(milestone.rewardCoins)} Creator Coins",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = BrandCoinGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                        milestone.unlocks.forEach { perk ->
-                            Text(
-                                text = "• $perk",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("milestone_dismiss_button")
-                ) {
-                    Text("Claim & Continue", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
+    com.example.ui.motion.AchievementMedalRevealDialog(
+        title = milestone.title,
+        subtitle = "${formatCompactCount(milestone.requiredFollowers)} Followers Reached",
+        rewardLabel = "+${formatCompactCount(milestone.rewardCoins)} Creator Coins",
+        badgeLabel = "MILESTONE UNLOCKED",
+        isMajorChampagneGold = milestone.requiredFollowers >= 100_000L,
+        onClaimOrContinue = onDismiss
+    )
 }
+
 
 @Composable
 fun SandboxUnlockedDialog(

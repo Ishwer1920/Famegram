@@ -3,8 +3,10 @@ package com.example.data
 import android.util.Log
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CommunityLeagueEngine
+import com.example.engine.LivingCommunityEngine
 import com.example.engine.ProfileIsolationEngine
 import com.example.model.Community
+import com.example.model.CommunityChatMessage
 import com.example.model.CommunityPost
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
@@ -535,7 +537,13 @@ class CommunityRepository(
         pollQuestion: String = "",
         pollOptions: List<String> = emptyList(),
         pollDurationHours: Long = 0L,
-        eventTimeLabel: String = ""
+        eventTimeLabel: String = "",
+        channelName: String = "General",
+        eventType: String = "",
+        eventDurationMinutes: Long = 60L,
+        eventRewardCoins: Long = 100L,
+        eventRules: String = "",
+        allowMultipleChoice: Boolean = false
     ): Result<String> {
         return try {
             val uid = requireUid()
@@ -543,13 +551,13 @@ class CommunityRepository(
                 "POLL", "ANNOUNCEMENT", "EVENT" -> postType.uppercase()
                 else -> "POST"
             }
-            val cleanOptions = pollOptions.map { it.trim().take(80) }.filter { it.isNotBlank() }.take(6)
+            val cleanOptions = pollOptions.map { it.trim().take(80) }.filter { it.isNotBlank() }.distinct().take(6)
             if (cleanType == "POLL") {
                 if (pollQuestion.trim().length < 3) {
                     return Result.failure(IllegalArgumentException("Enter a poll question (at least 3 characters)."))
                 }
                 if (cleanOptions.size < 2) {
-                    return Result.failure(IllegalArgumentException("Add at least 2 poll options (up to 6)."))
+                    return Result.failure(IllegalArgumentException("Add at least 2 distinct poll options (up to 6)."))
                 }
             }
             if (cleanType != "POLL" && text.trim().isEmpty() && mediaKey.isBlank()) {
@@ -562,6 +570,14 @@ class CommunityRepository(
             val safeDuration = pollDurationHours.coerceIn(0L, 168L)
             val closesAt = if (cleanType == "POLL" && safeDuration > 0L) nowMs + safeDuration * 3_600_000L else 0L
             val zeros = List(cleanOptions.size) { 0L }
+            val safeChannel = channelName.trim().ifBlank {
+                when (cleanType) {
+                    "ANNOUNCEMENT" -> "Announcements"
+                    "EVENT" -> "Events"
+                    else -> "General"
+                }
+            }.take(32)
+            val safeEventType = if (cleanType == "EVENT") eventType.trim().ifBlank { "Q_AND_A" }.take(32) else ""
 
             val postRef = communitiesCol.document(community.id).collection("posts").document()
             postRef.set(
@@ -573,6 +589,7 @@ class CommunityRepository(
                     "authorRole" to authorRole.uppercase(),
                     "isSimulatedAiAuthor" to false,
                     "postType" to cleanType,
+                    "channelName" to safeChannel,
                     "text" to text.trim().take(600),
                     "mediaKey" to mediaKey.take(250),
                     "mediaType" to mediaType.uppercase().ifBlank { "NONE" },
@@ -587,10 +604,27 @@ class CommunityRepository(
                     "pollClosesAtEpochMs" to closesAt,
                     "simulatedVotersApplied" to 0L,
                     "lastPollSimEpochMs" to nowMs,
+                    "allowMultipleChoice" to (cleanType == "POLL" && allowMultipleChoice),
                     "eventTimeLabel" to eventTimeLabel.trim().take(60),
+                    "eventType" to safeEventType,
+                    "eventStatus" to if (cleanType == "EVENT") "LIVE" else "UPCOMING",
+                    "eventStartEpochMs" to if (cleanType == "EVENT") nowMs else 0L,
+                    "eventDurationMinutes" to eventDurationMinutes.coerceIn(15L, 1440L),
+                    "eventParticipantCount" to if (cleanType == "EVENT") 1L else 0L,
+                    "eventRewardCoins" to eventRewardCoins.coerceIn(25L, 500L),
+                    "eventRewardClaimed" to false,
+                    "eventRules" to eventRules.trim().take(240),
                     "likesCount" to 0L,
+                    "simulatedLikesCount" to 0L,
+                    "reactionCounts" to emptyMap<String, Long>(),
                     "likedByUids" to emptyList<String>(),
                     "comments" to emptyList<String>(),
+                    "totalCommentsCount" to 0L,
+                    "sharesCount" to 0L,
+                    "savesCount" to 0L,
+                    "reachCount" to 0L,
+                    "publishedEpochMs" to nowMs,
+                    "lastEngagementSimEpochMs" to 0L,
                     "reportCount" to 0L,
                     "hiddenByModeration" to false,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -600,6 +634,7 @@ class CommunityRepository(
 
             val commUpdates = mutableMapOf<String, Any>(
                 "postCount" to FieldValue.increment(1L),
+                "lastOwnerActivityEpochMs" to nowMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (cleanType == "ANNOUNCEMENT" && community.ownerUid == uid) {
@@ -662,15 +697,18 @@ class CommunityRepository(
                 if (optionIndex !in live.pollOptions.indices) {
                     throw IllegalArgumentException("Selected poll option is out of range.")
                 }
-                if (uid in live.votedUids) {
-                    throw IllegalStateException("You have already voted in this poll.")
+                val voteChoiceKey = if (live.allowMultipleChoice) "${uid}_$optionIndex" else uid
+                if (voteChoiceKey in live.votedUids || (!live.allowMultipleChoice && uid in live.votedUids)) {
+                    throw IllegalStateException(
+                        if (live.allowMultipleChoice) "You already selected this option."
+                        else "You have already voted in this poll."
+                    )
                 }
 
                 val optionCount = live.pollOptions.size
                 val baseReal = if (live.realPollVotes.isNotEmpty()) {
                     List(optionCount) { idx -> live.realPollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L) }
                 } else {
-                    // Legacy poll migration: treat existing pollVotes as simulated if AI-authored else real
                     if (live.isSimulatedAiAuthor) List(optionCount) { 0L }
                     else List(optionCount) { idx -> live.pollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L) }
                 }
@@ -686,7 +724,7 @@ class CommunityRepository(
                 nextReal[optionIndex] = nextReal[optionIndex] + 1L
                 val nextTotal = List(optionCount) { idx -> nextReal[idx] + baseSim[idx] }
                 val nextChoices = live.userVoteChoices.toMutableMap().apply { put(uid, optionIndex) }
-                val nextVoters = (live.votedUids + uid).distinct()
+                val nextVoters = (live.votedUids + voteChoiceKey).distinct()
 
                 tx.update(
                     postRef,
@@ -1013,6 +1051,470 @@ class CommunityRepository(
             }
             docRef.delete().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- FAMEGRAM 5.0: LIVING COMMUNITY POST ENGAGEMENT, CHAT, CHANNELS & EVENTS ---
+
+    /**
+     * Fetches a bounded recent snapshot of posts for a community so background/offline
+     * ticks can advance engagement & polls even when that community screen isn't open.
+     */
+    suspend fun getRecentCommunityPosts(communityId: String, limitCount: Long = 12L): List<CommunityPost> {
+        if (communityId.isBlank()) return emptyList()
+        return try {
+            val snap = communitiesCol.document(communityId)
+                .collection("posts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount)
+                .get()
+                .await()
+            snap.documents.mapNotNull { doc ->
+                runCatching { doc.toObject(CommunityPost::class.java)?.copy(id = doc.id) }.getOrNull()
+            }.filterNot { it.hiddenByModeration }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(COMM_TAG, "getRecentCommunityPosts($communityId) warning: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * Atomically applies simulated engagement (reach, likes, reactions, aggregate comment count,
+     * bounded contextual visible comments, shares, saves, and event participants) to a community post.
+     */
+    suspend fun applyCommunityPostEngagementAtomic(
+        communityId: String,
+        postId: String,
+        delta: LivingCommunityEngine.CommunityPostEngagementDelta
+    ): Result<Unit> {
+        if (!delta.hasChanges || postId.startsWith("seed_")) return Result.success(Unit)
+        return try {
+            requireUid()
+            val postRef = communitiesCol.document(communityId).collection("posts").document(postId)
+            val commRef = communitiesCol.document(communityId)
+            db.runTransaction { tx ->
+                val snap = tx.get(postRef)
+                if (!snap.exists()) return@runTransaction
+                val live = snap.toObject(CommunityPost::class.java)?.copy(id = snap.id) ?: return@runTransaction
+                if (live.lastEngagementSimEpochMs >= delta.newLastSimEpochMs) return@runTransaction
+
+                val nextSimLikes = live.simulatedLikesCount + delta.likesDelta
+                val nextLikes = maxOf(live.likesCount + delta.likesDelta, live.likedByUids.size.toLong() + nextSimLikes)
+                val mergedReactions = live.reactionCounts.toMutableMap()
+                delta.reactionDeltas.forEach { (k, v) ->
+                    mergedReactions[k] = (mergedReactions[k] ?: 0L) + v
+                }
+                val mergedComments = (delta.visibleCommentsToAdd + live.comments)
+                    .distinct()
+                    .take(LivingCommunityEngine.MAX_VISIBLE_COMMENTS_PER_POST)
+                val nextTotalComments = maxOf(
+                    live.effectiveTotalCommentsCount + delta.totalCommentsDelta,
+                    mergedComments.size.toLong()
+                )
+                val updates = mutableMapOf<String, Any>(
+                    "likesCount" to nextLikes,
+                    "simulatedLikesCount" to nextSimLikes,
+                    "reactionCounts" to mergedReactions,
+                    "comments" to mergedComments,
+                    "totalCommentsCount" to nextTotalComments,
+                    "sharesCount" to (live.sharesCount + delta.sharesDelta),
+                    "savesCount" to (live.savesCount + delta.savesDelta),
+                    "reachCount" to (live.reachCount + delta.reachDelta),
+                    "lastEngagementSimEpochMs" to delta.newLastSimEpochMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (live.postType == "EVENT") {
+                    updates["eventStatus"] = delta.updatedEventStatus
+                    updates["eventParticipantCount"] = maxOf(live.eventParticipantCount, delta.updatedEventParticipants)
+                }
+                tx.update(postRef, updates)
+            }.await()
+
+            if (delta.likesDelta > 0L || delta.totalCommentsDelta > 0L) {
+                runCatching {
+                    commRef.update(
+                        mapOf(
+                            "totalSimulatedLikes" to FieldValue.increment(delta.likesDelta),
+                            "totalSimulatedComments" to FieldValue.increment(delta.totalCommentsDelta),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(COMM_TAG, "applyCommunityPostEngagementAtomic warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Persists computed Community Health (0..100), Loyalty (0..100), Online & Daily Active cohorts.
+     */
+    suspend fun updateCommunityHealthAndStatsAtomic(
+        communityId: String,
+        healthScore: Int,
+        loyaltyScore: Int,
+        onlineSimulatedCount: Long,
+        dailyActiveSimulatedCount: Long,
+        warScore: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<Unit> {
+        if (communityId.isBlank()) return Result.success(Unit)
+        return try {
+            val uid = requireUid()
+            val docRef = communitiesCol.document(communityId)
+            val snap = docRef.get().await()
+            if (!snap.exists() || snap.getString("ownerUid") != uid) return Result.success(Unit)
+            docRef.update(
+                mapOf(
+                    "healthScore" to healthScore.coerceIn(0, 100),
+                    "loyaltyScore" to loyaltyScore.coerceIn(0, 100),
+                    "onlineSimulatedCount" to onlineSimulatedCount.coerceAtLeast(0L),
+                    "dailyActiveSimulatedCount" to dailyActiveSimulatedCount.coerceAtLeast(0L),
+                    "communityWarScore" to warScore.coerceAtLeast(0L),
+                    "lastEngagementTickEpochMs" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(COMM_TAG, "updateCommunityHealthAndStatsAtomic warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saves a simulated member discussion post for an owner's active community.
+     */
+    suspend fun publishSimulatedMemberPost(communityId: String, post: CommunityPost): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val commSnap = communitiesCol.document(communityId).get().await()
+            if (!commSnap.exists() || commSnap.getString("ownerUid") != uid) return Result.success(Unit)
+            val postRef = communitiesCol.document(communityId).collection("posts").document(post.id)
+            postRef.set(
+                mapOf(
+                    "communityId" to communityId,
+                    "authorUid" to uid,
+                    "authorHandle" to post.authorHandle,
+                    "authorDisplayName" to post.authorDisplayName,
+                    "authorRole" to post.authorRole,
+                    "isSimulatedAiAuthor" to true,
+                    "postType" to "POST",
+                    "channelName" to post.channelName,
+                    "text" to post.text.take(400),
+                    "mediaKey" to "",
+                    "mediaType" to "NONE",
+                    "likesCount" to 0L,
+                    "simulatedLikesCount" to 0L,
+                    "reactionCounts" to emptyMap<String, Long>(),
+                    "likedByUids" to emptyList<String>(),
+                    "comments" to emptyList<String>(),
+                    "totalCommentsCount" to 0L,
+                    "sharesCount" to 0L,
+                    "savesCount" to 0L,
+                    "reachCount" to 0L,
+                    "publishedEpochMs" to post.publishedEpochMs,
+                    "lastEngagementSimEpochMs" to 0L,
+                    "reportCount" to 0L,
+                    "hiddenByModeration" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(COMM_TAG, "publishSimulatedMemberPost warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Real-time observer for bounded community chat messages across channels.
+     */
+    fun observeCommunityChat(communityId: String, limitCount: Long = 60L): Flow<List<CommunityChatMessage>> = callbackFlow {
+        if (communityId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg: ListenerRegistration = communitiesCol.document(communityId)
+            .collection("chat")
+            .orderBy("createdAtEpochMs", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(COMM_TAG, "observeCommunityChat warning: ${err.message}")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val msgs = snap?.documents?.mapNotNull { doc ->
+                    runCatching { doc.toObject(CommunityChatMessage::class.java)?.copy(id = doc.id) }.getOrNull()
+                }?.sortedBy { it.createdAtEpochMs } ?: emptyList()
+                trySend(msgs)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun sendCommunityChatMessage(
+        community: Community,
+        channelName: String,
+        senderHandle: String,
+        senderDisplayName: String,
+        senderRole: String,
+        text: String,
+        replyToHandle: String = "",
+        replyToSnippet: String = ""
+    ): Result<String> {
+        return try {
+            val uid = requireUid()
+            val clean = text.trim().take(320)
+            if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Message cannot be empty."))
+            if (community.isSimulatedSeed) {
+                ensureSeedCommunityPersisted(community)
+            }
+            val nowMs = System.currentTimeMillis()
+            val mentions = Regex("@([A-Za-z0-9._]+)").findAll(clean).map { it.groupValues[1] }.distinct().take(5).toList()
+            val msgRef = communitiesCol.document(community.id).collection("chat").document()
+            msgRef.set(
+                mapOf(
+                    "communityId" to community.id,
+                    "channelName" to channelName.trim().ifBlank { "General" }.take(32),
+                    "senderUid" to uid,
+                    "senderHandle" to senderHandle.trim().take(40),
+                    "senderDisplayName" to senderDisplayName.trim().take(60),
+                    "senderRole" to senderRole.uppercase(),
+                    "personalityTag" to if (senderRole.equals("OWNER", ignoreCase = true)) "Host" else "Member",
+                    "isSimulated" to false,
+                    "text" to clean,
+                    "replyToHandle" to replyToHandle.trim().take(40),
+                    "replyToSnippet" to replyToSnippet.trim().take(64),
+                    "mentionedHandles" to mentions,
+                    "reactionCounts" to emptyMap<String, Long>(),
+                    "pinned" to false,
+                    "createdAtEpochMs" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (community.ownerUid == uid) {
+                runCatching {
+                    communitiesCol.document(community.id).update(
+                        mapOf(
+                            "lastOwnerActivityEpochMs" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(msgRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSimulatedChatMessagesBatch(
+        community: Community,
+        messages: List<CommunityChatMessage>
+    ): Result<Unit> {
+        if (messages.isEmpty()) return Result.success(Unit)
+        return try {
+            val uid = requireUid()
+            if (community.isSimulatedSeed) {
+                ensureSeedCommunityPersisted(community)
+            }
+            val batch = db.batch()
+            val chatCol = communitiesCol.document(community.id).collection("chat")
+            messages.take(LivingCommunityEngine.MAX_SIM_CHAT_BATCH_PER_TICK).forEach { msg ->
+                val ref = chatCol.document(msg.id.ifBlank { "sim_${System.currentTimeMillis()}" })
+                batch.set(
+                    ref,
+                    mapOf(
+                        "communityId" to community.id,
+                        "channelName" to msg.channelName.ifBlank { "General" },
+                        "senderUid" to uid,
+                        "senderHandle" to msg.senderHandle,
+                        "senderDisplayName" to msg.senderDisplayName,
+                        "senderRole" to msg.senderRole,
+                        "personalityTag" to msg.personalityTag,
+                        "isSimulated" to true,
+                        "text" to msg.text.take(320),
+                        "replyToHandle" to msg.replyToHandle,
+                        "replyToSnippet" to msg.replyToSnippet,
+                        "mentionedHandles" to msg.mentionedHandles,
+                        "reactionCounts" to msg.reactionCounts,
+                        "pinned" to false,
+                        "createdAtEpochMs" to msg.createdAtEpochMs,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            if (community.ownerUid == uid) {
+                runCatching {
+                    communitiesCol.document(community.id).update(
+                        mapOf(
+                            "totalSimulatedChatMessages" to FieldValue.increment(messages.size.toLong()),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(COMM_TAG, "addSimulatedChatMessagesBatch warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactToCommunityChatMessage(communityId: String, messageId: String, emoji: String): Result<Unit> {
+        return try {
+            requireUid()
+            val ref = communitiesCol.document(communityId).collection("chat").document(messageId)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                val live = snap.toObject(CommunityChatMessage::class.java) ?: return@runTransaction
+                val next = live.reactionCounts.toMutableMap()
+                next[emoji] = (next[emoji] ?: 0L) + 1L
+                tx.update(ref, mapOf("reactionCounts" to next))
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePinCommunityChatMessage(communityId: String, messageId: String, pinned: Boolean): Result<Unit> {
+        return try {
+            requireUid()
+            communitiesCol.document(communityId).collection("chat").document(messageId)
+                .update(mapOf("pinned" to pinned))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCommunityChannels(communityId: String, channels: List<String>): Result<Unit> {
+        return try {
+            val uid = requireUid()
+            val clean = channels.map { it.trim().take(28) }.filter { it.length >= 2 }.distinct().take(12)
+            if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Keep at least one community channel."))
+            val docRef = communitiesCol.document(communityId)
+            val snap = docRef.get().await()
+            if (snap.getString("ownerUid") != uid) {
+                return Result.failure(IllegalStateException("Only the community owner can manage channels."))
+            }
+            docRef.update(
+                mapOf(
+                    "channels" to clean,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Strictly idempotent Community Event reward settlement (prevents duplicate claims).
+     */
+    suspend fun claimCommunityEventRewardAtomic(
+        communityId: String,
+        eventPostId: String
+    ): Result<Long> {
+        return try {
+            val uid = requireUid()
+            val commRef = communitiesCol.document(communityId)
+            val postRef = commRef.collection("posts").document(eventPostId)
+            val userRef = db.collection("users").document(uid)
+            val txDocRef = userRef.collection("transactions").document()
+
+            val coins = db.runTransaction { tx ->
+                val commSnap = tx.get(commRef)
+                val liveComm = commSnap.toObject(Community::class.java)?.copy(id = commSnap.id)
+                    ?: throw IllegalStateException("Community not found.")
+                if (liveComm.ownerUid != uid) {
+                    throw IllegalStateException("Only the community owner can claim event rewards.")
+                }
+                val postSnap = tx.get(postRef)
+                val livePost = postSnap.toObject(CommunityPost::class.java)?.copy(id = postSnap.id)
+                    ?: throw IllegalStateException("Event not found.")
+                if (livePost.postType != "EVENT") {
+                    throw IllegalStateException("Selected post is not a community event.")
+                }
+                if (livePost.eventRewardClaimed) {
+                    throw IllegalStateException("Event reward already claimed.")
+                }
+                val reward = livePost.eventRewardCoins.coerceIn(25L, 500L)
+                val userSnap = tx.get(userRef)
+                val curCoins = userSnap.getLong("coins") ?: 0L
+                val curEarned = userSnap.getLong("totalCoinsEarned") ?: 0L
+                val nextCoins = curCoins + reward
+
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "eventRewardClaimed" to true,
+                        "eventStatus" to "COMPLETED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    commRef,
+                    mapOf(
+                        "eventsCompletedCount" to (liveComm.eventsCompletedCount + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    userRef,
+                    mapOf(
+                        "coins" to nextCoins,
+                        "totalCoinsEarned" to (curEarned + reward),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(
+                    txDocRef,
+                    mapOf(
+                        "userId" to uid,
+                        "category" to "MILESTONE",
+                        "title" to "Event Reward: ${livePost.eventTitle.take(50)}",
+                        "amount" to reward,
+                        "balanceAfter" to nextCoins,
+                        "isPurchasedSource" to false,
+                        "referenceId" to "event_${eventPostId.take(48)}",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                reward
+            }.await()
+            Result.success(coins)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -841,7 +842,8 @@ fun EditProfileAndPreviewScreen(
         verifiedBadge: Boolean,
         coverBannerPreset: String,
         coverOffsetY: Double
-    ) -> Unit
+    ) -> Unit,
+    onOpenFrameStudio: () -> Unit = {}
 ) {
     var selectedTab by remember(startInPreview) { mutableIntStateOf(if (startInPreview) 1 else 0) }
     var username by remember(profile.username) { mutableStateOf(profile.username) }
@@ -933,20 +935,43 @@ fun EditProfileAndPreviewScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CreatorAvatar(
+                        val effectiveFrameId = remember(
+                            profile.equippedProfileFrameId,
+                            profile.subscriptionTier,
+                            profile.isPremium,
+                            profile.premiumSubscriptionStatus,
+                            profile.premiumExpiresAtEpochMs
+                        ) {
+                            com.example.ui.frames.ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+                        }
+                        com.example.ui.frames.AnimatedProfileAvatar(
                             initials = displayName.take(2),
                             mediaKey = avatarPreset,
                             size = 86.dp,
-                            showStoryRing = true
+                            frameId = effectiveFrameId,
+                            customTintHex = profile.profileFrameColor,
+                            animationSpeed = profile.profileFrameAnimationSpeed,
+                            animationIntensity = profile.profileFrameAnimationIntensity,
+                            renderMode = com.example.ui.frames.FrameRenderMode.FULL
                         )
-                        OutlinedButton(
-                            onClick = {
-                                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Choose Photo")
                             }
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Choose Profile Photo")
+                            OutlinedButton(
+                                onClick = onOpenFrameStudio,
+                                modifier = Modifier.testTag("edit_profile_open_frame_studio")
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Profile Frames")
+                            }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(CURATED_MEDIA_PRESETS, key = { it.key }) { preset ->

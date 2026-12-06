@@ -1704,11 +1704,24 @@ private fun EditorialOwnPostCard(
                         modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CreatorAvatar(
+                        val postFrameId = remember(
+                            profile.equippedProfileFrameId,
+                            profile.subscriptionTier,
+                            profile.isPremium,
+                            profile.premiumSubscriptionStatus,
+                            profile.premiumExpiresAtEpochMs
+                        ) {
+                            com.example.ui.frames.ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+                        }
+                        com.example.ui.frames.AnimatedProfileAvatar(
                             initials = profile.displayName.take(2),
                             mediaKey = profile.avatarPreset,
                             size = 30.dp,
-                            showStoryRing = false
+                            frameId = postFrameId,
+                            customTintHex = profile.profileFrameColor,
+                            animationSpeed = profile.profileFrameAnimationSpeed,
+                            animationIntensity = profile.profileFrameAnimationIntensity,
+                            renderMode = com.example.ui.frames.FrameRenderMode.SIMPLIFIED
                         )
                         Spacer(Modifier.width(8.dp))
                         Column {
@@ -1943,28 +1956,28 @@ private fun EditorialOwnPostCard(
                     }
                 }
 
-                // Animated Double-Tap Heart
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showHeartOverlay,
-                    enter = scaleIn() + fadeIn(),
-                    exit = scaleOut() + fadeOut(),
+                // FameGram 4.0 Double-Tap Heart Burst Overlay (Animation 04)
+                com.example.ui.motion.DoubleTapHeartBurstOverlay(
+                    triggerNonce = if (showHeartOverlay) 1 else 0,
                     modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = null,
-                        tint = BrandCoral.copy(alpha = 0.92f),
-                        modifier = Modifier.size(92.dp)
-                    )
-                }
+                )
             }
 
             // Caption & Metadata Footer
             var captionExpanded by remember(post.id) { mutableStateOf(false) }
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Uploaded Reference 05: Live Rolling Engagement Capsule Pill
+                if (post.likesCount > 0L || post.commentsCount > 0L || post.sharesCount > 0L) {
+                    com.example.ui.motion.EngagementCapsulePill(
+                        likesCount = post.likesCount,
+                        commentsCount = post.commentsCount,
+                        followersOrSharesCount = post.sharesCount,
+                        modifier = Modifier.testTag("post_engagement_capsule_${post.id}")
+                    )
+                }
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {

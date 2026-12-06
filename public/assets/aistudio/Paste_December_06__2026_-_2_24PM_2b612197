@@ -1,0 +1,2549 @@
+# FAMEGRAM — CINEMATIC UI & MOTION EXPERIENCE 4.0
+## MASTER DEVELOPMENT AND IMPLEMENTATION PROMPT
+
+---
+
+## 1. ROLE AND DEVELOPMENT OBJECTIVE
+
+Act as a coordinated team of:
+
+- Senior Android application developers.
+- Kotlin and Jetpack Compose architects.
+- Professional mobile UI/UX designers.
+- Motion graphics designers.
+- Game economy engineers.
+- Social media simulation engineers.
+- Firebase backend engineers.
+- Subscription and entitlement specialists.
+- Mobile performance engineers.
+- Accessibility specialists.
+- Quality assurance engineers.
+
+Your responsibility is to upgrade the EXISTING FameGram influencer and social media simulation game into a premium, cinematic, interactive and professionally designed application.
+
+Combine the design principles of:
+
+- Instagram's clean, photographic social media experience.
+- Snapchat's fluid gestures and responsive interactions.
+- Discord's engaging community ecosystem.
+- Modern liquid glass interface design.
+- Premium mobile game progression and achievement systems.
+
+Maintain FameGram's own unique branding and identity.
+
+The final application must feel like a real social media platform combined with an engaging creator simulation game.
+
+The design balance should be approximately:
+
+- 90% professional social media interface.
+- 10% expressive gaming effects.
+
+Do not turn FameGram into a neon-heavy gaming dashboard.
+
+Do not directly copy another application's branding, proprietary assets or complete interface.
+
+This is a production-oriented upgrade of the existing application, NOT a new application.
+
+---
+
+## 2. NON-NEGOTIABLE PROJECT PRESERVATION RULES
+
+Before making any changes, inspect the entire existing project.
+
+Identify:
+
+- Existing application architecture.
+- Programming languages and frameworks.
+- Navigation architecture.
+- UI components and themes.
+- Firebase integration, if present.
+- Local persistence.
+- Game simulation engine.
+- Community management system.
+- Community promotion system.
+- Existing subscription system.
+- Player progression.
+- Wallet and economy.
+- Creator profiles.
+- Polls.
+- Leaderboards.
+- Existing animation implementations.
+- Existing asset libraries.
+
+Preserve all existing working functionality.
+
+DO NOT:
+
+- Delete existing navigation destinations.
+- Remove the existing bottom navigation bar.
+- Reset player progress.
+- Reset followers or community members.
+- Delete existing communities.
+- Reset wallet balances.
+- Change existing subscription prices.
+- Change existing billing product identifiers.
+- Remove existing gameplay mechanics.
+- Replace working Firebase configurations.
+- Overwrite existing database records unnecessarily.
+- Remove existing creator profiles.
+- Revert Community 2.0 improvements.
+- Replace functional screens with static mockups.
+- Introduce nonfunctional placeholder buttons.
+- Generate fake gameplay statistics through animation code.
+- Rewrite the entire application without a demonstrated technical requirement.
+
+Create a safe checkpoint or backup before making significant changes.
+
+If the previous Community 2.0 operation is still running, do not make conflicting changes to shared files until that operation is completed and stabilized.
+
+Inspect the actual technology stack before implementing.
+
+Kotlin and Jetpack Compose are the preferred Android implementation technologies for this upgrade. If the existing project uses another framework, preserve that framework and implement equivalent functionality unless an explicit migration has been approved.
+
+Do not force a framework migration.
+
+---
+
+## 3. ATTACHED DESIGN AND ANIMATION REFERENCES
+
+Use the attached social media UI reference image as the primary visual design direction.
+
+Study its:
+
+- Clean white interface.
+- Circular story thumbnails.
+- Large photographic feed cards.
+- Rounded media containers.
+- Creator information overlays.
+- Immersive full-screen media viewer.
+- Large profile cover photograph.
+- Circular overlapping profile avatar.
+- Minimal profile statistics.
+- Clean action buttons.
+- Professional media gallery.
+- Consistent spacing.
+- Minimal iconography.
+
+Also inspect the following five uploaded animation videos:
+
+1. reward_animation.mp4
+2. button_load.mp4
+3. loading_2.mp4
+4. loading_animation.mp4
+5. number_count_animation.mp4
+
+Use these videos as motion design references.
+
+Analyze their movement, visual composition, timing, color, easing and intended emotional effect.
+
+Do not assume that every video must be played directly inside the application.
+
+Recreate or optimize the animations using appropriate native animation technologies where practical.
+
+Preserve their recognizable motion characteristics while adapting them to FameGram's professional visual identity.
+
+If any referenced file is unavailable, report the missing asset instead of pretending it was inspected.
+
+Verify asset licensing before incorporating third-party animation files into a commercially distributed build.
+
+---
+
+## 4. CENTRALIZED FAMEGRAM DESIGN SYSTEM
+
+Create or extend a reusable centralized design system.
+
+### Light theme
+
+- Background: #F8F9FB
+- Surface: #FFFFFF
+- Primary text: #151515
+- Secondary text: #777777
+- Suggested accent: #FF5733
+- Divider: #E9E9ED
+
+### Dark theme
+
+- Background: #101114
+- Surface: #1B1C20
+- Primary text: #F8F8FA
+- Secondary text: #A0A0A8
+- Suggested accent: #FF7052
+- Divider: #2A2B31
+
+Preserve the existing FameGram brand accent if it is already established.
+
+Use champagne gold selectively for premium identity, rare achievements and major milestones.
+
+### Design tokens
+
+Create consistent tokens for:
+
+- Colors.
+- Typography.
+- Spacing.
+- Corner radius.
+- Elevation.
+- Shadows.
+- Icon sizing.
+- Animation durations.
+- Animation easing.
+- Glass opacity.
+- Blur intensity.
+- Accessibility settings.
+
+Suggested corner radii:
+
+- Small controls: 10–12 dp.
+- Standard cards: 16–20 dp.
+- Large media cards: 20–24 dp.
+- Glass navigation: 28–32 dp.
+- Profile pictures: Perfect circles.
+
+Use clean typography and restrained visual effects.
+
+Maintain sufficient contrast in both light and dark modes.
+
+Avoid unnecessary gradients, excessive shadows, oversized icons and decorative elements that reduce readability.
+
+---
+
+## 5. LIQUID GLASS NAVIGATION 2.0
+
+HIGH PRIORITY: DO NOT REMOVE THE EXISTING NAVIGATION BAR.
+
+Preserve every existing navigation destination, route, tab, notification indicator and navigation behavior.
+
+Upgrade its visual appearance into a floating, adaptive liquid glass navigation system.
+
+### Visual requirements
+
+Implement:
+
+- Translucent frosted glass.
+- Adaptive light and dark tint.
+- Rounded floating container.
+- Thin translucent border.
+- Subtle reflective highlights.
+- Soft elevation.
+- Background blur where supported.
+- Readable icons and labels.
+- Smooth active-tab indicator.
+- Animated notification indicators.
+
+The navigation bar should appear to float above the content.
+
+Content may scroll behind the navigation surface where appropriate.
+
+Do not blur the icons or labels themselves.
+
+### Liquid Glass Sliding Indicator
+
+When a user selects another tab:
+
+- Move the selected glass indicator smoothly toward the new destination.
+- Apply a restrained spring effect.
+- Animate the selected icon with a small scale transition.
+- Provide optional subtle haptic feedback.
+- Preserve the previous tab's scroll position.
+
+Suggested duration: 250–350 milliseconds.
+
+### Technical requirements
+
+- Preserve the existing navigation graph.
+- Preserve back-stack behavior.
+- Respect Android system navigation insets.
+- Respect keyboard insets.
+- Support gesture navigation.
+- Prevent duplicate navigation bars.
+- Support different screen sizes.
+- Avoid clipping.
+- Maintain sufficient contrast over photographic content.
+
+Use real backdrop blur only where supported and performant.
+
+Do not confuse foreground content blur with actual backdrop blur.
+
+Provide an optimized translucent fallback on devices where real-time backdrop blur is unavailable or expensive.
+
+Glass navigation must be available to Free, Pro and Max users.
+
+---
+
+## 6. CINEMATIC HOME FEED REDESIGN
+
+Redesign the existing home feed using the attached reference image.
+
+### Header
+
+Preserve the existing FameGram identity and functional header actions.
+
+Provide a clean layout for:
+
+- Search.
+- Notifications.
+- Messages.
+- Existing creator controls.
+- Dynamic Activity Capsule, when relevant.
+
+### Story carousel
+
+Implement:
+
+- Circular story thumbnails.
+- Clean story status rings.
+- Create Story action.
+- Smooth horizontal scrolling.
+- Seen and unseen story states.
+- Live event indicators where supported.
+- Community story indicators where supported.
+
+Do not confuse premium animated profile frames with unread story indicators.
+
+### Feed cards
+
+Create immersive media-focused cards with:
+
+- Large rounded photographs or videos.
+- Creator avatar.
+- Username.
+- Follow action.
+- Verification badge.
+- Post options.
+- Caption.
+- Like button.
+- Comment button.
+- Share button.
+- Save button.
+- Engagement counters.
+- Community promotion CTA where applicable.
+
+Use subtle photographic gradient overlays when text appears over media.
+
+Preserve support for text-only posts, polls and other existing post formats.
+
+Do not force every post into a photographic layout.
+
+### Full-screen content viewer
+
+When a player opens a photograph, reel or supported media:
+
+- Expand the selected media into an immersive viewer.
+- Preserve the aspect ratio.
+- Animate rounded corners toward the full-screen layout.
+- Display existing engagement controls.
+- Support existing swipe gestures.
+- Restore the previous feed position on return.
+
+Suggested transition duration: 250–350 milliseconds.
+
+Use shared-element transitions where supported.
+
+Provide a simple fade or slide fallback when a shared-element transition is unavailable.
+
+---
+
+## 7. PROFILE PAGE COMPLETE REDESIGN
+
+Upgrade personal and public profiles.
+
+### Profile layout
+
+Implement:
+
+- Large cover photograph.
+- Perfectly circular profile picture overlapping the cover.
+- Creator name.
+- Username.
+- Verification badge.
+- Subscription identity where appropriate.
+- Biography.
+- Community link in biography.
+- Followers.
+- Following.
+- Posts.
+- Existing creator statistics.
+- Follow or Edit Profile button.
+- Message button where supported.
+- Insights for authorized users.
+- Existing profile customization options.
+
+Create a professional media gallery with existing tabs for posts, reels and supported content categories.
+
+Use a masonry-style layout only where it improves presentation and does not interfere with media ordering.
+
+### Profile transitions
+
+When a user opens another creator's profile:
+
+- Animate the source avatar toward its profile position where practical.
+- Reveal the cover image smoothly.
+- Fade or slide the statistics into place.
+- Preserve navigation and scroll state.
+
+Suggested duration: 250–350 milliseconds.
+
+Do not expose private creator analytics to unauthorized users.
+
+Do not change existing profile data simply to match the reference image.
+
+---
+
+## 8. PREMIUM ANIMATED PROFILE FRAME ENGINE
+
+Create a reusable animated profile avatar system.
+
+Every profile picture must remain a perfect circle.
+
+Only the surrounding frame should animate.
+
+Never rotate, distort, stretch or incorrectly crop the actual profile photograph.
+
+Suggested reusable components:
+
+- AnimatedProfileAvatar
+- ProfileFrameRenderer
+- ProfileFrameRegistry
+- ProfileFrameStudio
+- ProfileFrameEntitlementManager
+- ProfileFramePerformanceController
+
+Adapt component names to the existing architecture.
+
+Support:
+
+- Animated gradient rings.
+- Traveling reflections.
+- Rotating outer highlights.
+- Breathing glow.
+- Orbiting particles.
+- Metallic shimmer.
+- Holographic colors.
+- Static fallback rendering.
+
+Reserve sufficient layout space for animated frames.
+
+Do not allow animation to cause layout shifts or cover usernames, badges and nearby controls.
+
+---
+
+## 9. SUBSCRIPTION ENTITLEMENT RULES
+
+Integrate all premium profile frames with the EXISTING subscription architecture.
+
+Do not create an independent subscription system.
+
+Do not change existing plan prices, billing products, renewal periods or unrelated subscription benefits.
+
+### FREE PLAN
+
+- Standard circular profile picture.
+- Standard static frame.
+- No animated frame can be equipped.
+- Ability to preview locked premium frames.
+- Access to all basic functional UI animations.
+- Access to glass navigation.
+- Access to standard gameplay celebrations.
+
+### PRO PLAN
+
+Unlock exactly three animated profile frames:
+
+1. Aurora Flow.
+2. Solar Pulse.
+3. Ocean Flow.
+
+Pro users can preview, equip, change and remove these three frames.
+
+### MAX PLAN
+
+Unlock all twelve animated profile frames.
+
+Max users receive all three Pro frames and all nine Max-exclusive frames.
+
+Future animated profile frame additions should be available to Max according to the existing entitlement architecture.
+
+Additional Max customization options may include:
+
+- Supported frame colors.
+- Animation speed.
+- Animation intensity.
+- Alternative celebration styles.
+- Alternative loading styles.
+
+Treat these additional customization options as optional extensions.
+
+Do not change unrelated subscription benefits or introduce additional billing products without approval.
+
+All basic functional animations must remain available to every subscription tier.
+
+Premium subscriptions should unlock personal identity and customization, not basic application responsiveness.
+
+---
+
+## 10. COMPLETE TWELVE-FRAME ANIMATION COLLECTION
+
+### PRO FRAME 01 — AURORA FLOW
+
+Visual design:
+
+- Purple, mint and soft pink gradient.
+- Thin circular ring.
+- Smooth traveling gradient.
+- Restrained outer glow.
+
+Animation cycle: 5–7 seconds.
+
+### PRO FRAME 02 — SOLAR PULSE
+
+Visual design:
+
+- Warm coral-orange.
+- Champagne gold.
+- Gentle breathing light.
+- Soft radial illumination.
+
+Animation cycle: 2–3 seconds.
+
+### PRO FRAME 03 — OCEAN FLOW
+
+Visual design:
+
+- Deep blue and cyan.
+- Smooth wave-like movement.
+- Traveling highlights.
+
+Animation cycle: 4–6 seconds.
+
+### MAX FRAME 04 — ROYAL GOLD
+
+Visual design:
+
+- Metallic champagne gold.
+- Elegant reflective surface.
+- Traveling gold shimmer.
+
+Animation cycle: 4–6 seconds.
+
+### MAX FRAME 05 — GALAXY ORBIT
+
+Visual design:
+
+- Midnight blue and violet.
+- Small orbiting stars.
+- Controlled celestial particles.
+
+Animation cycle: 5–8 seconds.
+
+### MAX FRAME 06 — DIAMOND FROST
+
+Visual design:
+
+- Ice blue, silver and white.
+- Crystal reflections.
+- Occasional restrained sparkles.
+
+Animation cycle: 4–6 seconds.
+
+### MAX FRAME 07 — CRIMSON FLAME
+
+Visual design:
+
+- Deep red and orange.
+- Flame-like traveling gradients.
+- Minimal moving embers.
+
+Animation cycle: 3–5 seconds.
+
+### MAX FRAME 08 — CYBER CIRCUIT
+
+Visual design:
+
+- Thin cyan technological ring.
+- Animated circuit segments.
+- Traveling electrical highlights.
+
+Animation cycle: 3–5 seconds.
+
+### MAX FRAME 09 — ECLIPSE
+
+Visual design:
+
+- Dark metallic circular frame.
+- Golden traveling light.
+- Cinematic eclipse-inspired halo.
+
+Animation cycle: 5–7 seconds.
+
+### MAX FRAME 10 — PRISM
+
+Visual design:
+
+- Holographic multicolor reflections.
+- Smooth iridescent color changes.
+- Premium glass-like surface.
+
+Animation cycle: 6–8 seconds.
+
+Avoid rapid rainbow flashing.
+
+### MAX FRAME 11 — CELESTIAL
+
+Visual design:
+
+- Silver and lavender.
+- Gentle star twinkles.
+- Soft opacity transitions.
+
+Animation cycle: 5–8 seconds.
+
+### MAX FRAME 12 — INFINITY CROWN
+
+Create FameGram's signature premium frame.
+
+Visual design:
+
+- Gold and violet circular ring.
+- Small crown emblem above the avatar.
+- Controlled traveling reflections.
+- Occasional crown shimmer.
+
+Animation cycle: 5–7 seconds.
+
+This should be the most prestigious initial profile frame without becoming visually overwhelming.
+
+---
+
+## 11. PROFILE FRAME STUDIO
+
+Add a dedicated Profile Frame Studio.
+
+Suggested navigation:
+
+Profile → Edit Profile → Profile Frame Studio.
+
+Also provide an entry point from the existing subscription benefits screen.
+
+Include:
+
+- Large live avatar preview.
+- Current equipped frame.
+- Pro collection.
+- Max collection.
+- Frame names.
+- Locked frame indicators.
+- Animation previews.
+- Equip Frame button.
+- Remove Frame button.
+- Restore Default action.
+- Upgrade action.
+- Supported customization controls.
+
+Allow users to preview locked frames without equipping them.
+
+A locked frame must never be applied through client-side manipulation.
+
+Route upgrades through the existing subscription purchase system.
+
+Do not automatically initiate purchases when users select locked frames.
+
+Persist frame selection only after validation.
+
+### Cross-application visibility
+
+Integrate the reusable avatar component into:
+
+- Personal profiles.
+- Public profiles.
+- Feed creator avatars.
+- Story carousels.
+- Community owner profiles.
+- Community member lists.
+- Leaderboards.
+- Comments.
+- Messages.
+- Creator search results.
+
+Use full animations for large profile avatars.
+
+Use simplified effects for smaller avatars.
+
+Use static representations in dense lists or performance-sensitive situations.
+
+A Free user must be able to view another user's equipped Pro or Max frame.
+
+Entitlements control who can equip the frame, not who can view it.
+
+---
+
+## 12. UPLOADED ANIMATION 01 — ACHIEVEMENT MEDAL
+
+Reference asset: reward_animation.mp4.
+
+Create a premium FameGram Achievement Reveal inspired by the uploaded medal and sparkle animation.
+
+### Placement
+
+- Achievement screen.
+- Follower milestones.
+- Community member milestones.
+- Creator mission completion.
+- Rare achievements.
+- Major leaderboard achievements.
+- Competition rewards.
+- Creator awards.
+
+### Trigger
+
+Play only after the underlying game engine confirms that an achievement has been unlocked.
+
+Examples:
+
+- Reaching 1,000 followers.
+- Reaching 10,000 followers.
+- Reaching 100,000 followers.
+- Reaching 1 million followers.
+- Reaching major community membership milestones.
+- Entering significant leaderboard positions.
+- Winning a creator competition.
+
+Use existing achievement thresholds wherever already defined.
+
+### Animation sequence
+
+1. Background subtly dims.
+2. Medal scales into view.
+3. Restrained sparkles appear.
+4. Achievement title fades in.
+5. Reward information appears.
+6. Claim or Continue action becomes available.
+
+Suggested playback: 1.5–2.5 seconds.
+
+Do not play this animation for every minor gameplay event.
+
+Do not invent new rewards or duplicate existing rewards.
+
+Allow users to skip the animation.
+
+Reward claims must remain idempotent.
+
+---
+
+## 13. UPLOADED ANIMATION 02 — ALIEN CONNECT
+
+Reference asset: button_load.mp4.
+
+Recreate the playful alien/UFO connection animation as a special FameGram social interaction.
+
+### Placement
+
+- Creator networking.
+- Special AI creator interactions.
+- Creator collaboration requests.
+- Brand collaboration connections.
+- Special community welcome events.
+- Supported social events.
+
+### Animation sequence
+
+1. User taps Connect.
+2. Button enters a pending state.
+3. UFO and alien motion appears.
+4. A subtle beam or connection effect plays.
+5. The animation transitions into the confirmed result.
+
+Suggested initial motion: 800–1,500 milliseconds.
+
+If the operation takes longer, transition into an appropriate loading state.
+
+Do not show Connected until the operation succeeds.
+
+For failed operations:
+
+- Stop the animation.
+- Display an understandable error.
+- Restore the appropriate action.
+- Provide retry where supported.
+
+Do not use this elaborate animation on every ordinary Follow or Join button.
+
+Use simpler microinteractions for frequent actions.
+
+---
+
+## 14. UPLOADED ANIMATION 03 — THREE-DOT FLUID LOADER
+
+Reference asset: loading_2.mp4.
+
+Create a lightweight three-dot bouncing loading animation.
+
+Preserve the recognizable fluid motion of the uploaded turquoise dots.
+
+Adapt the colors to the active FameGram theme.
+
+### Placement
+
+- Community discovery.
+- Creator search.
+- Profile loading.
+- Leaderboard loading.
+- AI content generation.
+- Message loading.
+- Cloud synchronization.
+- Initial game loading.
+- Other actively awaited operations.
+
+Suggested loading messages:
+
+- Discovering communities…
+- Finding creators…
+- Loading profile…
+- Updating rankings…
+- Creating your content…
+- Syncing your progress…
+
+Animation cycle: 800–1,200 milliseconds.
+
+### Requirements
+
+- Use native drawing and animation APIs where practical.
+- Avoid playing the entire original video for each loading operation.
+- Stop immediately when the operation completes.
+- Do not artificially delay the user.
+- Provide timeout, retry and failure states.
+- Use static or reduced-motion alternatives.
+
+Use skeleton placeholders instead of blocking loaders for normal feed content loading where appropriate.
+
+---
+
+## 15. UPLOADED ANIMATION 04 — ROTATING COIN LOADER
+
+Reference asset: loading_animation.mp4.
+
+Create a premium economy animation featuring rotating or orbiting metallic coins.
+
+Where appropriate, adapt the coins to feature FameGram's existing currency identity or an engraved F symbol.
+
+### Placement
+
+- Wallet.
+- Daily reward claims.
+- Creator monetization.
+- Sponsorship payments.
+- Community promotion transactions.
+- Competition prizes.
+- Revenue collection.
+- Existing in-game purchases.
+
+Animation cycle: 1.5–2 seconds.
+
+### Animation sequence
+
+1. Transaction begins.
+2. Coin orbit or rotation appears.
+3. Transaction remains in pending state.
+4. On confirmed success, show a small checkmark or coin collection effect.
+5. Animate the balance to its actual updated value.
+
+Do not deduct or add currency through animation callbacks.
+
+The game economy engine must remain the authoritative source.
+
+Prevent duplicate charges, duplicate rewards and duplicate transactions.
+
+For real-money subscription purchases, preserve the existing billing flow and show success only after valid purchase confirmation.
+
+---
+
+## 16. UPLOADED ANIMATION 05 — LIVE NUMBER COUNTERS
+
+Reference asset: number_count_animation.mp4.
+
+Create a reusable animated number counter and engagement capsule system.
+
+### Placement
+
+- Post likes.
+- Comments.
+- Shares.
+- Reel views.
+- Story views.
+- Followers.
+- Following.
+- Community members.
+- Promotion reach.
+- Successful conversions.
+- Poll votes.
+- Leaderboard growth.
+- Wallet balance.
+- Creator revenue.
+
+### Motion
+
+- Rolling or interpolated numbers.
+- Stable digit alignment.
+- Subtle scale feedback.
+- Optional growth indicator.
+- Smooth transition between old and new values.
+
+Suggested duration: 400–900 milliseconds.
+
+Use tabular numbers where available.
+
+When new values arrive before the animation completes, smoothly retarget from the current displayed value.
+
+Do not create animation queues.
+
+Do not independently generate likes, followers, members, revenue or other statistics.
+
+Display actual values produced by the existing simulation or backend.
+
+Support both increasing and decreasing values.
+
+Use static values when reduced motion is enabled.
+
+---
+
+## 17. ADVANCED MOTION SYSTEM — COMPLETE 25-CONCEPT COLLECTION
+
+Implement the following additional motion concepts.
+
+Reuse existing components where the same animation has already been defined.
+
+Do not create duplicate animation engines for overlapping concepts.
+
+### ANIMATION 01 — LIQUID GLASS SLIDING INDICATOR
+
+Placement: Existing bottom navigation.
+
+Trigger: Navigation destination changes.
+
+Motion: Sliding glass indicator with subtle spring and icon feedback.
+
+Duration: 250–350 ms.
+
+### ANIMATION 02 — MORPHING SCREEN TRANSITIONS
+
+Placement:
+
+- Profiles.
+- Community pages.
+- Media viewer.
+- Reels.
+- Stories.
+
+Trigger: Opening or closing supported content.
+
+Motion: Shared-element expansion and collapse, or a fade/slide fallback.
+
+Duration: 250–350 ms.
+
+### ANIMATION 03 — MAGNETIC GLASS BOTTOM SHEETS
+
+Placement:
+
+- Promotion settings.
+- Sharing.
+- Comments.
+- Community management.
+- Profile customization.
+- Post options.
+
+Trigger: Opening or dismissing a bottom sheet.
+
+Motion: Spring-based upward movement, adaptive glass tint and background dimming.
+
+Duration: 250–400 ms.
+
+Support drag dismissal where appropriate.
+
+### ANIMATION 04 — DOUBLE-TAP HEART BURST
+
+Placement:
+
+- Feed posts.
+- Reels.
+- Community posts.
+- Photographs.
+
+Trigger: Double-tap like or supported Like action.
+
+Motion:
+
+- Heart appears.
+- Brief scale expansion.
+- Gentle fade.
+- Small like-icon bounce.
+
+Duration: 300–700 ms.
+
+Repeated double taps must not create duplicate likes.
+
+### ANIMATION 05 — FOLLOW BUTTON TRANSFORMATION
+
+Placement:
+
+- Creator profiles.
+- Feed creator headers.
+- Community cards.
+- Supported collaboration actions.
+
+Trigger: Follow, Join, Save or equivalent action succeeds.
+
+Motion:
+
+- Small button compression.
+- Smooth text transition.
+- Checkmark reveal.
+- Updated button appearance.
+
+Duration: 200–350 ms.
+
+Maintain correct pending, success, failure and reversal states.
+
+### ANIMATION 06 — ANIMATED STORY RINGS
+
+Placement: Story carousel and supported creator story indicators.
+
+Trigger: New story, viewed story, live event or community announcement.
+
+Motion:
+
+- Smooth ring color transition.
+- Restrained live pulse.
+- Seen-state transition.
+
+Duration: 200–350 ms for state changes.
+
+Continuous live pulse: approximately 2 seconds per cycle.
+
+Do not falsely indicate that a story exists.
+
+### ANIMATION 07 — POST PUBLISHING AND MESSAGE LAUNCH
+
+Placement:
+
+- Post creation.
+- Reel publishing.
+- Story publishing.
+- Messaging.
+- Sharing.
+
+Trigger: Upload or send operation.
+
+Motion:
+
+- Inline progress indicator.
+- Small paper-plane movement where appropriate.
+- Confirmed success checkmark.
+
+Duration: 300–600 ms for completion feedback.
+
+Progress must reflect the actual operation where measurable.
+
+### ANIMATION 08 — VIRAL MOMENT
+
+Placement:
+
+- Creator dashboard.
+- Reel insights.
+- Post analytics.
+- Feed notification.
+- Activity Capsule.
+
+Trigger: Existing game engine identifies a viral event.
+
+Motion:
+
+- Restrained flame effect.
+- Animated engagement counters.
+- Rising chart.
+- Short trending notification.
+
+Duration: 800–1,500 ms.
+
+Do not artificially increase engagement to create a viral effect.
+
+### ANIMATION 09 — DYNAMIC ACTIVITY CAPSULE
+
+Create a compact in-app activity capsule near the top of supported screens.
+
+Placement: Below or within the application's own header, respecting system insets.
+
+Trigger:
+
+- New followers.
+- Community member growth.
+- Promotion completion.
+- Sponsorship revenue.
+- Viral content.
+- Rank changes.
+- Achievement notifications.
+
+Motion:
+
+- Capsule expands.
+- Icon and information appear.
+- Optional number animation.
+- Capsule collapses smoothly.
+
+Expansion: 250–400 ms.
+
+Display duration: approximately 2–3 seconds.
+
+Collapse: 200–300 ms.
+
+Batch frequent events.
+
+Do not display a separate capsule for every individual follower or member.
+
+Prevent overlapping notifications and content obstruction.
+
+Do not imitate or interfere with Android system-level status controls.
+
+### ANIMATION 10 — VERIFICATION REVEAL
+
+Placement: Creator profile and achievement confirmation.
+
+Trigger: Verification is legitimately unlocked through existing game rules.
+
+Motion:
+
+- Badge scales into view.
+- Checkmark appears.
+- Restrained traveling reflection.
+
+Duration: 600–1,000 ms.
+
+After the initial reveal, the badge remains static.
+
+Do not grant verification through animation code.
+
+### ANIMATION 11 — GROWTH MILESTONE COUNTER
+
+Placement:
+
+- Profile statistics.
+- Community member statistics.
+- Creator dashboard.
+- Revenue milestones.
+
+Trigger: Actual milestone threshold is crossed.
+
+Motion:
+
+- Number rolls toward the confirmed value.
+- Brief gold highlight.
+- Milestone label appears.
+
+Duration: 500–900 ms.
+
+For major milestones, optionally trigger the uploaded achievement medal animation.
+
+Prevent duplicate milestone celebrations after restart.
+
+### ANIMATION 12 — COMMUNITY JOIN EXPERIENCE
+
+Placement:
+
+- Recommended community cards.
+- Community discovery.
+- Community detail pages.
+- Community promotion posts.
+
+Trigger: Confirmed community membership.
+
+Motion:
+
+- Join button transforms into Joined.
+- Member counter updates.
+- Compact welcome notification appears.
+
+Duration: 300–600 ms.
+
+Private communities must display Request Sent until approval.
+
+Do not grant membership through visual state alone.
+
+### ANIMATION 13 — COMPETITIVE LEADERBOARD RANK ASCENSION
+
+Placement: Community rankings and supported creator leaderboards.
+
+Trigger: Authoritative rank changes.
+
+Motion:
+
+- Rows smoothly reposition.
+- Rank number updates.
+- Growth indicator appears.
+- Player's own community receives a restrained highlight.
+
+Duration: 400–700 ms.
+
+Use stable item identifiers.
+
+Do not animate incorrect intermediate rankings as if they were confirmed results.
+
+### ANIMATION 14 — LIVE POLL RESULTS
+
+Placement: Community polls and existing supported poll formats.
+
+Trigger: Successful vote or updated poll data.
+
+Motion:
+
+- Selected option receives a visual indicator.
+- Percentage bars expand or contract.
+- Vote count updates.
+
+Duration: 400–700 ms.
+
+Preserve existing voting permissions and rules.
+
+### ANIMATION 15 — COMMUNITY PROMOTION PROGRESS
+
+Placement:
+
+- Community promotion dashboard.
+- Campaign analytics.
+- Community owner dashboard.
+
+Trigger: Campaign status or progress changes.
+
+Motion:
+
+- Animated progress bar.
+- Reach counter.
+- New member counter.
+- Conversion percentage.
+- Completion feedback.
+
+Duration: 400–900 ms per meaningful update.
+
+All values must come from the actual promotion simulation.
+
+### ANIMATION 16 — DAILY REWARD REVEAL
+
+Placement: Existing daily reward system.
+
+Trigger: Valid reward claim.
+
+Motion:
+
+- Gift box opens.
+- Reward icon appears.
+- Restrained celebration particles.
+- Confirmed reward amount displays.
+
+Duration: 1–2 seconds.
+
+Preserve existing daily reward rules and amounts.
+
+### ANIMATION 17 — PRO AND MAX CARD SHIMMER
+
+Placement:
+
+- Existing subscription page.
+- Premium identity cards.
+- Profile Frame Studio.
+
+Motion:
+
+- Subtle metallic traveling reflection.
+- Controlled holographic highlight.
+- Gentle card entrance.
+
+Shimmer cycle: 4–8 seconds.
+
+Pause when off-screen.
+
+Do not create flashing advertisements or obscure subscription terms.
+
+### ANIMATION 18 — AI CREATOR TYPING
+
+Placement: Existing AI conversations and supported messaging interfaces.
+
+Trigger: A response is actually being generated or a typing state is received.
+
+Motion: Three gently bouncing dots.
+
+Cycle: 800–1,200 ms.
+
+Stop when the response arrives, fails or is cancelled.
+
+Do not falsely indicate that another real user is typing.
+
+### ANIMATION 19 — ELASTIC PULL-TO-REFRESH
+
+Placement:
+
+- Feed.
+- Community discovery.
+- Search results.
+- Leaderboards.
+- Supported lists.
+
+Trigger: User performs pull-to-refresh.
+
+Motion:
+
+- Restrained elastic movement.
+- Loading indicator.
+- Smooth spring-back.
+
+Spring-back: 250–400 ms.
+
+Do not reset the list unnecessarily.
+
+### ANIMATION 20 — ANIMATED EMPTY STATES
+
+Placement:
+
+- Empty communities.
+- No messages.
+- No saved posts.
+- No search results.
+- Other legitimate empty screens.
+
+Motion:
+
+- Gentle floating illustration.
+- Small breathing effect.
+- Optional introductory reveal.
+
+Cycle: 3–5 seconds.
+
+Use static illustrations in battery-saving or reduced-motion modes.
+
+Include helpful functional actions.
+
+Do not replace error states with misleading empty states.
+
+### ANIMATION 21 — GLOBAL RANK CHAMPION
+
+Placement: Community and creator competition results.
+
+Trigger: Confirmed global rank #1 or an existing major championship achievement.
+
+Motion:
+
+- Premium trophy or crown reveal.
+- Controlled gold reflections.
+- Short celebration.
+- Confirmed ranking information.
+
+Duration: 1.5–2.5 seconds.
+
+Play once per qualifying achievement event.
+
+Allow dismissal.
+
+### ANIMATION 22 — SECURE LOGIN REVEAL
+
+Placement: Existing authentication flow.
+
+Trigger: Successful authentication.
+
+Motion:
+
+- Small security icon transition.
+- Confirmed checkmark.
+- Smooth entrance into the application.
+
+Duration: 250–500 ms.
+
+Do not simulate successful authentication before validation.
+
+Do not introduce biometric authentication unless already supported or separately approved.
+
+### ANIMATION 23 — DAY-TO-NIGHT THEME TRANSITION
+
+Placement: Theme settings and supported theme changes.
+
+Trigger: Light or dark theme selection.
+
+Motion:
+
+- Smooth color interpolation or controlled crossfade.
+- Sun/moon icon transition.
+- Glass surface adaptation.
+
+Duration: 200–350 ms.
+
+Avoid abrupt full-screen flashes.
+
+### ANIMATION 24 — CAMPAIGN LAUNCH
+
+Placement: Community promotion confirmation.
+
+Trigger: Campaign successfully created and payment or in-game currency transaction confirmed.
+
+Motion:
+
+- Small rocket or launch symbol.
+- Restrained motion trail.
+- Campaign Active confirmation.
+
+Duration: 600–1,000 ms.
+
+Do not show a successful campaign launch when the campaign is pending or failed.
+
+### ANIMATION 25 — BOOKMARK SNAP
+
+Placement:
+
+- Feed posts.
+- Reels.
+- Saved content.
+- Supported community posts.
+
+Trigger: Save or Unsave action.
+
+Motion:
+
+- Small bookmark compression.
+- Folding or snapping effect.
+- Filled or outlined icon transition.
+
+Duration: 150–250 ms.
+
+Maintain accurate saved-content state.
+
+---
+
+## 18. COMMUNITY 2.0 — HIGHEST GAMEPLAY PRIORITY
+
+The community system is one of FameGram's most important features.
+
+Preserve all previously implemented Community 2.0 changes.
+
+Do not replace its business logic with animations.
+
+The community experience must feel active, competitive, professional and rewarding.
+
+### Community navigation
+
+Preserve the existing community section accessible from the feed, including the existing horizontal swipe navigation where applicable.
+
+Do not remove the ability to navigate from the feed into communities.
+
+Use a fluid horizontal transition.
+
+Avoid gesture conflicts with vertical scrolling, media carousels and Android back navigation.
+
+### Community discovery redesign
+
+Implement an attractive discovery experience using:
+
+- Photographic community covers.
+- Circular community avatars.
+- Clean community names.
+- Category information.
+- Member counts.
+- Growth indicators.
+- Trending communities.
+- Recommended communities.
+- Competitive ranking information.
+- Join buttons.
+- Existing search and filtering options.
+
+Recommendations should be driven by existing game data and relevant recommendation logic.
+
+Do not display permanently static recommendations when dynamic community data is available.
+
+### Community detail page
+
+Include:
+
+- Large community cover.
+- Circular community avatar.
+- Community name.
+- Description.
+- Member count.
+- Join or Joined action.
+- Owner information.
+- Community posts.
+- Polls.
+- Existing community management actions.
+- Promotion controls for authorized owners.
+- Growth analytics.
+- Ranking position.
+- Existing community rules and settings.
+
+Apply the cinematic design language consistently.
+
+---
+
+## 19. COMMUNITY PROMOTION AND MEMBER CONVERSION PRESERVATION
+
+Preserve and verify the previous Community 2.0 promotion fixes.
+
+Supported promotion channels:
+
+- Story.
+- Feed.
+- Reel.
+
+Preserve existing Small, Medium and Large audience packages.
+
+The promotion system must not simply create a promotional post without processing the intended audience conversion.
+
+For each campaign, maintain appropriate authoritative information for:
+
+- Campaign identifier.
+- Community identifier.
+- Promotion channel.
+- Audience package.
+- Campaign status.
+- Audience reached.
+- Eligible audience.
+- New members acquired.
+- Conversion rate.
+- Start time.
+- Completion time.
+- Transaction reference where applicable.
+
+Adapt fields to existing models.
+
+### Simulation conversion rules
+
+Preserve the previously approved community promotion conversion design.
+
+If the game uses a target conversion range of approximately 70–80%, apply that rule only to eligible simulated audience members according to the existing game balance configuration.
+
+Do not apply artificial conversion to real users.
+
+Do not automatically enroll real people into communities without their consent.
+
+Prevent:
+
+- Duplicate simulated members.
+- Repeated conversion of the same eligible audience member.
+- Duplicate campaign processing.
+- Member counts exceeding valid audience constraints.
+- Duplicate currency deductions.
+- Reprocessing completed campaigns after application restart.
+
+A promotion animation must never be responsible for generating members.
+
+### Promotion motion sequence
+
+1. Player opens community.
+2. Player taps Promote.
+3. Glass bottom sheet opens.
+4. Player selects Story, Feed or Reel.
+5. Player selects audience package.
+6. Existing cost and campaign details are displayed.
+7. Player confirms.
+8. Rotating coin animation appears during processing.
+9. Campaign Launch animation plays after confirmed creation.
+10. Campaign progress becomes visible.
+11. Audience reach updates.
+12. Actual acquired member count updates.
+13. Dynamic Activity Capsule summarizes meaningful growth.
+14. Community ranking updates.
+15. Achievement medal appears if a legitimate milestone is reached.
+
+Maintain campaign continuity when navigating away or restarting the application.
+
+---
+
+## 20. COMMUNITY BIO-LINK EXPERIENCE
+
+Preserve the community link functionality in creator biographies.
+
+Make community links visually recognizable and interactive.
+
+When a player taps a community link:
+
+- Provide a smooth navigation transition.
+- Open the correct community.
+- Display accurate membership information.
+- Provide a functional Join action.
+
+Integrate simulated profile visits and story engagement with existing bio-link conversion logic where applicable.
+
+The simulation should distinguish:
+
+- Profile visits.
+- Bio-link impressions.
+- Bio-link clicks.
+- Eligible community visitors.
+- Successful joins.
+
+Do not treat every follower as an automatic community member.
+
+Prevent duplicate membership and incorrect attribution between paid promotions and organic bio-link conversions.
+
+Display real or simulated data according to the existing game architecture.
+
+---
+
+## 21. COMMUNITY COMPETITIVE RANKING SYSTEM
+
+Preserve the existing ranking system and improve its presentation.
+
+Support the following ranking periods:
+
+1. Last 24 hours.
+2. Last 48 hours.
+3. Last 7 days.
+4. Last 30 days.
+5. Last 365 days.
+
+Use the existing agreed ranking metric for community member growth.
+
+If no metric is established, use net member growth as the proposed default and document the decision.
+
+Keep total membership and period-specific growth visually distinguishable.
+
+### Ranking interface
+
+Include:
+
+- Rank position.
+- Community avatar.
+- Community name.
+- Members gained during selected period.
+- Total members where relevant.
+- Rank movement.
+- Player's own community.
+- Time-period filters.
+- Existing category filters.
+
+Use restrained gold, silver and bronze accents for the top three positions.
+
+Animate rows when confirmed ranks change.
+
+Use consistent timestamps and rolling-window calculations.
+
+Do not reset historical data when switching filters.
+
+Do not invent historical ranking data when records are unavailable.
+
+Provide a clearly labeled insufficient-history state.
+
+---
+
+## 22. COMMUNITY POLL SYSTEM
+
+Preserve and verify all existing poll functionality.
+
+Support:
+
+- Poll creation.
+- Valid options.
+- Voting.
+- Vote confirmation.
+- Accurate percentages.
+- Vote totals.
+- Poll expiration.
+- Existing permissions.
+- Existing voting rules.
+
+Prevent duplicate votes where the poll permits only one vote.
+
+If changing votes is supported, preserve that behavior.
+
+Animate poll results only after the authoritative vote state updates.
+
+Use accurate percentages derived from actual vote totals.
+
+Handle rounding consistently.
+
+Do not generate artificial votes in UI animation code.
+
+Any simulated poll participation must come from the existing game simulation.
+
+---
+
+## 23. UNIFIED MOTION ARCHITECTURE
+
+Create a centralized motion system instead of independent animations scattered throughout the project.
+
+Suggested components:
+
+- FameGramMotionTheme
+- MotionTokens
+- MotionController
+- MotionEventDispatcher
+- MotionLifecycleController
+- MotionPerformanceController
+- AnimatedNumberCounter
+- GlassNavigationBar
+- GlassBottomSheet
+- FluidLoadingIndicator
+- EconomyCoinLoader
+- AchievementReveal
+- ConnectAnimation
+- ActivityCapsule
+- ViralMomentEffect
+- AnimatedPollResult
+- AnimatedLeaderboardItem
+- CampaignProgressIndicator
+- AnimatedProfileAvatar
+
+Adapt these names to the actual architecture.
+
+### Separate responsibilities
+
+The gameplay layer must:
+
+- Calculate simulation results.
+- Process promotions.
+- Update membership.
+- Process rewards.
+- Handle wallet transactions.
+- Determine achievements.
+- Calculate rankings.
+- Validate subscriptions.
+
+The presentation layer must:
+
+- Observe authoritative state.
+- Display animations.
+- Render transitions.
+- Provide visual feedback.
+- Handle accessibility preferences.
+
+Animation completion must never be required for a gameplay transaction to succeed.
+
+Do not perform database writes on every animation frame.
+
+---
+
+## 24. MOTION INTENSITY AND TIMING SYSTEM
+
+Create five motion intensity levels.
+
+### LEVEL 1 — MICROINTERACTIONS
+
+Duration: 100–250 ms.
+
+Use for:
+
+- Buttons.
+- Likes.
+- Bookmarks.
+- Switches.
+- Small selection changes.
+
+These should be frequent, fast and restrained.
+
+### LEVEL 2 — INTERFACE TRANSITIONS
+
+Duration: 200–400 ms.
+
+Use for:
+
+- Navigation.
+- Profiles.
+- Bottom sheets.
+- Media viewers.
+- Screen changes.
+
+### LEVEL 3 — GAMEPLAY FEEDBACK
+
+Duration: 400–900 ms.
+
+Use for:
+
+- Followers.
+- Community members.
+- Revenue.
+- Poll results.
+- Campaign progress.
+- Ranking movement.
+
+### LEVEL 4 — SPECIAL EVENTS
+
+Duration: 800–1,500 ms.
+
+Use for:
+
+- Viral moments.
+- Verification.
+- Special connections.
+- Campaign launches.
+
+### LEVEL 5 — MAJOR CELEBRATIONS
+
+Duration: 1.5–2.5 seconds.
+
+Use for:
+
+- Rare achievements.
+- Major milestones.
+- Championship wins.
+- Significant rewards.
+
+These should be relatively rare.
+
+All timings are suggested motion design defaults, not mandatory waiting periods.
+
+Allow animations to finish early, be interrupted or be skipped where appropriate.
+
+Use a celebration coordinator to prevent multiple full-screen animations from appearing simultaneously.
+
+Prioritize major confirmed events over minor notifications.
+
+Batch repeated events into compact summaries.
+
+---
+
+## 25. KOTLIN AND JETPACK COMPOSE IMPLEMENTATION
+
+If the existing project uses Kotlin and Jetpack Compose, prefer native implementation.
+
+Use appropriate APIs such as:
+
+- animateFloatAsState.
+- animateColorAsState.
+- animateIntAsState.
+- Animatable.
+- updateTransition.
+- AnimatedVisibility.
+- AnimatedContent.
+- Crossfade.
+- Spring animation specifications.
+- Tween animation specifications.
+- Canvas.
+- drawWithCache.
+- graphicsLayer.
+- Stable LazyColumn and LazyRow keys.
+- Lazy list item animations.
+- Shared-element transitions where supported by the installed Compose version.
+
+Use lifecycle-aware state collection.
+
+Use ViewModels and StateFlow where compatible with the existing architecture.
+
+Use stable and immutable UI state where practical.
+
+Avoid starting independent infinite animations for every avatar or list item.
+
+Use shared animation timing or bounded animation scheduling.
+
+Keep frequently changing animation values in appropriate drawing or graphics layers instead of triggering unnecessary recomposition of entire screens.
+
+### Lottie and Rive
+
+Use Lottie or Rive only when:
+
+- The asset requires complex motion.
+- Native animation would be unnecessarily difficult.
+- The dependency is compatible with the existing project.
+- Performance is acceptable.
+- Asset licensing permits use.
+
+Potential use cases:
+
+- Achievement medal.
+- Alien Connect.
+- Complex gift box reveal.
+- Premium trophy celebration.
+
+Do not introduce both libraries unnecessarily if one is sufficient.
+
+Do not pretend that an MP4 file can automatically be converted into a fully editable vector animation without recreation or suitable tooling.
+
+---
+
+## 26. FIREBASE AND DATA PERSISTENCE
+
+Inspect the existing Firebase architecture before making changes.
+
+If Firebase is not used by the project, preserve the existing persistence and backend architecture instead.
+
+Do not create an unnecessary second database.
+
+### Profile frame persistence
+
+Suggested fields, only where compatible:
+
+- equippedProfileFrameId
+- preferredProfileFrameId
+- profileFrameColor
+- profileFrameAnimationSpeed
+- profileFrameAnimationIntensity
+- profileFrameUpdatedAt
+
+Use stable frame identifiers.
+
+Validate entitlement before equipping.
+
+### Campaign persistence
+
+Preserve existing campaign records.
+
+Ensure campaign processing remains consistent across:
+
+- Application restart.
+- Navigation changes.
+- Backgrounding.
+- Reconnection.
+- Multiple supported devices.
+
+### Subscription validation
+
+Use the existing authoritative subscription entitlement mechanism.
+
+Do not trust an arbitrary client-provided plan value.
+
+Handle:
+
+- Purchase.
+- Renewal.
+- Cancellation.
+- Expiration.
+- Downgrade.
+- Upgrade.
+- Restoration.
+- Existing grace-period behavior.
+
+### Downgrade behavior
+
+Max to Pro:
+
+- Preserve the three Pro frames.
+- Disable Max-exclusive equipped frames.
+- Restore an eligible frame or default static frame.
+
+Pro to Free:
+
+- Disable animated frame equipment.
+- Restore the standard static frame.
+
+Preserve previous preferences where appropriate for future restoration.
+
+### Security and consistency
+
+Where Firebase is present:
+
+- Preserve existing authentication.
+- Review security rules for changed data paths.
+- Prevent unauthorized profile changes.
+- Prevent unauthorized membership changes.
+- Protect subscription entitlement fields.
+- Prevent client manipulation of authoritative wallet and campaign results.
+- Use transactions or atomic operations where appropriate.
+- Use idempotent event processing.
+- Avoid unnecessary listeners.
+- Avoid excessive document reads and writes.
+
+Do not deploy destructive database migrations or production security-rule changes without appropriate review.
+
+Use additive, backward-compatible schema changes where possible.
+
+---
+
+## 27. GRAPHICS AND MOTION SETTINGS
+
+Add or extend a Motion & Graphics settings section.
+
+### BATTERY SAVER
+
+- Static profile frames.
+- Reduced transition complexity.
+- No expensive backdrop blur.
+- Minimal particles.
+- Reduced continuous animation.
+- Lightweight loading indicators.
+
+### BALANCED — DEFAULT
+
+- Smooth standard transitions.
+- Optimized glass appearance.
+- Supported animated profile frames.
+- Restrained particles.
+- Normal gameplay feedback.
+- Performance-aware rendering.
+
+### ULTRA EXPERIENCE
+
+- Full supported glass effects.
+- Higher-quality premium frame rendering.
+- Supported particles.
+- Enhanced reflections.
+- Full supported celebration effects.
+
+Ultra mode must not bypass subscription restrictions.
+
+### Individual settings
+
+Provide controls for:
+
+- Glass blur effects.
+- Animated profile frames.
+- Celebration particles.
+- Haptic feedback.
+- Reduced motion.
+- Optional animation intensity.
+
+Persist user preferences.
+
+Apply changes without resetting gameplay.
+
+Respect system accessibility and reduced-motion preferences.
+
+Do not force animations on users who have disabled them.
+
+---
+
+## 28. PERFORMANCE AND SMOOTHNESS REQUIREMENTS
+
+Target smooth 60 FPS on capable Android devices.
+
+Support higher refresh rates where practical.
+
+Do not claim that 60 FPS or 120 FPS has been achieved without actual measurement.
+
+### Rendering optimization
+
+- Avoid excessive GPU overdraw.
+- Avoid unnecessary off-screen rendering.
+- Avoid large transparent layers covering the entire screen.
+- Limit expensive blur surfaces.
+- Avoid unnecessary image decoding.
+- Use appropriately sized images.
+- Reuse cached assets.
+- Use efficient vector or native drawing for simple animations.
+- Bound particle counts.
+- Avoid unbounded animation queues.
+- Avoid unnecessary recomposition.
+- Prevent memory leaks.
+
+### Lifecycle management
+
+Pause or simplify animations when:
+
+- Application is backgrounded.
+- Screen is inactive.
+- Avatar is off-screen.
+- List item is not visible.
+- Battery-saving mode is active.
+- Reduced motion is enabled.
+- Device performance requires a fallback.
+
+### Loading behavior
+
+Do not artificially extend loading operations to complete an animation.
+
+If data is ready, display it.
+
+Use skeleton loading for content lists.
+
+Use three-dot loading for actively awaited operations.
+
+Use the coin loader only for appropriate economy operations.
+
+### Animation assets
+
+Do not continuously play all five uploaded MP4 files across the application.
+
+Prefer native rendering for:
+
+- Number counters.
+- Loading dots.
+- Profile rings.
+- Navigation indicators.
+- Simple button animations.
+- Poll bars.
+
+Use optimized animation assets for complex scenes.
+
+If video playback is necessary:
+
+- Use a lifecycle-aware player.
+- Release resources appropriately.
+- Avoid simultaneous unnecessary video playback.
+- Use suitable resolution and compression.
+- Provide theme-compatible presentation.
+
+---
+
+## 29. ACCESSIBILITY AND RESPONSIVE DESIGN
+
+Support:
+
+- Light mode.
+- Dark mode.
+- Reduced motion.
+- Appropriate text scaling.
+- Accessible touch targets.
+- Screen reader labels.
+- Meaningful button states.
+- Sufficient contrast.
+- Clear error messages.
+- Different Android screen sizes.
+- Existing supported orientation behavior.
+
+Use approximately 48 dp minimum touch targets where appropriate.
+
+Do not rely exclusively on color to communicate:
+
+- Subscription tier.
+- Locked frames.
+- Poll selection.
+- Ranking changes.
+- Campaign status.
+- Transaction status.
+
+Avoid rapid flashing.
+
+Avoid unnecessary screen shaking.
+
+Provide nonanimated equivalents for all essential information.
+
+Ensure animated notifications do not overwhelm screen reader users.
+
+Animations must enhance functionality, not become a requirement for understanding or using the application.
+
+---
+
+## 30. ERROR HANDLING AND EDGE CASES
+
+Test and handle:
+
+- Slow network.
+- Offline mode.
+- Failed campaign creation.
+- Failed transactions.
+- Duplicate button taps.
+- Interrupted animations.
+- Rapid navigation.
+- Application backgrounding.
+- Application restart.
+- Subscription expiration.
+- Missing animation assets.
+- Missing profile images.
+- Empty communities.
+- Empty leaderboards.
+- Insufficient ranking history.
+- Invalid poll data.
+- Simultaneous gameplay events.
+- Large follower counts.
+- Large community member counts.
+- Multiple creator profiles.
+- Different device performance levels.
+
+Never show a successful operation solely because its animation completed.
+
+Ensure loading states terminate appropriately on success, failure or cancellation.
+
+Restore valid UI state after errors.
+
+---
+
+## 31. COMPLETE ANIMATION PLACEMENT MAP
+
+### HOME FEED
+
+- Glass navigation.
+- Story rings.
+- Heart Burst.
+- Follow transformation.
+- Bookmark Snap.
+- Engagement counters.
+- Elastic pull-to-refresh.
+- Skeleton loading.
+- Media expansion transitions.
+- Dynamic Activity Capsule.
+
+### COMMUNITY DISCOVERY
+
+- Three-dot loader.
+- Cinematic community cards.
+- Card expansion.
+- Join animation.
+- Member counters.
+- Recommended community transitions.
+- Elastic refresh.
+
+### COMMUNITY DETAIL
+
+- Circular community avatar.
+- Owner profile frame where applicable.
+- Animated member count.
+- Poll result animation.
+- Community Join Experience.
+- Glass management sheets.
+- Milestone celebration.
+
+### COMMUNITY PROMOTIONS
+
+- Glass promotion sheet.
+- Rotating coin loader.
+- Campaign Launch.
+- Campaign progress.
+- Audience reach counters.
+- Member conversion counters.
+- Activity Capsule.
+
+### COMMUNITY LEADERBOARDS
+
+- Time-period transitions.
+- Animated rank movement.
+- Growth counters.
+- Top-three accents.
+- Rank Ascension.
+- Global Rank Champion.
+
+### CREATOR PROFILE
+
+- Circular avatar.
+- Premium animated frame.
+- Cover reveal.
+- Profile morph transition.
+- Follower counters.
+- Verification Reveal.
+- Growth Milestone Counter.
+- Community bio-link navigation.
+
+### PROFILE FRAME STUDIO
+
+- Live animation previews.
+- Frame selection feedback.
+- Locked frame states.
+- Pro and Max collection transitions.
+- Equip confirmation.
+- Premium card shimmer.
+
+### WALLET AND ECONOMY
+
+- Rotating coins.
+- Revenue counters.
+- Transaction feedback.
+- Reward collection.
+- Daily Reward Reveal.
+
+### ACHIEVEMENTS
+
+- Uploaded medal animation.
+- Trophy reveal.
+- Rare reward effects.
+- Major milestone celebration.
+- Championship animation.
+
+### MESSAGES AND AI INTERACTIONS
+
+- AI typing indicator.
+- Message Launch.
+- Special Alien Connect.
+- Smooth conversation transitions.
+
+### GLOBAL SETTINGS
+
+- Day-to-Night transition.
+- Motion preference controls.
+- Graphics quality controls.
+- Accessible switch feedback.
+
+---
+
+## 32. IMPLEMENTATION ORDER
+
+Execute this upgrade in controlled phases.
+
+### PHASE 0 — PROJECT AUDIT AND BACKUP
+
+- Inspect project.
+- Identify existing architecture.
+- Identify affected files.
+- Inspect reference assets.
+- Establish a stable baseline.
+- Record existing build status.
+- Confirm Community 2.0 state.
+
+### PHASE 1 — COMMUNITY 2.0 STABILIZATION
+
+- Verify promotion conversion.
+- Verify bio-link functionality.
+- Verify polls.
+- Verify ranking periods.
+- Verify membership persistence.
+- Fix confirmed regressions before visual upgrades.
+
+### PHASE 2 — CENTRAL DESIGN SYSTEM
+
+- Theme tokens.
+- Typography.
+- Spacing.
+- Reusable cards.
+- Icon consistency.
+- Light and dark modes.
+
+### PHASE 3 — GLASS NAVIGATION
+
+- Preserve existing destinations.
+- Implement glass surfaces.
+- Implement sliding indicator.
+- Test navigation behavior.
+
+### PHASE 4 — CINEMATIC FEED AND PROFILE
+
+- Redesign feed.
+- Redesign stories.
+- Redesign media viewer.
+- Redesign profiles.
+- Preserve existing functionality.
+
+### PHASE 5 — UNIFIED MOTION ENGINE
+
+- Motion tokens.
+- Shared animation components.
+- Lifecycle management.
+- Reduced-motion support.
+- Performance settings foundation.
+
+### PHASE 6 — FIVE UPLOADED ANIMATION REFERENCES
+
+- Achievement medal.
+- Alien Connect.
+- Three-dot loader.
+- Rotating coin loader.
+- Live number counters.
+
+### PHASE 7 — PREMIUM PROFILE FRAMES
+
+- All twelve frame designs.
+- Frame registry.
+- Profile Frame Studio.
+- Subscription validation.
+- Persistence.
+- Cross-application visibility.
+
+### PHASE 8 — COMMUNITY MOTION EXPERIENCE
+
+- Join animation.
+- Campaign Launch.
+- Promotion progress.
+- Member counters.
+- Poll animation.
+- Leaderboard motion.
+- Community milestones.
+
+### PHASE 9 — ADVANCED MOTION COLLECTION
+
+- Remaining navigation effects.
+- Social microinteractions.
+- Viral Moment.
+- Activity Capsule.
+- Verification Reveal.
+- Daily rewards.
+- Premium card shimmer.
+- Other approved motion concepts.
+
+### PHASE 10 — GRAPHICS AND ACCESSIBILITY
+
+- Battery Saver.
+- Balanced.
+- Ultra Experience.
+- Individual animation controls.
+- Reduced-motion support.
+- Performance fallbacks.
+
+### PHASE 11 — FINAL TESTING
+
+- Build checks.
+- Unit tests.
+- Integration tests.
+- UI tests.
+- Subscription tests.
+- Community regression tests.
+- Performance measurements.
+- Accessibility checks.
+
+Build and validate each major phase before proceeding.
+
+If a phase introduces a critical regression, resolve it before adding more features.
+
+Do not blindly execute all changes as one untested rewrite.
+
+---
+
+## 33. ACCEPTANCE TESTS
+
+The upgrade is not complete until the following requirements have been verified or explicitly reported as unverified.
+
+### Navigation and interface
+
+1. Existing navigation bar remains present.
+2. All existing navigation destinations work.
+3. Back navigation works correctly.
+4. Feed-to-community swipe navigation remains functional.
+5. Glass navigation adapts to light and dark modes.
+6. Navigation remains readable over content.
+7. No duplicate navigation bars exist.
+8. Scroll positions are preserved appropriately.
+9. Existing buttons remain functional.
+10. Screen transitions do not break navigation.
+
+### Profile frames
+
+11. Every profile picture remains circular.
+12. Profile photographs remain stationary inside animated frames.
+13. Free users cannot equip animated frames.
+14. Pro users can equip exactly three animated frames.
+15. Max users can equip all twelve animated frames.
+16. Locked previews do not bypass entitlement checks.
+17. Frame selection persists after restart.
+18. Other users can view equipped frames.
+19. Subscription downgrade disables ineligible frames.
+20. Subscription restoration restores appropriate access.
+21. Story rings remain distinguishable from premium frames.
+
+### Uploaded animations
+
+22. Achievement medal appears only for qualifying achievements.
+23. Alien Connect displays correct pending and result states.
+24. Three-dot loader stops when loading finishes.
+25. Coin loader does not create or duplicate transactions.
+26. Number counters display authoritative values.
+27. No uploaded video creates unnecessary forced waiting.
+
+### Community system
+
+28. Story promotions process correctly.
+29. Feed promotions process correctly.
+30. Reel promotions process correctly.
+31. Existing audience packages remain functional.
+32. Campaign conversions update actual simulated membership.
+33. Duplicate membership is prevented.
+34. Community bio links open the correct community.
+35. Poll votes persist correctly.
+36. Poll percentages are accurate.
+37. All five ranking periods function.
+38. Rank animations reflect confirmed ranking data.
+39. Community recommendations remain functional.
+40. Campaign state persists after restart.
+
+### Gameplay and economy
+
+41. Existing player progress remains intact.
+42. Existing followers remain intact.
+43. Existing communities remain intact.
+44. Wallet balances remain accurate.
+45. Rewards cannot be claimed twice through animation.
+46. Campaign costs cannot be deducted twice.
+47. Viral animations do not generate artificial engagement.
+48. Subscription prices remain unchanged.
+49. Existing billing identifiers remain unchanged.
+
+### Performance and accessibility
+
+50. Background animations pause appropriately.
+51. Off-screen avatars do not consume unnecessary rendering resources.
+52. Reduced-motion mode works.
+53. Battery Saver works.
+54. Balanced mode works.
+55. Ultra mode respects subscription entitlements.
+56. Glass fallback works on unsupported devices.
+57. Text remains readable.
+58. Touch targets remain accessible.
+59. No critical memory leaks are introduced.
+60. No critical build errors remain.
+
+### Final verification
+
+61. Existing Community 2.0 improvements are preserved.
+62. Existing database records remain intact.
+63. Animation events do not create unnecessary database writes.
+64. Missing assets have functional fallbacks.
+65. Actual performance results are documented.
+
+---
+
+## 34. REQUIRED FINAL DEVELOPMENT REPORT
+
+After implementation, provide a structured report containing:
+
+### A. Project inspection
+
+- Detected technology stack.
+- Existing architecture.
+- Existing animation dependencies.
+- Existing subscription architecture.
+- Existing community architecture.
+
+### B. Implementation summary
+
+- Modified source files.
+- Newly created source files.
+- Reusable components.
+- Updated screens.
+- Implemented animation concepts.
+- Implemented profile frames.
+
+### C. Data and backend
+
+- Database changes.
+- Persistence changes.
+- Firebase changes, if applicable.
+- Security-rule changes, if applicable.
+- Migration requirements.
+- Subscription entitlement integration.
+
+### D. Performance
+
+- Measured frame performance where available.
+- Rendering improvements.
+- Memory observations.
+- Animation lifecycle behavior.
+- Graphics mode behavior.
+
+### E. Testing
+
+For every major feature, report:
+
+- Implemented and tested.
+- Implemented but not tested.
+- Partially implemented.
+- Blocked.
+- Not implemented.
+
+Do not report successful tests that were not actually performed.
+
+### F. Remaining work
+
+Clearly identify:
+
+- Missing assets.
+- Unsupported platform features.
+- Known limitations.
+- Build errors.
+- Unverified functionality.
+- Manual setup requirements.
+- Decisions requiring project owner approval.
+
+---
+
+## 35. FINAL EXECUTION INSTRUCTION
+
+Do not respond with only a plan, mockup, pseudocode or general design explanation.
+
+Inspect the actual project and implement working source-code changes using the existing application architecture.
+
+Use the attached reference image as the primary visual direction.
+
+Use the five uploaded videos as motion references.
+
+Implement the complete approved Cinematic UI, Liquid Glass Navigation, Premium Profile Identity and Advanced Motion Experience.
+
+Preserve all existing Community 2.0 functionality and gameplay.
+
+Prioritize community functionality, application stability, responsiveness and professional visual quality over decorative complexity.
+
+If the entire upgrade cannot be completed safely in one execution, complete it in the defined phases and report exactly where implementation stopped.
+
+Do not silently omit requirements.
+
+Do not silently replace working systems.
+
+Do not invent successful build or test results.
+
+The final result must feel like a premium, cinematic, interactive social media simulation platform with a distinctive FameGram identity.
+
+END OF MASTER DEVELOPMENT PROMPT.

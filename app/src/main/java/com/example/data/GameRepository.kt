@@ -302,6 +302,12 @@ class GameRepository(
                 "recentSearches" to slot.recentSearches.take(30),
                 "bioCommunityId" to slot.bioCommunityId.take(120),
                 "bioCommunityName" to slot.bioCommunityName.take(80),
+                "equippedProfileFrameId" to slot.equippedProfileFrameId.take(40),
+                "preferredProfileFrameId" to slot.preferredProfileFrameId.take(40),
+                "profileFrameColor" to slot.profileFrameColor.take(16),
+                "profileFrameAnimationSpeed" to slot.profileFrameAnimationSpeed.coerceIn(0.5f, 1.5f),
+                "profileFrameAnimationIntensity" to slot.profileFrameAnimationIntensity.coerceIn(0.3f, 1.3f),
+                "profileFrameUpdatedAt" to slot.profileFrameUpdatedAt.coerceAtLeast(0L),
                 "createdAtEpochMs" to slot.createdAtEpochMs.coerceAtLeast(0L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -379,6 +385,10 @@ class GameRepository(
                 "privateAccount" to slot.privateAccount,
                 "bioCommunityId" to slot.bioCommunityId.take(120),
                 "bioCommunityName" to slot.bioCommunityName.take(80),
+                "equippedProfileFrameId" to slot.equippedProfileFrameId.take(40),
+                "profileFrameColor" to slot.profileFrameColor.take(16),
+                "profileFrameAnimationSpeed" to slot.profileFrameAnimationSpeed.coerceIn(0.5f, 1.5f),
+                "profileFrameAnimationIntensity" to slot.profileFrameAnimationIntensity.coerceIn(0.3f, 1.3f),
                 "updatedAtEpochMs" to System.currentTimeMillis()
             )
             db.collection("public_profiles").document(docId).set(payload).await()

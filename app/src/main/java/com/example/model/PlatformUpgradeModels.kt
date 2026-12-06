@@ -182,6 +182,19 @@ data class Community(
     val activePollVotesCount: Long = 0L,
     val activePromotionsCount: Long = 0L,
     val previousRank24h: Int = 0,
+    // FameGram 5.0 Living Community Ecosystem fields (strictly additive & backward-compatible)
+    val healthScore: Int = 65, // 0..100
+    val loyaltyScore: Int = 55, // 0..100
+    val onlineSimulatedCount: Long = 0L,
+    val dailyActiveSimulatedCount: Long = 0L,
+    val channels: List<String> = DEFAULT_COMMUNITY_CHANNELS,
+    val lastOwnerActivityEpochMs: Long = 0L,
+    val lastEngagementTickEpochMs: Long = 0L,
+    val totalSimulatedLikes: Long = 0L,
+    val totalSimulatedComments: Long = 0L,
+    val totalSimulatedChatMessages: Long = 0L,
+    val communityWarScore: Long = 0L,
+    val eventsCompletedCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -195,6 +208,9 @@ data class Community(
     @get:Exclude val isTrending: Boolean get() = isFeaturedTrending
     @get:Exclude val rulesList: List<String>
         get() = rules.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    @get:Exclude val effectiveChannels: List<String>
+        get() = channels.map { it.trim() }.filter { it.isNotBlank() }.distinct().ifEmpty { DEFAULT_COMMUNITY_CHANNELS }
 
     /**
      * Reconciled authenticated member count, preserving backward compatibility with pre-2.0 communities.
@@ -230,6 +246,17 @@ data class Community(
         uid in memberUids -> CommunityRole.MEMBER
         else -> null
     }
+
+    companion object {
+        val DEFAULT_COMMUNITY_CHANNELS: List<String> = listOf(
+            "Announcements",
+            "General",
+            "Introductions",
+            "Media",
+            "Discussions",
+            "Events"
+        )
+    }
 }
 
 @Keep
@@ -264,6 +291,25 @@ data class CommunityPost(
     val comments: List<String> = emptyList(),
     val reportCount: Long = 0L,
     val hiddenByModeration: Boolean = false,
+    // FameGram 5.0 Living Engagement, Events & Multi-Choice Poll fields (backward-compatible)
+    val channelName: String = "General",
+    val simulatedLikesCount: Long = 0L,
+    val reactionCounts: Map<String, Long> = emptyMap(),
+    val totalCommentsCount: Long = 0L,
+    val sharesCount: Long = 0L,
+    val savesCount: Long = 0L,
+    val reachCount: Long = 0L,
+    val publishedEpochMs: Long = 0L,
+    val lastEngagementSimEpochMs: Long = 0L,
+    val eventType: String = "", // Q_AND_A, LIVE_DISCUSSION, POLL_CHALLENGE, CREATOR_COMPETITION, CONTENT_CHALLENGE, CELEBRATION, MILESTONE, SCHEDULED_LIVE
+    val eventStatus: String = "UPCOMING", // UPCOMING, LIVE, COMPLETED, CANCELLED
+    val eventStartEpochMs: Long = 0L,
+    val eventDurationMinutes: Long = 60L,
+    val eventParticipantCount: Long = 0L,
+    val eventRewardCoins: Long = 100L,
+    val eventRewardClaimed: Boolean = false,
+    val eventRules: String = "",
+    val allowMultipleChoice: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -274,6 +320,10 @@ data class CommunityPost(
     @get:Exclude val likedByUserIds: List<String> get() = likedByUids
     @get:Exclude val votedUserIds: List<String> get() = votedUids
     @get:Exclude val commentsCount: Int get() = comments.size
+    @get:Exclude val effectiveLikesCount: Long
+        get() = maxOf(likesCount, likedByUids.size.toLong() + simulatedLikesCount)
+    @get:Exclude val effectiveTotalCommentsCount: Long
+        get() = maxOf(totalCommentsCount, comments.size.toLong())
     @get:Exclude val eventTitle: String
         get() = if (postType == "EVENT") text.lines().firstOrNull().orEmpty().ifBlank { "Community Event" } else ""
     @get:Exclude val eventDateLabel: String get() = eventTimeLabel
@@ -297,6 +347,28 @@ data class CommunityPost(
         return List(count) { idx -> pollVotes.getOrElse(idx) { 0L }.coerceAtLeast(0L) }
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityChatMessage(
+    @DocumentId val id: String = "",
+    val communityId: String = "",
+    val channelName: String = "General",
+    val senderUid: String = "",
+    val senderHandle: String = "",
+    val senderDisplayName: String = "",
+    val senderRole: String = "MEMBER", // OWNER, ADMIN, MODERATOR, MEMBER
+    val personalityTag: String = "Member",
+    val isSimulated: Boolean = false,
+    val text: String = "",
+    val replyToHandle: String = "",
+    val replyToSnippet: String = "",
+    val mentionedHandles: List<String> = emptyList(),
+    val reactionCounts: Map<String, Long> = emptyMap(),
+    val pinned: Boolean = false,
+    val createdAtEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
 
 // --- PHASE 5: CEO & ADMIN TEAM RBAC ---
 

@@ -111,6 +111,13 @@ data class PlayerProfile(
     val closeFriendsIds: List<String> = emptyList(),
     val bioCommunityId: String = "",
     val bioCommunityName: String = "",
+    // FameGram 4.0 Animated Profile Frame identity (Pro = 3 frames, Max = 12 frames + custom controls)
+    val equippedProfileFrameId: String = "",
+    val preferredProfileFrameId: String = "",
+    val profileFrameColor: String = "",
+    val profileFrameAnimationSpeed: Float = 1.0f,
+    val profileFrameAnimationIntensity: Float = 1.0f,
+    val profileFrameUpdatedAt: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -171,6 +178,12 @@ data class CreatorProfileSlot(
     val recentSearches: List<String> = emptyList(),
     val bioCommunityId: String = "",
     val bioCommunityName: String = "",
+    val equippedProfileFrameId: String = "",
+    val preferredProfileFrameId: String = "",
+    val profileFrameColor: String = "",
+    val profileFrameAnimationSpeed: Float = 1.0f,
+    val profileFrameAnimationIntensity: Float = 1.0f,
+    val profileFrameUpdatedAt: Long = 0L,
     val createdAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -200,6 +213,10 @@ data class PublicProfileRecord(
     val privateAccount: Boolean = false,
     val bioCommunityId: String = "",
     val bioCommunityName: String = "",
+    val equippedProfileFrameId: String = "",
+    val profileFrameColor: String = "",
+    val profileFrameAnimationSpeed: Float = 1.0f,
+    val profileFrameAnimationIntensity: Float = 1.0f,
     val updatedAtEpochMs: Long = 0L
 )
 
@@ -359,6 +376,22 @@ data class LiveStreamSession(
     val signalingOffer: String = "",
     val startedAtEpochMs: Long = 0L,
     val endedAtEpochMs: Long = 0L,
+    // FameGram 5.0 Live Experience 3.0 summary & idempotent settlement fields
+    val durationSeconds: Long = 0L,
+    val uniqueViewers: Long = 0L,
+    val peakConcurrentViewers: Long = 0L,
+    val avgConcurrentViewers: Long = 0L,
+    val totalComments: Long = 0L,
+    val newFollowersGained: Long = 0L,
+    val newCommunityMembersGained: Long = 0L,
+    val simulatedGiftsCount: Long = 0L,
+    val simulatedGiftCoins: Long = 0L,
+    val confirmedRevenueCoins: Long = 0L,
+    val retentionPct: Int = 0,
+    val linkedCommunityId: String = "",
+    val linkedCommunityName: String = "",
+    val revenueSettled: Boolean = false,
+    val settlementKey: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

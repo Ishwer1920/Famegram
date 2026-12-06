@@ -97,6 +97,11 @@ import com.example.model.PlayerProfile
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.VerifiedBadgeIcon
+import com.example.ui.frames.AnimatedProfileAvatar
+import com.example.ui.frames.FrameRenderMode
+import com.example.ui.frames.ProfileFrameEntitlementManager
+import com.example.ui.motion.AnimatedVerificationBadge
+import com.example.ui.motion.LiveRollingNumberCounter
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandApertureMagenta
 import com.example.ui.theme.BrandCopper
@@ -135,7 +140,8 @@ fun ProfileScreen(
     creatorProfiles: List<CreatorProfileSlot> = emptyList(),
     onSwitchProfile: (String) -> Unit = {},
     onOpenManageProfiles: () -> Unit = {},
-    onSwitchGoogleAccount: () -> Unit = {}
+    onSwitchGoogleAccount: () -> Unit = {},
+    onOpenFrameStudio: () -> Unit = {}
 ) {
     var selectedGridTab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Reels, 2=Communities, 3=Saved
     var detailPost by remember { mutableStateOf<CreatorPost?>(null) }
@@ -315,45 +321,55 @@ fun ProfileScreen(
                         }
                     }
 
-                    // Rounded-Square (16.dp) Avatar Overlapping Bottom-Left Edge of Cover Banner
+                    // Perfectly Circular Overlapping Avatar with Pro/Max Animated Frame Ring (FameGram 4.0)
                     val hasActiveStory = stories.any { it.expiresAtEpochMs > System.currentTimeMillis() }
+                    val effectiveFrameId = remember(
+                        profile.equippedProfileFrameId,
+                        profile.subscriptionTier,
+                        profile.isPremium,
+                        profile.premiumSubscriptionStatus,
+                        profile.premiumExpiresAtEpochMs
+                    ) {
+                        ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+                    }
+                    val profileInitials = remember(profile.displayName, profile.username) {
+                        profile.displayName
+                            .split(" ")
+                            .filter { it.isNotBlank() }
+                            .take(2)
+                            .joinToString("") { it.first().uppercaseChar().toString() }
+                            .ifBlank { profile.username.take(2).uppercase() }
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 16.dp)
+                            .padding(start = 12.dp)
                             .clickable {
                                 val activeStory = stories.firstOrNull { it.expiresAtEpochMs > System.currentTimeMillis() }
                                 if (activeStory != null) onOpenStory(activeStory)
-                                else onOpenEditProfile(false)
+                                else onOpenFrameStudio()
                             }
                             .testTag("profile_avatar_tile")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.background)
-                                .padding(3.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .border(
-                                    width = if (hasActiveStory) 2.5.dp else 1.dp,
-                                    color = if (hasActiveStory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(16.dp)
-                                )
-                        ) {
-                            MediaArtwork(
-                                mediaKey = profile.avatarPreset.ifBlank { "preset_studio" },
-                                contentDescription = "${profile.displayName} avatar",
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                        AnimatedProfileAvatar(
+                            initials = profileInitials,
+                            mediaKey = profile.avatarPreset.ifBlank { "preset_studio" },
+                            size = 90.dp,
+                            frameId = effectiveFrameId,
+                            customTintHex = profile.profileFrameColor,
+                            animationSpeed = profile.profileFrameAnimationSpeed,
+                            animationIntensity = profile.profileFrameAnimationIntensity,
+                            renderMode = FrameRenderMode.FULL,
+                            hasUnreadStory = hasActiveStory,
+                            modifier = Modifier.testTag("profile_circular_animated_avatar")
+                        )
                         if (profile.isPremium) {
                             Surface(
                                 shape = CircleShape,
                                 color = BrandGold,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .offset(x = 3.dp, y = 3.dp)
+                                    .offset(x = (-2).dp, y = (-2).dp)
                                     .size(24.dp)
                                     .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
                             ) {
@@ -394,7 +410,7 @@ fun ProfileScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             if (profile.verifiedBadge) {
-                                VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 20.dp)
+                                AnimatedVerificationBadge(size = 20.dp)
                             }
                             if (profile.sandboxUnlimited) {
                                 Surface(color = BrandEmerald.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
@@ -456,21 +472,21 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         InlineProfileCount(
-                            value = formatCompactCount(profile.followingCount),
+                            count = profile.followingCount,
                             label = "Following",
                             tag = "profile_following_stat",
                             onClick = { onOpenFollowers(1) }
                         )
                         Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         InlineProfileCount(
-                            value = formatCompactCount(profile.followerCount),
+                            count = profile.followerCount,
                             label = "Followers",
                             tag = "profile_followers_stat",
                             onClick = { onOpenFollowers(0) }
                         )
                         Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         InlineProfileCount(
-                            value = formatCompactCount(posts.size.toLong()),
+                            count = posts.size.toLong(),
                             label = "Posts",
                             tag = "profile_posts_stat",
                             onClick = { selectedGridTab = 0 }
@@ -616,6 +632,22 @@ fun ProfileScreen(
                             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Edit Profile", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenFrameStudio,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier
+                                .height(46.dp)
+                                .testTag("profile_frame_studio_button")
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                contentDescription = "Profile Frame Studio",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Frames", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
                             onClick = { onOpenEditProfile(true) },
@@ -1332,7 +1364,7 @@ private fun PostMiniMetric(label: String, value: String) {
 
 @Composable
 private fun InlineProfileCount(
-    value: String,
+    count: Long,
     label: String,
     tag: String,
     onClick: () -> Unit
@@ -1346,9 +1378,10 @@ private fun InlineProfileCount(
             .padding(vertical = 4.dp)
             .testTag(tag)
     ) {
-        Text(
-            text = value,
+        LiveRollingNumberCounter(
+            value = count,
             style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.ExtraBold
         )
         Text(

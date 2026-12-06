@@ -92,8 +92,10 @@ import com.example.core.formatCompactCount
 import com.example.engine.CelebrityCatalog
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CommunityLeagueEngine
+import com.example.engine.LivingCommunityEngine
 import com.example.engine.MediaLibraryCatalog
 import com.example.model.Community
+import com.example.model.CommunityChatMessage
 import com.example.model.CommunityPost
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
@@ -264,12 +266,14 @@ fun CommunitiesHubScreen(
                 )
             }
 
-            // 5 Primary Filter Pills
+            // Super Community 3.0 Discovery Filter Pills
             item(key = "hub_filter_pills") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val tabs = listOf(
                         "FOR_YOU" to "For You",
                         "TRENDING" to "Trending",
+                        "MOST_ACTIVE" to "Most Active",
+                        "RISING" to "Rising",
                         "RANKINGS" to "Rankings",
                         "MY" to "My Communities (${myOwned.size + myJoined.size})",
                         "CATEGORIES" to "Categories"
@@ -325,6 +329,40 @@ fun CommunitiesHubScreen(
                         Text("Trending & Fastest Growing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     }
                     items(fastestGrowing + rankedAll.filterNot { it in fastestGrowing }, key = { "tr_${it.community.id}" }) { ranked ->
+                        CommunityHubCard(
+                            ranked = ranked,
+                            profile = profile,
+                            rank = rankById[ranked.community.id],
+                            onOpen = { onOpenCommunity(ranked.community.id) },
+                            onToggleJoin = { onToggleJoin(ranked.community) }
+                        )
+                    }
+                }
+                "MOST_ACTIVE" -> {
+                    val byActive = rankedAll.sortedByDescending {
+                        maxOf(it.community.dailyActiveSimulatedCount, it.community.onlineSimulatedCount * 6L, it.community.activePollVotesCount)
+                    }
+                    item(key = "most_active_header") {
+                        Text("Most Active Communities Right Now", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    }
+                    items(byActive, key = { "act_${it.community.id}" }) { ranked ->
+                        CommunityHubCard(
+                            ranked = ranked,
+                            profile = profile,
+                            rank = rankById[ranked.community.id],
+                            onOpen = { onOpenCommunity(ranked.community.id) },
+                            onToggleJoin = { onToggleJoin(ranked.community) }
+                        )
+                    }
+                }
+                "RISING" -> {
+                    val rising = rankedAll.sortedByDescending {
+                        LivingCommunityEngine.computeNormalizedWarScore(it.community, LivingCommunityEngine.CompetitionCategory.FASTEST_GROWTH)
+                    }
+                    item(key = "rising_header") {
+                        Text("Rising Communities • Size-Normalized", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    }
+                    items(rising, key = { "ris_${it.community.id}" }) { ranked ->
                         CommunityHubCard(
                             ranked = ranked,
                             profile = profile,
@@ -728,12 +766,16 @@ private fun CommunityHubCard(
                             Icon(Icons.Default.Verified, contentDescription = "Verified", tint = FameAmber, modifier = Modifier.size(16.dp))
                         }
                     }
+                    val activeSim = maxOf(
+                        community.dailyActiveSimulatedCount,
+                        (community.effectiveSimulatedMemberCount * 0.14).toLong()
+                    )
                     Text(
                         "${formatCompactCount(community.reconciledMemberCount)} members" +
-                            (if (ranked.growth24h > 0L) " • +${formatCompactCount(ranked.growth24h)} (24h)" else "") +
-                            " • ${tier.label}",
+                            (if (activeSim > 0L) " • Active ${formatCompactCount(activeSim)}" else "") +
+                            " • Health ${community.healthScore}/100",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.88f)
+                        color = Color.White.copy(alpha = 0.90f)
                     )
                 }
             }
@@ -823,7 +865,33 @@ fun CommunityDetailScreen(
     onLaunchCommunityAd: (Community, PromotionPlan) -> Unit = { _, _ -> },
     onRespondJoinRequest: (requesterKey: String, approve: Boolean) -> Unit = { _, _ -> },
     onClaimReward: (rewardId: String, isMission: Boolean, title: String, coinReward: Long, repReward: Long) -> Unit = { _, _, _, _, _ -> },
-    onOpenCommunity: (String) -> Unit = {}
+    onOpenCommunity: (String) -> Unit = {},
+    chatMessages: List<CommunityChatMessage> = emptyList(),
+    selectedChannel: String = "General",
+    onSelectChannel: (String) -> Unit = {},
+    onSendChatMessage: (channel: String, text: String, replyToHandle: String, replyToSnippet: String) -> Unit = { _, _, _, _ -> },
+    onReactChat: (messageId: String, emoji: String) -> Unit = { _, _ -> },
+    onTogglePinChat: (messageId: String, pinned: Boolean) -> Unit = { _, _ -> },
+    onUpdateChannels: (List<String>) -> Unit = {},
+    onClaimEventReward: (eventPostId: String, eventTitle: String) -> Unit = { _, _ -> },
+    onPublishPost50: (
+        postType: String,
+        text: String,
+        mediaKey: String,
+        pollQuestion: String,
+        pollOptions: List<String>,
+        eventTitle: String,
+        eventDateLabel: String,
+        pollDurationHours: Long,
+        channelName: String,
+        eventType: String,
+        eventDurationMinutes: Long,
+        eventRewardCoins: Long,
+        eventRules: String,
+        allowMultipleChoice: Boolean
+    ) -> Unit = { type, text, media, pollQ, pollOpts, evTitle, evDate, pollHrs, _, _, _, _, _, _ ->
+        onPublishPost(type, text, media, pollQ, pollOpts, evTitle, evDate, pollHrs)
+    }
 ) {
     val isOwner = CommunityDiscoveryEngine.isProfileOwner(community, profile) ||
         (community.ownerUserId == profile.userId && !community.isSimulatedSeed)
@@ -880,9 +948,19 @@ fun CommunityDetailScreen(
     }
     val visiblePosts = remember(posts) { posts.filterNot { it.isHidden } }
     val pollPosts = remember(visiblePosts) { visiblePosts.filter { it.postType == "POLL" } }
+    val eventPosts = remember(visiblePosts) { visiblePosts.filter { it.postType == "EVENT" } }
     val feedPosts = remember(visiblePosts) { visiblePosts.filter { it.postType != "POLL" } }
 
-    val tabTitles = listOf("Home", "Posts", "Polls (${pollPosts.size})", "Members", "Rankings", "About")
+    val tabTitles = listOf(
+        "Overview",
+        "Feed",
+        "Chat (${chatMessages.size})",
+        "Polls (${pollPosts.size})",
+        "Events (${eventPosts.size})",
+        "Members",
+        "League",
+        "Insights"
+    )
 
     Scaffold(
         topBar = {
@@ -933,7 +1011,11 @@ fun CommunityDetailScreen(
             if (isOwner) {
                 FloatingActionButton(
                     onClick = {
-                        composerInitialType = if (selectedTab == 2) "POLL" else "POST"
+                        composerInitialType = when (selectedTab) {
+                            3 -> "POLL"
+                            4 -> "EVENT"
+                            else -> "POST"
+                        }
                         showComposer = true
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -1021,7 +1103,13 @@ fun CommunityDetailScreen(
                         }
                     }
                     item {
-                        OwnerQuickPill("Analytics", Icons.Default.AutoGraph) { selectedTab = 5 }
+                        OwnerQuickPill("New Event", Icons.Default.Event) {
+                            composerInitialType = "EVENT"
+                            showComposer = true
+                        }
+                    }
+                    item {
+                        OwnerQuickPill("Insights", Icons.Default.AutoGraph) { selectedTab = 7 }
                     }
                     item {
                         OwnerQuickPill("Edit", Icons.Default.Edit) { showEditDialog = true }
@@ -1051,12 +1139,20 @@ fun CommunityDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (selectedTab) {
-                    // TAB 0: HOME
+                    // TAB 0: OVERVIEW (Super Community 3.0)
                     0 -> {
                         if (!isJoined) {
                             item(key = "home_join_banner") {
                                 JoinPromptBanner(community = community, isPending = isPending, onToggleJoin = onToggleJoin)
                             }
+                        }
+                        item(key = "overview_30_card") {
+                            CommunityOverview30Card(
+                                community = community,
+                                posts = visiblePosts,
+                                chatCount = chatMessages.size,
+                                globalRank = globalRank
+                            )
                         }
                         if (community.pinnedAnnouncement.isNotBlank()) {
                             item(key = "home_pinned") {
@@ -1086,7 +1182,7 @@ fun CommunityDetailScreen(
                                 PrivateCommunityNoticeCard()
                             }
                         } else {
-                            items(visiblePosts, key = { "home_post_${it.id}" }) { post ->
+                            items(visiblePosts.take(6), key = { "home_post_${it.id}" }) { post ->
                                 CommunityPostCard(
                                     post = post,
                                     currentUserId = profile.userId,
@@ -1100,7 +1196,7 @@ fun CommunityDetailScreen(
                         }
                     }
 
-                    // TAB 1: POSTS
+                    // TAB 1: FEED
                     1 -> {
                         if (community.isPrivate && !isJoined && !isOwner) {
                             item(key = "posts_private_gate") { PrivateCommunityNoticeCard() }
@@ -1123,8 +1219,30 @@ fun CommunityDetailScreen(
                         }
                     }
 
-                    // TAB 2: POLLS
+                    // TAB 2: CHAT & TOPIC CHANNELS
                     2 -> {
+                        if (community.isPrivate && !isJoined && !isOwner) {
+                            item(key = "chat_private_gate") { PrivateCommunityNoticeCard() }
+                        } else {
+                            item(key = "chat_channels_panel") {
+                                CommunityChatAndChannelsSection(
+                                    community = community,
+                                    chatMessages = chatMessages,
+                                    selectedChannel = selectedChannel,
+                                    isOwner = isOwner,
+                                    isJoined = isJoined,
+                                    onSelectChannel = onSelectChannel,
+                                    onSendMessage = onSendChatMessage,
+                                    onReactMessage = onReactChat,
+                                    onTogglePinMessage = onTogglePinChat,
+                                    onUpdateChannels = onUpdateChannels
+                                )
+                            }
+                        }
+                    }
+
+                    // TAB 3: POLLS
+                    3 -> {
                         if (isOwner) {
                             item(key = "polls_create_cta") {
                                 Button(
@@ -1163,8 +1281,28 @@ fun CommunityDetailScreen(
                         }
                     }
 
-                    // TAB 3: MEMBERS (including Private Join Request Approvals)
-                    3 -> {
+                    // TAB 4: EVENTS
+                    4 -> {
+                        if (community.isPrivate && !isJoined && !isOwner) {
+                            item(key = "events_private_gate") { PrivateCommunityNoticeCard() }
+                        } else {
+                            item(key = "events_panel") {
+                                CommunityEventsSection(
+                                    community = community,
+                                    eventPosts = eventPosts,
+                                    isOwner = isOwner,
+                                    onCreateEvent = {
+                                        composerInitialType = "EVENT"
+                                        showComposer = true
+                                    },
+                                    onClaimEventReward = onClaimEventReward
+                                )
+                            }
+                        }
+                    }
+
+                    // TAB 5: MEMBERS & LIVING AUDIENCE COHORTS
+                    5 -> {
                         item(key = "members_summary") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -1194,6 +1332,9 @@ fun CommunityDetailScreen(
                                     )
                                 }
                             }
+                        }
+                        item(key = "members_cohorts_card") {
+                            CommunityAudienceCohortsCard(community = community, posts = visiblePosts)
                         }
                         if (isOwner && community.pendingJoinRequestUids.isNotEmpty()) {
                             item(key = "pending_requests_hdr") {
@@ -1243,8 +1384,8 @@ fun CommunityDetailScreen(
                         }
                     }
 
-                    // TAB 4: RANKINGS & MISSIONS
-                    4 -> {
+                    // TAB 6: LEAGUE & COMMUNITY WARS
+                    6 -> {
                         item(key = "detail_challenges") {
                             CommunityChallengesPanel(
                                 community = community,
@@ -1268,7 +1409,7 @@ fun CommunityDetailScreen(
                         }
                     }
 
-                    // TAB 5: ABOUT & ANALYTICS
+                    // TAB 7: INSIGHTS, RULES & OWNER MANAGEMENT
                     else -> {
                         item(key = "detail_analytics") {
                             CommunityAnalyticsDashboard(
@@ -1334,9 +1475,10 @@ fun CommunityDetailScreen(
     if (showComposer) {
         CommunityPostComposerDialog(
             initialType = composerInitialType,
+            availableChannels = community.effectiveChannels,
             onDismiss = { showComposer = false },
-            onPublish = { type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours ->
-                onPublishPost(type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours)
+            onPublish = { type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours, channelName, evType, evDurMin, evCoins, evRules, multiChoice ->
+                onPublishPost50(type, text, media, pollQ, pollOpts, evTitle, evDate, pollHours, channelName, evType, evDurMin, evCoins, evRules, multiChoice)
                 showComposer = false
             }
         )
@@ -1558,7 +1700,11 @@ private fun CommunityPostCard(
                                 }
                             }
                         }
-                        Text("@${post.authorHandle} • ${post.postType}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "@${post.authorHandle} • #${post.channelName.ifBlank { "General" }} • ${post.postType}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 IconButton(onClick = { onReportOrHide(isModerator) }) {
@@ -1572,7 +1718,11 @@ private fun CommunityPostCard(
                         Icon(Icons.Default.Event, contentDescription = null, tint = FameGold)
                         Column {
                             Text(post.eventTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                            Text(post.eventDateLabel.ifBlank { "Upcoming Event" }, style = MaterialTheme.typography.labelSmall, color = FameGold)
+                            Text(
+                                "${post.eventDateLabel.ifBlank { "Community Event" }} • ${formatCompactCount(post.eventParticipantCount.coerceAtLeast(1L))} joined (Sim)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FameGold
+                            )
                         }
                     }
                 }
@@ -1601,33 +1751,40 @@ private fun CommunityPostCard(
                             Surface(shape = RoundedCornerShape(6.dp), color = FameRose.copy(alpha = 0.2f)) {
                                 Text("Closed", style = MaterialTheme.typography.labelSmall, color = FameRose, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                             }
-                        } else if (hasVoted) {
+                        } else if (hasVoted && !post.allowMultipleChoice) {
                             Surface(shape = RoundedCornerShape(6.dp), color = FameEmerald.copy(alpha = 0.2f)) {
                                 Text("Voted ✓", style = MaterialTheme.typography.labelSmall, color = FameEmerald, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        } else if (post.allowMultipleChoice) {
+                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) {
+                                Text("Multi-choice", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                             }
                         }
                     }
                     post.pollOptions.forEachIndexed { idx, opt ->
                         val votes = effectiveVotes.getOrElse(idx) { 0L }
-                        val pct = if (effectiveVotes.sum() > 0L) ((votes.toFloat() / totalVotes.toFloat()) * 100f).toInt() else 0
-                        val isChosen = chosenIdx == idx
+                        val fraction = if (effectiveVotes.sum() > 0L) (votes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f) else 0f
+                        val pct = (fraction * 100f).toInt()
+                        val multiKey = "${currentUserId}_$idx"
+                        val isChosen = if (post.allowMultipleChoice) multiKey in post.votedUserIds else chosenIdx == idx
+                        val canTapOption = !isClosed && (if (post.allowMultipleChoice) !isChosen else !hasVoted)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isChosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                             border = if (isChosen) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = !hasVoted && !isClosed) { onVotePoll(idx) }
+                                .clickable(enabled = canTapOption) { onVotePoll(idx) }
                                 .testTag("poll_option_${post.id}_$idx")
                         ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(if (isChosen) "✓ $opt" else opt, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                     Text("$pct% (${formatCompactCount(votes)})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 }
-                                LinearProgressIndicator(
-                                    progress = { if (effectiveVotes.sum() > 0L) (votes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f) else 0f },
-                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp))
+                                com.example.ui.motion.AnimatedPollResultBar(
+                                    fraction = fraction,
+                                    isSelected = isChosen
                                 )
                             }
                         }
@@ -1641,9 +1798,36 @@ private fun CommunityPostCard(
                 }
             }
 
+            if (post.reactionCounts.isNotEmpty()) {
+                val topReactions = post.reactionCounts.entries.filter { it.value > 0L }.sortedByDescending { it.value }.take(4)
+                if (topReactions.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        topReactions.forEach { (key, count) ->
+                            val emoji = when (key.uppercase()) {
+                                "FIRE" -> "🔥"
+                                "CLAP" -> "👏"
+                                "LAUGH" -> "😂"
+                                "IDEA" -> "💡"
+                                else -> "❤️"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                            ) {
+                                Text(
+                                    text = "$emoji ${formatCompactCount(count)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (post.comments.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    post.comments.take(3).forEach { entry ->
+                    post.comments.take(4).forEach { entry ->
                         val displayComment = if ("|" in entry) {
                             val parts = entry.split("|", limit = 2)
                             "@${parts.getOrNull(0).orEmpty()}: ${parts.getOrNull(1).orEmpty()}"
@@ -1664,7 +1848,7 @@ private fun CommunityPostCard(
                     modifier = Modifier.clickable(onClick = onToggleLike).padding(vertical = 4.dp)
                 ) {
                     Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = "Like", tint = if (isLiked) FameRose else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    Text("${post.likesCount}", style = MaterialTheme.typography.labelMedium)
+                    Text(formatCompactCount(post.effectiveLikesCount), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1672,7 +1856,22 @@ private fun CommunityPostCard(
                     modifier = Modifier.clickable(onClick = onOpenComment).padding(vertical = 4.dp)
                 ) {
                     Icon(Icons.Default.ModeComment, contentDescription = "Reply", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    Text("${post.commentsCount}", style = MaterialTheme.typography.labelMedium)
+                    Text(formatCompactCount(post.effectiveTotalCommentsCount), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                if (post.sharesCount > 0L) {
+                    Text(
+                        text = "${formatCompactCount(post.sharesCount)} shares",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (post.reachCount > 0L) {
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${formatCompactCount(post.reachCount)} reach",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -1746,28 +1945,61 @@ private fun CreateCommunityDialog(
 @Composable
 private fun CommunityPostComposerDialog(
     initialType: String = "POST",
+    availableChannels: List<String> = Community.DEFAULT_COMMUNITY_CHANNELS,
     onDismiss: () -> Unit,
-    onPublish: (String, String, String, String, List<String>, String, String, Long) -> Unit
+    onPublish: (
+        postType: String,
+        text: String,
+        mediaKey: String,
+        pollQuestion: String,
+        pollOptions: List<String>,
+        eventTitle: String,
+        eventDateLabel: String,
+        pollDurationHours: Long,
+        channelName: String,
+        eventType: String,
+        eventDurationMinutes: Long,
+        eventRewardCoins: Long,
+        eventRules: String,
+        allowMultipleChoice: Boolean
+    ) -> Unit
 ) {
     var postType by remember { mutableStateOf(initialType) }
+    var selectedChannel by remember { mutableStateOf(availableChannels.firstOrNull() ?: "General") }
     var text by remember { mutableStateOf("") }
     var selectedMedia by remember { mutableStateOf("") }
     var pollQuestion by remember { mutableStateOf("") }
     val pollOptions = remember { mutableStateListOf("", "") }
     var pollDurationHours by remember { mutableLongStateOf(24L) }
+    var allowMultipleChoice by remember { mutableStateOf(false) }
     var eventTitle by remember { mutableStateOf("") }
-    var eventDate by remember { mutableStateOf("This Weekend • 7:00 PM") }
+    var eventDate by remember { mutableStateOf("Live Now • 60 mins") }
+    var eventType by remember { mutableStateOf("Q_AND_A") }
+    var eventDurationMin by remember { mutableLongStateOf(60L) }
+    var eventRewardCoins by remember { mutableLongStateOf(120L) }
+    var eventRules by remember { mutableStateOf("Be constructive and share your best take!") }
 
-    val validOptions = pollOptions.map { it.trim() }.filter { it.isNotBlank() }
+    val eventTypes = listOf(
+        "Q_AND_A" to "Q&A Session",
+        "CHALLENGE" to "Challenge",
+        "POLL_BATTLE" to "Poll Battle",
+        "TOURNAMENT" to "Tournament",
+        "AMA" to "Creator AMA",
+        "LIVE_STREAM" to "Live Stream",
+        "CONTEST" to "Contest",
+        "WEEKEND_SPECIAL" to "Weekend Special"
+    )
+
+    val validOptions = pollOptions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
     val canPublish = when (postType) {
         "POLL" -> pollQuestion.trim().length >= 3 && validOptions.size >= 2
-        "EVENT" -> eventTitle.isNotBlank() || text.isNotBlank()
+        "EVENT" -> eventTitle.trim().length >= 3 || text.trim().length >= 3
         else -> text.isNotBlank() || selectedMedia.isNotBlank()
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Post to Community", fontWeight = FontWeight.Bold) },
+        title = { Text("Create in Community", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1776,6 +2008,12 @@ private fun CommunityPostComposerDialog(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(listOf("POST", "POLL", "ANNOUNCEMENT", "EVENT"), key = { it }) { type ->
                         FilterChip(selected = postType == type, onClick = { postType = type }, label = { Text(type) })
+                    }
+                }
+                Text("Topic Channel", style = MaterialTheme.typography.labelSmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(availableChannels, key = { "ch_$it" }) { ch ->
+                        FilterChip(selected = selectedChannel == ch, onClick = { selectedChannel = ch }, label = { Text("#$ch") })
                     }
                 }
                 OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text(if (postType == "POLL") "Context (optional)" else "Message") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
@@ -1821,6 +2059,14 @@ private fun CommunityPostComposerDialog(
                             Text("Add Option (${pollOptions.size}/6)")
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow Multiple Choices", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = allowMultipleChoice, onCheckedChange = { allowMultipleChoice = it })
+                    }
                     Text("Closing Time", style = MaterialTheme.typography.labelSmall)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0L to "No Limit", 6L to "6h", 24L to "24h", 72L to "3d", 168L to "7d").forEach { (hrs, lbl) ->
@@ -1836,14 +2082,56 @@ private fun CommunityPostComposerDialog(
                 }
                 if (postType == "EVENT") {
                     OutlinedTextField(value = eventTitle, onValueChange = { eventTitle = it }, label = { Text("Event Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Date & Time") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Event Type", style = MaterialTheme.typography.labelSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(eventTypes, key = { it.first }) { (id, lbl) ->
+                            FilterChip(selected = eventType == id, onClick = { eventType = id }, label = { Text(lbl) })
+                        }
+                    }
+                    OutlinedTextField(value = eventDate, onValueChange = { eventDate = it }, label = { Text("Schedule Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Duration & Completion Reward", style = MaterialTheme.typography.labelSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(30L to "30m • 80c", 60L to "60m • 120c", 120L to "2h • 180c", 240L to "4h • 250c").forEach { (mins, lbl) ->
+                            item(key = "evdur_$mins") {
+                                FilterChip(
+                                    selected = eventDurationMin == mins,
+                                    onClick = {
+                                        eventDurationMin = mins
+                                        eventRewardCoins = when (mins) {
+                                            30L -> 80L
+                                            60L -> 120L
+                                            120L -> 180L
+                                            else -> 250L
+                                        }
+                                    },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = eventRules, onValueChange = { eventRules = it }, label = { Text("Event Rules") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onPublish(postType, text, selectedMedia, pollQuestion, validOptions, eventTitle, eventDate, pollDurationHours)
+                    onPublish(
+                        postType,
+                        text,
+                        selectedMedia,
+                        pollQuestion,
+                        validOptions,
+                        eventTitle,
+                        eventDate,
+                        pollDurationHours,
+                        selectedChannel,
+                        eventType,
+                        eventDurationMin,
+                        eventRewardCoins,
+                        eventRules,
+                        allowMultipleChoice
+                    )
                 },
                 enabled = canPublish
             ) { Text("Publish", fontWeight = FontWeight.Bold) }

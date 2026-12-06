@@ -37,8 +37,10 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -323,20 +325,31 @@ private fun CollaborationInviteCard(
 
             when (collab.status) {
                 "INVITED", "NEGOTIATING" -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onAccept,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("collab_accept_${collab.id}")
-                        ) {
-                            Text("Accept", color = Color.White, fontWeight = FontWeight.Bold)
+                    var connecting by remember(collab.id) { mutableStateOf(false) }
+                    LaunchedEffect(connecting) {
+                        if (connecting) {
+                            kotlinx.coroutines.delay(950L)
+                            onAccept()
+                            connecting = false
                         }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.ui.motion.AlienConnectButton(
+                            state = if (connecting) com.example.ui.motion.AlienConnectState.CONNECTING else com.example.ui.motion.AlienConnectState.IDLE,
+                            idleLabel = "Connect & Accept",
+                            connectedLabel = "Connected",
+                            onClick = { if (!connecting) connecting = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("collab_accept_${collab.id}")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         if (collab.status == "INVITED") {
                             OutlinedButton(
                                 onClick = onNegotiate,
@@ -354,6 +367,7 @@ private fun CollaborationInviteCard(
                             modifier = Modifier.testTag("collab_reject_${collab.id}")
                         ) {
                             Text("Decline")
+                        }
                         }
                     }
                 }

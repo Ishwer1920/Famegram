@@ -116,7 +116,11 @@ fun CreatorDashboardScreen(
     onOpenVerification: () -> Unit = {},
     onPromotePost: (CreatorPost) -> Unit = {},
     communities: List<com.example.model.Community> = emptyList(),
-    onExploreTrend: (String) -> Unit = {}
+    onExploreTrend: (String) -> Unit = {},
+    liveSessions: List<com.example.model.LiveStreamSession> = emptyList(),
+    claimedEcosystemMissionIds: Set<String> = emptySet(),
+    onClaimEcosystemMission: (com.example.engine.CreatorEcosystemEngine.CreatorMission) -> Unit = {},
+    onOpenGoLive: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0=Analytics, 1=Loyalty, 2=Brand Deals, 3=Milestones
     var weeklyPeriod by remember { mutableStateOf(true) }
@@ -243,6 +247,34 @@ fun CreatorDashboardScreen(
                                 )
                             }
                         }
+                    }
+
+                    // FameGram 5.0 Creator Ecosystem Cards (Live Perf, 7D Reputation, Trend Radar 2.0, Missions)
+                    item(key = "fg50_live_perf") {
+                        CreatorLivePerformanceCard(
+                            liveSessions = liveSessions,
+                            onOpenGoLive = onOpenGoLive
+                        )
+                    }
+                    item(key = "fg50_reputation_7d") {
+                        CreatorReputation7DimensionsCard(
+                            profile = profile,
+                            posts = posts,
+                            communities = communities
+                        )
+                    }
+                    item(key = "fg50_trend_radar_20") {
+                        DynamicTrendRadar20Card(onExploreTrend = onExploreTrend)
+                    }
+                    item(key = "fg50_ecosystem_missions") {
+                        CreatorEcosystemMissionsCard(
+                            profile = profile,
+                            posts = posts,
+                            communities = communities,
+                            liveSessions = liveSessions,
+                            claimedIds = claimedEcosystemMissionIds,
+                            onClaimMission = onClaimEcosystemMission
+                        )
                     }
 
                     // Detailed Creator's Hub Bento Stats (Total Reach, Engagement, Follower Growth, Communities, Promotions)

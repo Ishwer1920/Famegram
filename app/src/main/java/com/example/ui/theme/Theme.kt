@@ -210,10 +210,30 @@ fun FameGramTheme(
     themeMode: ThemeMode = ThemeMode.EDITORIAL_WHITE,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = colorSchemeForThemeMode(themeMode)
+    val targetScheme = colorSchemeForThemeMode(themeMode)
+    val motionRuntime = com.example.ui.motion.LocalMotionRuntime.current
+    val transitionMs = if (motionRuntime.isReducedMotion) 1 else 260
+    val animSpec = androidx.compose.animation.core.tween<Color>(durationMillis = transitionMs)
+
+    val animBg = androidx.compose.animation.animateColorAsState(targetScheme.background, animSpec, label = "theme_bg").value
+    val animSurface = androidx.compose.animation.animateColorAsState(targetScheme.surface, animSpec, label = "theme_surface").value
+    val animSurfaceVariant = androidx.compose.animation.animateColorAsState(targetScheme.surfaceVariant, animSpec, label = "theme_surface_var").value
+    val animOnSurface = androidx.compose.animation.animateColorAsState(targetScheme.onSurface, animSpec, label = "theme_on_surface").value
+    val animOnBg = androidx.compose.animation.animateColorAsState(targetScheme.onBackground, animSpec, label = "theme_on_bg").value
+    val animPrimary = androidx.compose.animation.animateColorAsState(targetScheme.primary, animSpec, label = "theme_primary").value
+
+    val animatedScheme = targetScheme.copy(
+        primary = animPrimary,
+        background = animBg,
+        onBackground = animOnBg,
+        surface = animSurface,
+        onSurface = animOnSurface,
+        surfaceVariant = animSurfaceVariant
+    )
+
     CompositionLocalProvider(LocalThemeMode provides themeMode) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = animatedScheme,
             typography = Typography,
             shapes = FameShapes,
             content = content

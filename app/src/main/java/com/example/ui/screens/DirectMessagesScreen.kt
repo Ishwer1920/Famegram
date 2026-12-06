@@ -1088,17 +1088,26 @@ fun DirectMessageRoomScreen(
             val matchesCurrentPersona = aiState.contactId == null || aiState.contactId == persona.id
             if (aiState.isStreaming && matchesCurrentPersona) {
                 item(key = "streaming_bubble") {
-                    SwipeableChatBubble(
-                        message = ChatMessage(
-                            sender = "AI",
-                            text = aiState.streamingText.ifBlank { "${persona.name} is typing..." }
-                        ),
-                        isPlayer = false,
-                        isStreaming = true,
-                        onOpenActions = {},
-                        onSwipeReply = {},
-                        onOpenMedia = {}
-                    )
+                    if (aiState.streamingText.isBlank()) {
+                        com.example.ui.motion.AiCreatorTypingIndicator(
+                            creatorName = persona.name,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("ai_creator_typing_indicator")
+                        )
+                    } else {
+                        SwipeableChatBubble(
+                            message = ChatMessage(
+                                sender = "AI",
+                                text = aiState.streamingText
+                            ),
+                            isPlayer = false,
+                            isStreaming = true,
+                            onOpenActions = {},
+                            onSwipeReply = {},
+                            onOpenMedia = {}
+                        )
+                    }
                 }
             }
 

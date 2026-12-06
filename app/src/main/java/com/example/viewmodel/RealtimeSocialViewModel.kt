@@ -48,19 +48,52 @@ data class FloatingLiveReaction(
     val reaction: LiveQuickReaction
 )
 
+data class PostLiveSummaryState(
+    val sessionId: String,
+    val settlementKey: String,
+    val title: String,
+    val category: String,
+    val coverMediaKey: String,
+    val linkedCommunityId: String,
+    val linkedCommunityName: String,
+    val durationSeconds: Long,
+    val uniqueViewers: Long,
+    val peakConcurrentViewers: Long,
+    val avgConcurrentViewers: Long,
+    val totalComments: Long,
+    val totalReactions: Long,
+    val newFollowersGained: Long,
+    val newCommunityMembersGained: Long,
+    val simulatedGiftsCount: Long,
+    val simulatedGiftCoins: Long,
+    val confirmedRevenueCoins: Long,
+    val retentionPct: Int,
+    val endedAtEpochMs: Long
+)
+
 data class ActiveLiveUiState(
     val sessionId: String? = null,
     val title: String = "",
     val category: String = "Just Chatting",
     val audience: String = "PUBLIC",
     val coverMediaKey: String = "preset_studio",
+    val linkedCommunityId: String = "",
+    val linkedCommunityName: String = "",
+    val isStarting: Boolean = false,
+    val startError: String? = null,
     val isLive: Boolean = false,
-    val cameraEnabled: Boolean = true,
-    val micEnabled: Boolean = true,
+    val cameraEnabled: Boolean = false,
+    val micEnabled: Boolean = false,
     val useFrontCamera: Boolean = true,
     val slowChatEnabled: Boolean = false,
     val realViewerCount: Long = 0L,
     val simulatedViewerCount: Long = 0L,
+    val uniqueViewers: Long = 0L,
+    val peakConcurrentViewers: Long = 0L,
+    val avgConcurrentViewers: Long = 0L,
+    val totalComments: Long = 0L,
+    val simulatedGiftsCount: Long = 0L,
+    val simulatedGiftCoins: Long = 0L,
     val simulatedPeakTarget: Long = 0L,
     val configuredViewerCap: Long = LiveAudienceSimulationEngine.DEFAULT_MAX_CONCURRENT_VIEWERS,
     val audienceTierLabel: String = "Rising Creator",
@@ -71,9 +104,17 @@ data class ActiveLiveUiState(
     val guestRequestHandles: List<String> = emptyList(),
     val activeGuests: List<DirectoryPersona> = emptyList(),
     val mutedHandles: Set<String> = emptySet(),
+    val pinnedCommentText: String = "",
+    val liveGoalLabel: String = "",
+    val liveGoalTarget: Long = 0L,
+    val activeLivePollQuestion: String = "",
+    val activeLivePollOptions: List<String> = emptyList(),
+    val activeLivePollVotes: List<Long> = emptyList(),
+    val userVotedLivePollIndex: Int? = null,
     val elapsedSeconds: Long = 0L,
     val quality: LiveStreamQuality = LiveStreamQuality.AUTO_HD,
-    val transportNotice: String = RealtimeMediaConfig.humanReadableTransportNotice()
+    val transportNotice: String = RealtimeMediaConfig.humanReadableTransportNotice(),
+    val postLiveSummary: PostLiveSummaryState? = null
 )
 
 data class ActiveCallUiState(
@@ -182,6 +223,14 @@ class RealtimeSocialViewModel(
 
     // --- GO LIVE CONTROLS ---
 
+    fun clearLiveStartError() {
+        _activeLive.update { it.copy(startError = null) }
+    }
+
+    fun dismissPostLiveSummary() {
+        _activeLive.update { it.copy(postLiveSummary = null) }
+    }
+
     fun startLiveStream(
         profile: PlayerProfile,
         title: String,
@@ -192,9 +241,26 @@ class RealtimeSocialViewModel(
         micEnabled: Boolean,
         useFrontCamera: Boolean,
         adminViewerCap: Long = LiveAudienceSimulationEngine.DEFAULT_MAX_CONCURRENT_VIEWERS,
-        adminGrowthScaleFactor: Double = 1.0
+        adminGrowthScaleFactor: Double = 1.0,
+        linkedCommunityId: String = "",
+        linkedCommunityName: String = "",
+        linkedCommunityMembers: Long = 0L,
+        initialGoalLabel: String = "",
+        initialGoalTarget: Long = 0L
     ) {
-        val cleanTitle = title.trim().ifBlank { "${profile.displayName} is Live on FameGram" }
+        // Prevent duplicate live sessions
+        val curState = _activeLive.value
+        if (curState.isLive || curState.isStarting) return
+
+        val titleError = com.example.engine.CreatorEcosystemEngine.validateLiveTitle(title)
+        if (titleError != null) {
+            _activeLive.update { it.copy(startError = titleError) }
+            _events.tryEmit(titleError)
+            return
+        }
+        val cleanTitle = title.trim()
+        _activeLive.update { it.copy(isStarting = true, startError = null, postLiveSummary = null) }
+
         viewModelScope.launch {
             val nowMs = System.currentTimeMillis()
             val offer = RealtimeSessionEngine.createLocalSignalingOfferPayload(
@@ -213,6 +279,8 @@ class RealtimeSocialViewModel(
                 category = category,
                 audience = audience,
                 coverMediaKey = coverMediaKey,
+                linkedCommunityId = linkedCommunityId,
+                linkedCommunityName = linkedCommunityName,
                 status = "LIVE",
                 cameraEnabled = cameraEnabled,
                 micEnabled = micEnabled,
@@ -236,9 +304,10 @@ class RealtimeSocialViewModel(
                 subscriptionTier = activeTier,
                 configuredGlobalCap = effectiveCap,
                 adminGrowthScaleFactor = adminGrowthScaleFactor,
-                seed = nowMs
+                seed = nowMs,
+                linkedCommunityMembers = linkedCommunityMembers
             )
-            // STRICT RULE (Phase 6): Every live stream starts at 0 concurrent viewers
+            // STRICT RULE: Every live stream starts at 0 concurrent viewers
             val initialAudienceState = LiveAudienceSimulationEngine.createInitialState(growthConfig)
             val discoveryLabel = when (activeTier) {
                 com.example.engine.SubscriptionTier.FREE -> "Organic Discovery"
@@ -254,6 +323,10 @@ class RealtimeSocialViewModel(
                     category = category,
                     audience = audience,
                     coverMediaKey = coverMediaKey,
+                    linkedCommunityId = linkedCommunityId,
+                    linkedCommunityName = linkedCommunityName,
+                    isStarting = false,
+                    startError = null,
                     isLive = true,
                     cameraEnabled = cameraEnabled,
                     micEnabled = micEnabled,
@@ -261,6 +334,12 @@ class RealtimeSocialViewModel(
                     slowChatEnabled = false,
                     realViewerCount = 0L,
                     simulatedViewerCount = 0L,
+                    uniqueViewers = 0L,
+                    peakConcurrentViewers = 0L,
+                    avgConcurrentViewers = 0L,
+                    totalComments = 0L,
+                    simulatedGiftsCount = 0L,
+                    simulatedGiftCoins = 0L,
                     simulatedPeakTarget = initialAudienceState.targetSessionCeiling,
                     configuredViewerCap = effectiveCap,
                     audienceTierLabel = initialAudienceState.tierLabel,
@@ -270,8 +349,11 @@ class RealtimeSocialViewModel(
                     floatingReactions = emptyList(),
                     guestRequestHandles = emptyList(),
                     activeGuests = emptyList(),
+                    liveGoalLabel = initialGoalLabel.trim().take(60),
+                    liveGoalTarget = initialGoalTarget.coerceAtLeast(0L),
                     elapsedSeconds = 0L,
-                    quality = LiveStreamQuality.AUTO_HD
+                    quality = LiveStreamQuality.AUTO_HD,
+                    postLiveSummary = null
                 )
                 repository.appendLiveChatMessage(
                     userId = currentUserId,
@@ -281,14 +363,19 @@ class RealtimeSocialViewModel(
                         senderHandle = "famegram",
                         senderName = "FameGram Live",
                         avatarColorHex = "#D9733F",
-                        text = "Live started at 0 viewers ($audience • ${initialAudienceState.tierLabel} • $discoveryLabel). Notifying followers now.",
+                        text = buildString {
+                            append("Live started at 0 viewers ($audience • ${initialAudienceState.tierLabel}).")
+                            if (linkedCommunityName.isNotBlank()) append(" Notifying $linkedCommunityName!")
+                        },
                         messageType = "SYSTEM",
                         isSimulatedAccount = false
                     )
                 )
-                startLiveSessionLoop(sessionId, growthConfig, initialAudienceState, category)
-            }.onFailure {
-                _events.tryEmit("Could not start live session: ${it.message ?: "network error"}")
+                startLiveSessionLoop(sessionId, growthConfig, initialAudienceState, cleanTitle, category, linkedCommunityName)
+            }.onFailure { err ->
+                val msg = com.example.engine.CreatorEcosystemEngine.userSafeErrorMessage(err, "Could not start live stream. Please try again.")
+                _activeLive.update { it.copy(isStarting = false, isLive = false, startError = msg) }
+                _events.tryEmit(msg)
             }
         }
     }
@@ -297,34 +384,38 @@ class RealtimeSocialViewModel(
         sessionId: String,
         growthConfig: LiveGrowthConfig,
         initialState: LiveAudienceState,
-        category: String
+        streamTitle: String,
+        category: String,
+        linkedCommunityName: String
     ) {
         liveLoopJob?.cancel()
         liveLoopJob = viewModelScope.launch {
-            val simCast = CelebrityCatalog.DIRECTORY.shuffled().take(12)
-            val simComments = listOf(
-                "This live energy is unreal! 🔥",
-                "So hyped to catch you live today!",
-                "Drop a behind-the-scenes tour next!",
-                "Love the lighting and camera setup!",
-                "Sending huge support from Mumbai!",
-                "Can I hop on as a guest for 2 mins?",
-                "Your growth curve this week is inspiring!",
-                "Shoutout to everyone tuning in right now! 👏",
-                "That story you posted earlier was gold 😂"
-            )
+            val simCast = CelebrityCatalog.DIRECTORY.shuffled().take(14)
+            val rng = kotlin.random.Random(growthConfig.seed xor 0x51A7L)
             var audienceState = initialState
             var simIdx = 0
             var secondsSinceLastChat = 0L
+            var cumulativeViewerSeconds = 0L
+            var prevViewers = 0L
+
             while (_activeLive.value.isLive && _activeLive.value.sessionId == sessionId) {
                 delay(1_000L)
                 val cur = _activeLive.value
                 secondsSinceLastChat++
 
-                // Realistic non-linear seeded growth starting from 0 (aggregate counter only; never 1 doc per viewer)
+                // Realistic non-linear seeded growth starting from 0 (aggregate counter only)
                 audienceState = LiveAudienceSimulationEngine.advanceOneSecond(audienceState, growthConfig)
                 val nextSec = audienceState.elapsedSeconds
                 val nextSimulatedViewers = audienceState.currentSimulatedViewers
+                val inflow = (nextSimulatedViewers - prevViewers).coerceAtLeast(0L)
+                val churnAdditions = if (nextSimulatedViewers > 15L && nextSec % 5L == 0L) {
+                    (nextSimulatedViewers * 0.025).toLong().coerceAtLeast(1L)
+                } else 0L
+                val nextUnique = maxOf(cur.uniqueViewers + inflow + churnAdditions, nextSimulatedViewers)
+                val nextPeak = maxOf(cur.peakConcurrentViewers, nextSimulatedViewers)
+                cumulativeViewerSeconds += nextSimulatedViewers
+                val nextAvg = (cumulativeViewerSeconds / nextSec.coerceAtLeast(1L)).coerceAtMost(nextPeak)
+                prevViewers = nextSimulatedViewers
 
                 val chatInterval = LiveAudienceSimulationEngine.simulatedChatIntervalSeconds(
                     currentViewers = nextSimulatedViewers,
@@ -334,32 +425,58 @@ class RealtimeSocialViewModel(
                 val likeDelta = LiveAudienceSimulationEngine.computeReactionLikeBurst(nextSimulatedViewers)
                 val nextLikes = cur.likeCount + likeDelta
 
+                // Advance active live poll votes organically if host started a poll
+                val updatedPollVotes = if (cur.activeLivePollOptions.size >= 2 && nextSimulatedViewers > 0L && nextSec % 3L == 0L) {
+                    val voteBurst = (kotlin.math.ln(nextSimulatedViewers.toDouble() + 2.0) * 1.4).toLong().coerceIn(1L, 180L)
+                    cur.activeLivePollVotes.mapIndexed { idx, v ->
+                        val share = if (idx == 0) 0.48 else (0.52 / (cur.activeLivePollOptions.size - 1).coerceAtLeast(1))
+                        v + (voteBurst * share * rng.nextDouble(0.7, 1.3)).toLong().coerceAtLeast(0L)
+                    }
+                } else {
+                    cur.activeLivePollVotes
+                }
+
+                // Roll occasional simulated gift
+                val giftRoll = if (nextSec % 6L == 0L) {
+                    LiveAudienceSimulationEngine.rollSimulatedGift(nextSimulatedViewers, rng)
+                } else null
+                val nextGiftsCount = cur.simulatedGiftsCount + (if (giftRoll != null) 1L else 0L)
+                val nextGiftCoins = cur.simulatedGiftCoins + (giftRoll?.second ?: 0L)
+
                 if (nextSimulatedViewers > 0L && secondsSinceLastChat >= chatInterval && simCast.isNotEmpty()) {
                     secondsSinceLastChat = 0L
                     val persona = simCast[simIdx % simCast.size]
                     if (persona.handle !in cur.mutedHandles) {
                         val pickedReaction = LiveAudienceSimulationEngine.pickSimulatedReaction(category, persona)
-                        val isJoinEvent = simIdx % 3 == 0
-                        val msgText = if (isJoinEvent) {
-                            "${persona.name} joined the live (Simulated)"
-                        } else {
-                            "${simComments[simIdx % simComments.size]} ${pickedReaction.emoji}"
+                        val isJoinEvent = simIdx % 4 == 0
+                        val msgText = when {
+                            giftRoll != null -> "Sent ${giftRoll.first} (+${giftRoll.second} Sim Coins) 🎁"
+                            isJoinEvent -> "${persona.name} joined the live (Sim)"
+                            else -> "${LiveAudienceSimulationEngine.buildContextualLiveComment(streamTitle, category, linkedCommunityName, nextSimulatedViewers, simIdx)} ${pickedReaction.emoji}"
                         }
-                        val nextRequests = if (!isJoinEvent && simIdx == 4 && persona.handle !in cur.guestRequestHandles) {
+                        val nextRequests = if (!isJoinEvent && simIdx == 5 && persona.handle !in cur.guestRequestHandles) {
                             cur.guestRequestHandles + persona.handle
                         } else {
                             cur.guestRequestHandles
                         }
                         val nextFloating = (cur.floatingReactions + FloatingLiveReaction(++reactionSeq, pickedReaction))
                             .takeLast(8)
+                        val commentIncrement = if (isJoinEvent) 0L else 1L
 
                         _activeLive.value = cur.copy(
                             elapsedSeconds = nextSec,
                             simulatedViewerCount = nextSimulatedViewers,
+                            uniqueViewers = nextUnique,
+                            peakConcurrentViewers = nextPeak,
+                            avgConcurrentViewers = nextAvg,
+                            totalComments = cur.totalComments + commentIncrement,
+                            simulatedGiftsCount = nextGiftsCount,
+                            simulatedGiftCoins = nextGiftCoins,
                             audiencePhaseLabel = audienceState.phase.label,
                             likeCount = nextLikes,
                             floatingReactions = nextFloating,
-                            guestRequestHandles = nextRequests
+                            guestRequestHandles = nextRequests,
+                            activeLivePollVotes = updatedPollVotes
                         )
                         repository.appendLiveChatMessage(
                             userId = currentUserId,
@@ -370,17 +487,22 @@ class RealtimeSocialViewModel(
                                 senderName = persona.name,
                                 avatarColorHex = persona.avatarColorHex,
                                 text = msgText,
-                                messageType = if (isJoinEvent) "JOIN" else "CHAT",
+                                messageType = if (giftRoll != null) "GIFT" else if (isJoinEvent) "JOIN" else "CHAT",
                                 isSimulatedAccount = true
                             )
                         )
-                        // Batched aggregate metric update (never per-viewer documents)
                         repository.updateLiveSession(
                             currentUserId,
                             sessionId,
                             mapOf(
                                 "simulatedViewerCount" to nextSimulatedViewers,
+                                "uniqueViewers" to nextUnique,
+                                "peakConcurrentViewers" to nextPeak,
+                                "avgConcurrentViewers" to nextAvg,
                                 "likeCount" to nextLikes,
+                                "totalComments" to (cur.totalComments + commentIncrement),
+                                "simulatedGiftsCount" to nextGiftsCount,
+                                "simulatedGiftCoins" to nextGiftCoins,
                                 "guestRequestCount" to nextRequests.size.toLong()
                             )
                         )
@@ -388,8 +510,14 @@ class RealtimeSocialViewModel(
                         _activeLive.value = cur.copy(
                             elapsedSeconds = nextSec,
                             simulatedViewerCount = nextSimulatedViewers,
+                            uniqueViewers = nextUnique,
+                            peakConcurrentViewers = nextPeak,
+                            avgConcurrentViewers = nextAvg,
+                            simulatedGiftsCount = nextGiftsCount,
+                            simulatedGiftCoins = nextGiftCoins,
                             audiencePhaseLabel = audienceState.phase.label,
-                            likeCount = nextLikes
+                            likeCount = nextLikes,
+                            activeLivePollVotes = updatedPollVotes
                         )
                     }
                     simIdx++
@@ -397,11 +525,70 @@ class RealtimeSocialViewModel(
                     _activeLive.value = cur.copy(
                         elapsedSeconds = nextSec,
                         simulatedViewerCount = nextSimulatedViewers,
+                        uniqueViewers = nextUnique,
+                        peakConcurrentViewers = nextPeak,
+                        avgConcurrentViewers = nextAvg,
+                        simulatedGiftsCount = nextGiftsCount,
+                        simulatedGiftCoins = nextGiftCoins,
                         audiencePhaseLabel = audienceState.phase.label,
-                        likeCount = nextLikes
+                        likeCount = nextLikes,
+                        activeLivePollVotes = updatedPollVotes
                     )
                 }
             }
+        }
+    }
+
+    fun pinLiveComment(text: String) {
+        val clean = text.trim().take(120)
+        _activeLive.update { it.copy(pinnedCommentText = clean) }
+    }
+
+    fun clearPinnedLiveComment() {
+        _activeLive.update { it.copy(pinnedCommentText = "") }
+    }
+
+    fun setLiveGoal(label: String, target: Long) {
+        val clean = label.trim().take(60)
+        _activeLive.update { it.copy(liveGoalLabel = clean, liveGoalTarget = target.coerceAtLeast(10L)) }
+    }
+
+    fun startLivePoll(question: String, options: List<String>) {
+        val cleanOptions = options.map { it.trim().take(50) }.filter { it.isNotBlank() }.distinct().take(4)
+        if (question.trim().length < 3 || cleanOptions.size < 2) {
+            _events.tryEmit("Enter a poll question and at least 2 options.")
+            return
+        }
+        _activeLive.update {
+            it.copy(
+                activeLivePollQuestion = question.trim().take(100),
+                activeLivePollOptions = cleanOptions,
+                activeLivePollVotes = List(cleanOptions.size) { 0L },
+                userVotedLivePollIndex = null
+            )
+        }
+        _events.tryEmit("Live poll launched!")
+    }
+
+    fun voteLivePoll(optionIndex: Int) {
+        _activeLive.update { cur ->
+            if (cur.userVotedLivePollIndex != null || optionIndex !in cur.activeLivePollOptions.indices) cur
+            else {
+                val updated = cur.activeLivePollVotes.toMutableList()
+                updated[optionIndex] = updated[optionIndex] + 1L
+                cur.copy(activeLivePollVotes = updated, userVotedLivePollIndex = optionIndex)
+            }
+        }
+    }
+
+    fun closeLivePoll() {
+        _activeLive.update {
+            it.copy(
+                activeLivePollQuestion = "",
+                activeLivePollOptions = emptyList(),
+                activeLivePollVotes = emptyList(),
+                userVotedLivePollIndex = null
+            )
         }
     }
 
@@ -575,23 +762,79 @@ class RealtimeSocialViewModel(
         }
     }
 
-    fun endLiveStream() {
+    fun endLiveStream(
+        onSettleRewards: (PostLiveSummaryState) -> Unit = {}
+    ) {
         liveLoopJob?.cancel()
         val cur = _activeLive.value
         val sid = cur.sessionId
-        _activeLive.value = ActiveLiveUiState()
-        if (sid != null) {
-            viewModelScope.launch {
-                repository.updateLiveSession(
-                    currentUserId,
-                    sid,
-                    mapOf(
-                        "status" to "ENDED",
-                        "endedAtEpochMs" to System.currentTimeMillis()
-                    )
+        if (!cur.isLive || sid == null) {
+            _activeLive.value = ActiveLiveUiState()
+            return
+        }
+        val endedAt = System.currentTimeMillis()
+        val settlement = LiveAudienceSimulationEngine.computeLiveSettlementMetrics(
+            durationSeconds = cur.elapsedSeconds.coerceAtLeast(1L),
+            uniqueViewers = cur.uniqueViewers,
+            peakConcurrentViewers = cur.peakConcurrentViewers,
+            avgConcurrentViewers = cur.avgConcurrentViewers,
+            totalComments = cur.totalComments,
+            totalReactions = cur.likeCount,
+            simulatedGiftsCount = cur.simulatedGiftsCount,
+            simulatedGiftCoins = cur.simulatedGiftCoins,
+            hasLinkedCommunity = cur.linkedCommunityId.isNotBlank()
+        )
+        val settlementKey = "live_settle_${sid}_$endedAt"
+        val summary = PostLiveSummaryState(
+            sessionId = sid,
+            settlementKey = settlementKey,
+            title = cur.title,
+            category = cur.category,
+            coverMediaKey = cur.coverMediaKey,
+            linkedCommunityId = cur.linkedCommunityId,
+            linkedCommunityName = cur.linkedCommunityName,
+            durationSeconds = settlement.durationSeconds,
+            uniqueViewers = settlement.uniqueViewers,
+            peakConcurrentViewers = settlement.peakConcurrentViewers,
+            avgConcurrentViewers = settlement.avgConcurrentViewers,
+            totalComments = settlement.totalComments,
+            totalReactions = settlement.totalReactions,
+            newFollowersGained = settlement.newFollowersGained,
+            newCommunityMembersGained = settlement.newCommunityMembersGained,
+            simulatedGiftsCount = settlement.simulatedGiftsCount,
+            simulatedGiftCoins = settlement.simulatedGiftCoins,
+            confirmedRevenueCoins = settlement.confirmedRevenueCoins,
+            retentionPct = settlement.retentionPct,
+            endedAtEpochMs = endedAt
+        )
+
+        _activeLive.value = ActiveLiveUiState(postLiveSummary = summary)
+        onSettleRewards(summary)
+
+        viewModelScope.launch {
+            repository.updateLiveSession(
+                currentUserId,
+                sid,
+                mapOf(
+                    "status" to "ENDED",
+                    "endedAtEpochMs" to endedAt,
+                    "durationSeconds" to settlement.durationSeconds,
+                    "uniqueViewers" to settlement.uniqueViewers,
+                    "peakConcurrentViewers" to settlement.peakConcurrentViewers,
+                    "avgConcurrentViewers" to settlement.avgConcurrentViewers,
+                    "totalComments" to settlement.totalComments,
+                    "likeCount" to settlement.totalReactions,
+                    "newFollowersGained" to settlement.newFollowersGained,
+                    "newCommunityMembersGained" to settlement.newCommunityMembersGained,
+                    "simulatedGiftsCount" to settlement.simulatedGiftsCount,
+                    "simulatedGiftCoins" to settlement.simulatedGiftCoins,
+                    "confirmedRevenueCoins" to settlement.confirmedRevenueCoins,
+                    "retentionPct" to settlement.retentionPct,
+                    "revenueSettled" to true,
+                    "settlementKey" to settlementKey
                 )
-                _events.tryEmit("Live stream ended cleanly.")
-            }
+            )
+            _events.tryEmit("Live stream ended — summary ready!")
         }
     }
 

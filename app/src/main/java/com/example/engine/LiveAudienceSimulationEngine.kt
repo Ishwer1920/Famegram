@@ -39,7 +39,25 @@ data class LiveGrowthConfig(
     val subscriptionTier: SubscriptionTier = SubscriptionTier.FREE,
     val configuredGlobalCap: Long = LiveAudienceSimulationEngine.DEFAULT_MAX_CONCURRENT_VIEWERS,
     val adminGrowthScaleFactor: Double = 1.0,
-    val seed: Long = System.currentTimeMillis()
+    val seed: Long = System.currentTimeMillis(),
+    val linkedCommunityMembers: Long = 0L,
+    val loyaltyScore: Int = 55,
+    val trendBoostMultiplier: Double = 1.0
+)
+
+data class LiveSettlementMetrics(
+    val durationSeconds: Long,
+    val uniqueViewers: Long,
+    val peakConcurrentViewers: Long,
+    val avgConcurrentViewers: Long,
+    val totalComments: Long,
+    val totalReactions: Long,
+    val newFollowersGained: Long,
+    val newCommunityMembersGained: Long,
+    val simulatedGiftsCount: Long,
+    val simulatedGiftCoins: Long,
+    val confirmedRevenueCoins: Long,
+    val retentionPct: Int
 )
 
 data class LiveAudienceState(
@@ -92,14 +110,18 @@ object LiveAudienceSimulationEngine {
         val safeCap = config.configuredGlobalCap.coerceIn(MIN_CONFIGURABLE_CAP, DEFAULT_MAX_CONCURRENT_VIEWERS)
         val rng = Random(config.seed)
         val discoveryMult = discoveryMultiplierForTier(config.subscriptionTier)
+        val effectiveReachFollowers = config.followerCount.coerceAtLeast(0L) +
+            (config.linkedCommunityMembers.coerceAtLeast(0L) * 0.35).roundToLong()
+        val loyaltyBoost = 0.90 + (config.loyaltyScore.coerceIn(0, 100) / 100.0) * 0.28
+        val trendBoost = config.trendBoostMultiplier.coerceIn(0.85, 1.40)
         val ceiling = computePeakTargetViewers(
-            followerCount = config.followerCount,
+            followerCount = effectiveReachFollowers,
             reputation = config.reputation,
             category = config.category,
             hourOfDay = config.hourOfDay,
             configuredGlobalCap = safeCap,
             subscriptionTier = config.subscriptionTier,
-            adminGrowthScaleFactor = config.adminGrowthScaleFactor,
+            adminGrowthScaleFactor = config.adminGrowthScaleFactor * loyaltyBoost * trendBoost,
             random = rng
         )
         return LiveAudienceState(
@@ -113,9 +135,36 @@ object LiveAudienceSimulationEngine {
             retentionFactor = rng.nextDouble(0.89, 0.97),
             discoveryBoosterMultiplier = discoveryMult,
             effectiveCap = safeCap,
-            tierLabel = audienceTierLabel(config.followerCount),
+            tierLabel = audienceTierLabel(max(config.followerCount, effectiveReachFollowers)),
             rngSeedState = rng.nextLong()
         )
+    }
+
+    /**
+     * Estimates an honest min–max simulated audience range for Pre-Live Setup based on
+     * followers, optional linked community size, category, loyalty, and subscription tier.
+     */
+    fun estimateAudienceRange(config: LiveGrowthConfig): Pair<Long, Long> {
+        val effectiveBase = config.followerCount.coerceAtLeast(0L) +
+            (config.linkedCommunityMembers.coerceAtLeast(0L) * 0.35).roundToLong()
+        val safeCap = config.configuredGlobalCap.coerceIn(MIN_CONFIGURABLE_CAP, DEFAULT_MAX_CONCURRENT_VIEWERS)
+        if (effectiveBase <= 0L) {
+            return 5L to 20L
+        }
+        val tierMult = discoveryMultiplierForTier(config.subscriptionTier)
+        val catMult = categoryMultiplier(config.category)
+        val loyaltyMult = 0.88 + (config.loyaltyScore.coerceIn(0, 100) / 100.0) * 0.25
+        val baseRatio = when {
+            effectiveBase < 1_000L -> 0.06
+            effectiveBase < 25_000L -> 0.045
+            effectiveBase < 500_000L -> 0.032
+            effectiveBase < 10_000_000L -> 0.025
+            else -> 0.018
+        }
+        val mid = (effectiveBase * baseRatio * tierMult * catMult * loyaltyMult).roundToLong().coerceIn(8L, safeCap)
+        val low = (mid * 0.55).roundToLong().coerceAtLeast(4L)
+        val high = (mid * 1.45).roundToLong().coerceIn(low + 5L, safeCap)
+        return low to high
     }
 
     fun discoveryMultiplierForTier(tier: SubscriptionTier): Double = when (tier) {
@@ -168,16 +217,16 @@ object LiveAudienceSimulationEngine {
             }
         }
 
-        // Smooth gradual time-envelope calibrated so a 1B superstar builds organically:
-        // 0s->0, 30s->~800, 1m->~2.5K, 2m->~5K, 3m->~10K, 5m->~22K, 10m->~60K, climbing further over hours.
+        val effectiveFollowers = config.followerCount.coerceAtLeast(0L) +
+            (config.linkedCommunityMembers.coerceAtLeast(0L) * 0.35).roundToLong()
         val desiredEnvelope = computeOrganicEnvelope(
-            followerCount = config.followerCount,
+            followerCount = effectiveFollowers,
             elapsedSeconds = nextSec,
             timeMult = timeMult,
             catMult = catMult,
             engMult = engMult,
             discoveryMult = discoveryMult,
-            adminScale = adminScale,
+            adminScale = adminScale * config.trendBoostMultiplier.coerceIn(0.85, 1.40),
             ceiling = state.targetSessionCeiling
         )
 
@@ -460,5 +509,112 @@ object LiveAudienceSimulationEngine {
         if (currentViewers <= 0L) return 0L
         val logScale = ln(currentViewers.toDouble() + 2.0).pow(1.65)
         return (logScale * random.nextDouble(0.5, 1.5)).roundToLong().coerceIn(1L, 12_500L)
+    }
+
+    /**
+     * Generates contextual, varied live chat messages referencing the stream title,
+     * category, and optional linked community (never generic filler).
+     */
+    fun buildContextualLiveComment(
+        title: String,
+        category: String,
+        communityName: String,
+        currentViewers: Long,
+        tickIndex: Int
+    ): String {
+        val shortTitle = title.trim().take(34).ifBlank { "this stream" }
+        val cleanCat = category.trim().ifBlank { "Creator" }
+        val pool = buildList {
+            add("Caught \"$shortTitle\" right on time — what is your main goal today?")
+            add("Best $cleanCat stream on FameGram this week, energy is top tier!")
+            add("How long did it take to prep for $shortTitle?")
+            if (communityName.isNotBlank()) {
+                add("Came straight from the $communityName notification — squad is here!")
+                add("Everyone in $communityName was waiting for this live!")
+            }
+            add("Watching with ${if (currentViewers >= 1_000L) "${currentViewers / 1_000L}K+" else "$currentViewers"} people live right now feels electric!")
+            add("Can you run a quick live poll on what we do next?")
+            add("Audio and pacing are super smooth today, keep going!")
+            add("Dropping a follow after seeing this — can we get a Q&A round?")
+            add("Big W moment right there! Clipping that for the community feed.")
+            add("Who else is watching this live from the start? Let's hit the stream goal!")
+        }
+        return pool[tickIndex.coerceAtLeast(0) % pool.size]
+    }
+
+    /**
+     * Occasionally rolls a simulated viewer gift proportional to active audience size.
+     */
+    fun rollSimulatedGift(currentViewers: Long, rng: Random = Random.Default): Pair<String, Long>? {
+        if (currentViewers < 12L) return null
+        val prob = when {
+            currentViewers >= 50_000L -> 0.34
+            currentViewers >= 2_000L -> 0.24
+            currentViewers >= 200L -> 0.16
+            else -> 0.09
+        }
+        if (rng.nextDouble() > prob) return null
+        val gifts = listOf(
+            "Sparkler" to 10L,
+            "Neon Mic" to 25L,
+            "Spotlight" to 50L,
+            "Gold Crown" to 100L,
+            "Rocket Boost" to 250L
+        )
+        val maxTier = when {
+            currentViewers >= 25_000L -> gifts.size
+            currentViewers >= 1_000L -> 4
+            else -> 3
+        }
+        return gifts[rng.nextInt(maxTier)]
+    }
+
+    /**
+     * Deterministic post-live summary & reward calculation from actual collected session metrics.
+     */
+    fun computeLiveSettlementMetrics(
+        durationSeconds: Long,
+        uniqueViewers: Long,
+        peakConcurrentViewers: Long,
+        avgConcurrentViewers: Long,
+        totalComments: Long,
+        totalReactions: Long,
+        simulatedGiftsCount: Long,
+        simulatedGiftCoins: Long,
+        hasLinkedCommunity: Boolean
+    ): LiveSettlementMetrics {
+        val safeDuration = durationSeconds.coerceAtLeast(1L)
+        val safePeak = peakConcurrentViewers.coerceAtLeast(0L)
+        val safeUnique = max(uniqueViewers, safePeak)
+        val safeAvg = avgConcurrentViewers.coerceIn(0L, safePeak.coerceAtLeast(1L))
+        val retention = if (safePeak > 0L) {
+            ((safeAvg.toDouble() / safePeak.toDouble()) * 100.0).roundToLong().toInt().coerceIn(18, 98)
+        } else {
+            0
+        }
+        val durationFactor = (safeDuration.toDouble() / 120.0).coerceIn(0.15, 2.5)
+        val newFollowers = if (safeUnique > 0L) {
+            (safeUnique * 0.032 * durationFactor).roundToLong().coerceIn(0L, max(1L, safeUnique / 4L))
+        } else 0L
+        val newCommunityMembers = if (hasLinkedCommunity && safeUnique > 0L) {
+            (safeUnique * 0.018 * durationFactor).roundToLong().coerceIn(0L, max(1L, safeUnique / 6L))
+        } else 0L
+        val watchBonusCoins = ((safeUnique / 40L) + (totalReactions / 60L)).coerceIn(0L, 12_000L)
+        val confirmedCoins = (simulatedGiftCoins + watchBonusCoins).coerceIn(0L, 100_000L)
+
+        return LiveSettlementMetrics(
+            durationSeconds = safeDuration,
+            uniqueViewers = safeUnique,
+            peakConcurrentViewers = safePeak,
+            avgConcurrentViewers = safeAvg,
+            totalComments = totalComments.coerceAtLeast(0L),
+            totalReactions = totalReactions.coerceAtLeast(0L),
+            newFollowersGained = newFollowers,
+            newCommunityMembersGained = newCommunityMembers,
+            simulatedGiftsCount = simulatedGiftsCount.coerceAtLeast(0L),
+            simulatedGiftCoins = simulatedGiftCoins.coerceAtLeast(0L),
+            confirmedRevenueCoins = confirmedCoins,
+            retentionPct = retention
+        )
     }
 }

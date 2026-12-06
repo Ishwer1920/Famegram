@@ -1280,7 +1280,11 @@ fun PromoteContentBottomSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = FameAmber, contentColor = Color.Black)
             ) {
                 if (isLaunching) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.Black, strokeWidth = 2.dp)
+                    com.example.ui.motion.RotatingCoinLoader(
+                        size = 34.dp,
+                        goldTheme = true,
+                        modifier = Modifier.testTag("promote_coin_loader")
+                    )
                 } else {
                     Text(
                         if (hasEnoughCoins) "Start ${selectedPlan.label} • $selectedCost Coins"

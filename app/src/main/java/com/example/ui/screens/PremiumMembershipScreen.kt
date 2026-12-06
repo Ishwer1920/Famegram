@@ -70,6 +70,7 @@ import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.QuotaStatus
 import com.example.engine.SubscriptionTier
 import com.example.model.PlayerProfile
+import com.example.ui.motion.premiumCardShimmer
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCopperDark
@@ -106,7 +107,8 @@ fun PremiumMembershipScreen(
     onBack: () -> Unit,
     onLaunchTierSubscription: (SubscriptionTier) -> Unit,
     onRestoreSubscription: () -> Unit,
-    onRedeemAccessCode: (code: String, onError: (String) -> Unit) -> Unit
+    onRedeemAccessCode: (code: String, onError: (String) -> Unit) -> Unit,
+    onOpenFrameStudio: () -> Unit = {}
 ) {
     var showTermsDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -253,9 +255,12 @@ fun PremiumMembershipScreen(
                                 fontSize = 14.sp
                             )
                         }
+                        val pendingMessage = when (billingState) {
+                            is BillingUiState.PurchasePendingPayment -> billingState.message
+                            else -> com.example.billing.PENDING_UPI_APPROVAL_MESSAGE
+                        }
                         Text(
-                            text = (billingState as? BillingUiState.PurchasePendingPayment)?.message
-                                ?: com.example.billing.PENDING_UPI_APPROVAL_MESSAGE,
+                            text = pendingMessage,
                             color = cs.onSurface,
                             fontSize = 12.sp,
                             lineHeight = 18.sp
@@ -367,6 +372,57 @@ fun PremiumMembershipScreen(
             }
         }
 
+        // Animated Profile Frames Preview Showcase (Pro = 3 frames, Max = all 12 + custom controls)
+        item(key = "animated_frames_perk_banner") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("premium_frames_studio_card"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerLow),
+                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    com.example.ui.frames.AnimatedProfileAvatar(
+                        initials = profile.displayName.take(2).ifBlank { "FG" },
+                        mediaKey = profile.avatarPreset.ifBlank { "preset_studio" },
+                        size = 52.dp,
+                        frameId = "royal_gold",
+                        renderMode = com.example.ui.frames.FrameRenderMode.FULL
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Animated Profile Frames",
+                            color = cs.onSurface,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Pro unlocks 3 signature frames • Max unlocks all 12 frames + custom accent, speed & intensity.",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenFrameStudio,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("premium_open_frame_studio_btn")
+                    ) {
+                        Text("Preview", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // 3 Distinct Monthly Plan Cards: Basic (₹599), Pro (₹999), Max (₹1,999)
         val paidTiers = listOf(SubscriptionTier.BASIC, SubscriptionTier.PRO, SubscriptionTier.MAX)
         items(paidTiers.size) { idx ->
@@ -387,6 +443,15 @@ fun PremiumMembershipScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .then(
+                        if (tier == SubscriptionTier.PRO || tier == SubscriptionTier.MAX) {
+                            Modifier.premiumCardShimmer(
+                                shimmerColor = if (tier == SubscriptionTier.MAX) Color(0xFFF5D08A) else cs.primary
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .testTag("tier_card_${tier.name.lowercase()}"),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = cs.surface),

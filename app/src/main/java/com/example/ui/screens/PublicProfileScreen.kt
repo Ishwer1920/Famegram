@@ -46,6 +46,10 @@ import com.example.core.formatCompactCount
 import com.example.model.PublicProfileRecord
 import com.example.ui.components.CreatorAvatar
 import com.example.ui.components.MediaArtwork
+import com.example.ui.frames.AnimatedProfileAvatar
+import com.example.ui.frames.FrameRenderMode
+import com.example.ui.motion.AnimatedVerificationBadge
+import com.example.ui.motion.LiveRollingNumberCounter
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandMagenta
 
@@ -108,13 +112,18 @@ fun PublicProfileScreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    CreatorAvatar(
+                    AnimatedProfileAvatar(
                         initials = initials,
                         mediaKey = record.avatarPreset.ifBlank { null },
-                        size = 76.dp,
-                        showStoryRing = true
+                        size = 78.dp,
+                        frameId = record.equippedProfileFrameId.ifBlank { null },
+                        customTintHex = record.profileFrameColor,
+                        animationSpeed = record.profileFrameAnimationSpeed,
+                        animationIntensity = record.profileFrameAnimationIntensity,
+                        renderMode = FrameRenderMode.FULL,
+                        hasUnreadStory = false
                     )
                 }
             }
@@ -133,12 +142,7 @@ fun PublicProfileScreen(
                         fontWeight = FontWeight.ExtraBold
                     )
                     if (record.verifiedBadge) {
-                        Icon(
-                            imageVector = Icons.Filled.Verified,
-                            contentDescription = "Verified Creator",
-                            tint = Color(0xFF3897F0),
-                            modifier = Modifier.size(22.dp)
-                        )
+                        AnimatedVerificationBadge(size = 22.dp)
                     }
                 }
 
@@ -153,9 +157,10 @@ fun PublicProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     Column {
-                        Text(
-                            text = formatCompactCount(record.followerCount),
+                        LiveRollingNumberCounter(
+                            value = record.followerCount,
                             style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -165,9 +170,10 @@ fun PublicProfileScreen(
                         )
                     }
                     Column {
-                        Text(
-                            text = formatCompactCount(record.followingCount),
+                        LiveRollingNumberCounter(
+                            value = record.followingCount,
                             style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(

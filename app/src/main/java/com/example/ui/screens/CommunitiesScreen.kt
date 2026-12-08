@@ -312,6 +312,7 @@ fun CommunitiesHubScreen(
                         "MOST_ACTIVE" to "Most Active",
                         "RISING" to "Rising",
                         "RANKINGS" to "Rankings",
+                        "WARS" to "Wars & XP",
                         "MY" to "My Communities (${myOwned.size + myJoined.size})",
                         "CATEGORIES" to "Categories"
                     )
@@ -334,6 +335,14 @@ fun CommunitiesHubScreen(
             if (selectedFilter == "RANKINGS") {
                 item(key = "hub_rankings_full") {
                     GlobalCommunityLeaguePanel(
+                        communities = communities,
+                        profile = profile,
+                        onOpenCommunity = onOpenCommunity
+                    )
+                }
+            } else if (selectedFilter == "WARS") {
+                item(key = "hub_wars_full") {
+                    CommunityWarsAndLevelsPanel(
                         communities = communities,
                         profile = profile,
                         onOpenCommunity = onOpenCommunity

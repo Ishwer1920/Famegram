@@ -84,17 +84,20 @@ import com.example.ui.components.MediaArtwork
 import com.example.ui.components.StaggeredEditorialCollage
 import com.example.ui.components.VerifiedBadgeIcon
 import com.example.ui.theme.BrandAmber
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.LinearProgressIndicator
+import com.example.engine.GlobalSearchEngine
+import com.example.model.CollaborationInvite
+import com.example.ui.navigation.ExplorePreservedState
 import com.example.ui.theme.BrandCoral
+import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandLiveRed
 import com.example.ui.theme.BrandMagenta
 
-private val TRENDING_HASHTAGS = listOf(
-    "#FameGramLive", "#CreatorStudio", "#BehindTheScenes", "#ReelChallenge", "#GoldenHour", "#CollabDrop",
-    "#StreetPhotography", "#CreatorGrowth"
-)
+private val TRENDING_HASHTAGS = GlobalSearchEngine.CURATED_HASHTAGS
 
 private val GLOBAL_SEARCH_TABS = listOf(
-    "All", "AI World", "People", "Creators", "Celebrities", "Posts", "Reels", "Hashtags", "Communities", "Live"
+    "All", "Creators", "Communities", "Posts", "Reels", "Hashtags", "Trending", "Live", "Collaborators", "AI World", "People", "Celebrities"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,7 +112,10 @@ fun ExploreScreen(
     publicProfiles: List<PublicProfileRecord> = emptyList(),
     searchProfileResults: List<PublicProfileRecord> = emptyList(),
     isSearchingProfiles: Boolean = false,
+    searchError: String? = null,
+    collaborations: List<CollaborationInvite> = emptyList(),
     onSearchPublicProfiles: (String) -> Unit = {},
+    onRetrySearch: () -> Unit = {},
     onOpenPublicProfile: (PublicProfileRecord) -> Unit = {},
     onToggleFollowPublicProfile: (PublicProfileRecord) -> Unit = {},
     onOpenAiCharacterProfile: (AiCharacter) -> Unit = {},
@@ -131,9 +137,11 @@ fun ExploreScreen(
     ) -> Unit = { _, _, _, _ -> },
     onOpenPremium: () -> Unit = {},
     initialQuery: String = "",
-    autoFocusSearchNonce: Int = 0
+    autoFocusSearchNonce: Int = 0,
+    preservedState: ExplorePreservedState = ExplorePreservedState(),
+    onPreservedStateChanged: (ExplorePreservedState) -> Unit = {}
 ) {
-    var query by remember { mutableStateOf(initialQuery) }
+    var query by remember { mutableStateOf(initialQuery.ifBlank { preservedState.query }) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(initialQuery) {
@@ -148,35 +156,70 @@ fun ExploreScreen(
             keyboardController?.show()
         }
     }
-    var searchTab by remember { mutableStateOf("All") }
-    var selectedCategory by remember { mutableStateOf("All") }
-    var visiblePeopleLimit by remember { mutableIntStateOf(12) }
+    var searchTab by remember { mutableStateOf(preservedState.searchTab) }
+    var selectedCategory by remember { mutableStateOf(preservedState.selectedCategory) }
+    var visiblePeopleLimit by remember { mutableIntStateOf(preservedState.visiblePeopleLimit.coerceAtLeast(12)) }
     var showDiscoveryPrefsSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = preservedState.firstVisibleIndex,
+        initialFirstVisibleItemScrollOffset = preservedState.firstVisibleOffset
+    )
     val categoryFilters = CelebrityCatalog.DIRECTORY_CATEGORIES
 
-    val normalizedQuery = query.trim().lowercase().removePrefix("#")
+    val normalizedQuery = GlobalSearchEngine.normalizeQuery(query)
+
+    LaunchedEffect(
+        query,
+        searchTab,
+        selectedCategory,
+        visiblePeopleLimit,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset
+    ) {
+        onPreservedStateChanged(
+            ExplorePreservedState(
+                query = query,
+                searchTab = searchTab,
+                selectedCategory = selectedCategory,
+                visiblePeopleLimit = visiblePeopleLimit,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleOffset = listState.firstVisibleItemScrollOffset
+            )
+        )
+    }
 
     LaunchedEffect(normalizedQuery) {
-        delay(250L)
+        delay(GlobalSearchEngine.DEBOUNCE_MILLIS)
         onSearchPublicProfiles(query.trim())
     }
 
-    val realCreatorMatches = remember(normalizedQuery, publicProfiles, searchProfileResults, profile.blockedAccountIds) {
-        val source = if (normalizedQuery.isEmpty()) publicProfiles else (searchProfileResults + publicProfiles)
-        val blocked = profile.blockedAccountIds.toSet()
-        source
-            .distinctBy { "${it.ownerUserId}_${it.profileId}" }
-            .filter { rec ->
-                val compositeId = "${rec.ownerUserId}_${rec.profileId}"
-                rec.profileId !in blocked && compositeId !in blocked && (
-                    normalizedQuery.isEmpty() ||
-                        rec.username.lowercase().contains(normalizedQuery.removePrefix("@")) ||
-                        rec.displayName.lowercase().contains(normalizedQuery.removePrefix("@")) ||
-                        rec.category.lowercase().contains(normalizedQuery)
-                    )
-            }
-            .sortedByDescending { it.followerCount }
+    val globalBundle = remember(
+        query,
+        selectedCategory,
+        profile,
+        publicProfiles,
+        searchProfileResults,
+        communities,
+        posts,
+        liveSessions,
+        aiCharacters,
+        collaborations
+    ) {
+        GlobalSearchEngine.search(
+            rawQuery = query,
+            selectedCategory = selectedCategory,
+            viewerProfile = profile,
+            publicProfiles = publicProfiles,
+            remoteProfileResults = searchProfileResults,
+            communities = communities,
+            posts = posts,
+            liveSessions = liveSessions,
+            aiCharacters = aiCharacters,
+            collaborations = collaborations
+        )
     }
+
+    val realCreatorMatches = globalBundle.realCreators
 
     // Instant autocomplete suggestions from real creators, personas, hashtags & communities
     val suggestions = remember(normalizedQuery, communities, realCreatorMatches) {
@@ -259,52 +302,24 @@ fun ExploreScreen(
         }
     }
 
-    val matchingCommunities = remember(normalizedQuery, communities) {
-        if (normalizedQuery.isEmpty()) communities.take(6)
-        else communities.filter { c ->
-            c.name.lowercase().contains(normalizedQuery) ||
-                c.description.lowercase().contains(normalizedQuery) ||
-                c.category.lowercase().contains(normalizedQuery) ||
-                c.interestTags.any { it.lowercase().contains(normalizedQuery) }
-        }
+    val matchingCommunities = remember(globalBundle.communities, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) globalBundle.communities.take(6) else globalBundle.communities
     }
 
-    val matchingHashtags = remember(normalizedQuery, posts) {
-        val dynamicTags = posts.flatMap { it.hashtags }.map { if (it.startsWith("#")) it else "#$it" }
-        val allTags = (TRENDING_HASHTAGS + dynamicTags).distinct()
-        if (normalizedQuery.isEmpty()) allTags
-        else allTags.filter { it.lowercase().contains(normalizedQuery) }
-    }
-
-    val activeLiveStreams = remember(liveSessions, normalizedQuery) {
-        liveSessions.filter { s ->
-            s.status == "LIVE" &&
-                (normalizedQuery.isEmpty() ||
-                    s.title.lowercase().contains(normalizedQuery) ||
-                    s.hostUsername.lowercase().contains(normalizedQuery) ||
-                    s.category.lowercase().contains(normalizedQuery))
-        }
-    }
+    val matchingHashtags = globalBundle.hashtags
+    val activeLiveStreams = globalBundle.liveStreams
 
     val showAiWorld = searchTab in listOf("All", "AI World")
     val showPeople = searchTab in listOf("All", "People", "Creators", "Celebrities")
     val showPosts = searchTab in listOf("All", "Posts")
     val showReels = searchTab in listOf("All", "Reels")
     val showHashtags = searchTab in listOf("All", "Hashtags")
+    val showTrending = searchTab in listOf("All", "Trending")
+    val showCollaborators = searchTab in listOf("All", "Collaborators")
     val showCommunities = searchTab in listOf("All", "Communities")
     val showLive = searchTab in listOf("All", "Live")
 
-    val matchingAiCharacters = remember(aiCharacters, normalizedQuery) {
-        aiCharacters.filter { ch ->
-            ch.status != "DISABLED" && (
-                normalizedQuery.isEmpty() ||
-                    ch.displayName.lowercase().contains(normalizedQuery) ||
-                    ch.username.lowercase().contains(normalizedQuery) ||
-                    ch.bio.lowercase().contains(normalizedQuery) ||
-                    ch.interests.any { it.lowercase().contains(normalizedQuery) }
-                )
-        }
-    }
+    val matchingAiCharacters = globalBundle.aiCharacters
 
     fun submitQuery(text: String) {
         val clean = text.trim()
@@ -315,6 +330,7 @@ fun ExploreScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -557,6 +573,160 @@ fun ExploreScreen(
                                 onClick = { selectedCategory = chip },
                                 label = { Text(chip) },
                                 modifier = Modifier.testTag("explore_filter_${chip.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
+                if (isSearchingProfiles) {
+                    LinearProgressIndicator(
+                        color = BrandAmber,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (searchError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = BrandCoral.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = searchError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandCoral,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onRetrySearch,
+                                modifier = Modifier.testTag("explore_retry_search_btn")
+                            ) {
+                                Text("Retry", color = BrandCoral, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trending Topics Section
+        if (showTrending && globalBundle.trendingTopics.isNotEmpty()) {
+            item(key = "trending_topics_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Trending Topics",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(globalBundle.trendingTopics, key = { it.id }) { topic ->
+                            Surface(
+                                onClick = { submitQuery(topic.hashtag) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.35f)),
+                                modifier = Modifier.width(210.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = topic.category,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandAmber,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Heat ${topic.heatScore}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandEmerald,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = topic.topic,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${topic.hashtag} • ${topic.subtitle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collaborators & Available Live Guests Section
+        if (showCollaborators && globalBundle.collaborators.isNotEmpty()) {
+            item(key = "collaborators_header") {
+                Text(
+                    text = "Collaborators & Open Guests (${globalBundle.collaborators.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            items(
+                globalBundle.collaborators.take(if (searchTab == "Collaborators") 16 else 4),
+                key = { it.id }
+            ) { collab ->
+                Surface(
+                    onClick = { collab.persona?.let { onOpenPersonaProfile(it) } },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${collab.name} (@${collab.handle})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${collab.role} • ${collab.category} • Simulated",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = BrandEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = collab.statusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandEmerald,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }

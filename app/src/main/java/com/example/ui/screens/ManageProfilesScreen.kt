@@ -69,6 +69,12 @@ import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import com.example.engine.IdentityDeletionCoordinator
+import com.example.ui.frames.AnimatedProfileAvatar
+import com.example.ui.frames.FrameRenderMode
 import com.example.ui.theme.BrandStarGold
 import com.example.ui.theme.BrandSunsetCoral
 
@@ -80,8 +86,13 @@ fun ManageProfilesScreen(
     onBack: () -> Unit,
     onCreateProfile: (displayName: String, username: String, bio: String, category: String) -> Unit,
     onSwitchProfile: (profileId: String) -> Unit,
-    onDeleteProfile: (profileId: String) -> Unit,
-    onOpenUpgrade: () -> Unit
+    onDeleteProfile: (profileId: String, confirmUsername: String) -> Unit,
+    onOpenUpgrade: () -> Unit,
+    locallyHiddenIds: Set<String> = emptySet(),
+    deletionState: IdentityDeletionCoordinator.IdentityDeletionUiState = IdentityDeletionCoordinator.IdentityDeletionUiState(),
+    onHideIdentityLocally: (String) -> Unit = {},
+    onRestoreHiddenIdentity: (String) -> Unit = {},
+    onClearDeletionError: () -> Unit = {}
 ) {
     val activeTier = remember(activeProfile) { QuotaAndLoyaltyEngine.resolveActiveTier(activeProfile) }
     val maxProfiles = remember(activeTier) { QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier) }
@@ -215,8 +226,62 @@ fun ManageProfilesScreen(
                 }
             }
 
+            if (deletionState.status == IdentityDeletionCoordinator.IdentityActionStatus.SWITCHING_BEFORE_DELETE ||
+                deletionState.status == IdentityDeletionCoordinator.IdentityActionStatus.DELETING_CLOUD_DATA
+            ) {
+                item(key = "deletion_in_progress_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = BrandAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandAmber)
+                            Text(
+                                text = deletionState.message.ifBlank { "Permanently deleting identity..." },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (deletionState.errorMessage != null) {
+                item(key = "deletion_error_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = BrandCoral.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = deletionState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandCoral,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onClearDeletionError) {
+                                Text("Dismiss", color = BrandCoral, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             items(effectiveList, key = { it.id }) { slot ->
                 val isActive = slot.id == activeProfile.activeProfileId.ifBlank { "primary" }
+                val isHiddenLocally = slot.id in locallyHiddenIds && !isActive
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -229,17 +294,28 @@ fun ManageProfilesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CreatorAvatar(
+                            AnimatedProfileAvatar(
                                 initials = slot.displayName.take(2).ifBlank { "FG" },
                                 mediaKey = slot.avatarPreset.ifBlank { "preset_studio" },
+                                frameId = slot.equippedProfileFrameId.takeIf { it.isNotBlank() },
                                 size = 50.dp,
-                                showStoryRing = isActive
+                                renderMode = FrameRenderMode.STATIC
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(slot.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     if (isActive) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = BrandEmerald, modifier = Modifier.size(16.dp))
+                                    }
+                                    if (isHiddenLocally) {
+                                        Surface(shape = RoundedCornerShape(50), color = BrandAmber.copy(alpha = 0.16f)) {
+                                            Text(
+                                                "Hidden",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandAmber,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 Text(
@@ -265,7 +341,7 @@ fun ManageProfilesScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                        Text("Active Profile", color = BrandEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                                        Text("Active Identity", color = BrandEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             } else {
@@ -278,18 +354,33 @@ fun ManageProfilesScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Switch")
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isHiddenLocally) onRestoreHiddenIdentity(slot.id)
+                                        else onHideIdentityLocally(slot.id)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("toggle_hide_profile_${slot.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isHiddenLocally) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (isHiddenLocally) "Show in switcher" else "Hide from switcher",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             if (effectiveList.size > 1) {
                                 OutlinedButton(
                                     onClick = { deleteCandidate = slot },
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.6f))
+                                    border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.6f)),
+                                    modifier = Modifier.testTag("delete_profile_${slot.id}")
                                 ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete profile", tint = BrandCoral, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Permanently delete identity", tint = BrandCoral, modifier = Modifier.size(18.dp))
                                 }
                             } else {
                                 OutlinedButton(onClick = {}, enabled = false, shape = RoundedCornerShape(10.dp)) {
-                                    Icon(Icons.Default.Lock, contentDescription = "Primary profile", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Lock, contentDescription = "Only remaining identity", modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -376,23 +467,44 @@ fun ManageProfilesScreen(
     }
 
     deleteCandidate?.let { target ->
+        var typedConfirmation by remember(target.id) { mutableStateOf("") }
+        val isConfirmed = IdentityDeletionCoordinator.isExplicitConfirmationValid(typedConfirmation, target.username)
         AlertDialog(
             onDismissRequest = { deleteCandidate = null },
-            title = { Text("Delete Profile @${target.username}?") },
+            title = { Text("Permanently Delete @${target.username}?", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "This deletes only the profile @${target.username}. Your FameGram Google account, subscription, and other profiles remain untouched."
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "This permanently deletes ONLY the @${target.username} creator identity, its profile-scoped posts, stories, chats, and public search listing.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Your Google sign-in account, active subscriptions, redeemed Radium codes, and all other creator identities remain untouched. Shared communities owned by you will preserve member access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = typedConfirmation,
+                        onValueChange = { typedConfirmation = it.take(40) },
+                        label = { Text("Type @${target.username} to confirm") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_delete_identity_input")
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteProfile(target.id)
+                        onDeleteProfile(target.id, typedConfirmation.trim())
                         deleteCandidate = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral)
+                    enabled = isConfirmed,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                    modifier = Modifier.testTag("confirm_permanent_delete_identity_btn")
                 ) {
-                    Text("Delete Profile", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Permanently Delete", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

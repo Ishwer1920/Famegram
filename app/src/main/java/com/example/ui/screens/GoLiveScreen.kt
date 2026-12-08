@@ -95,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,7 +111,10 @@ import com.example.engine.CreatorEcosystemEngine
 import com.example.engine.LiveAudienceSimulationEngine
 import com.example.engine.LiveGrowthConfig
 import com.example.engine.LiveQuickReaction
+import com.example.engine.LiveStudio40Engine
 import com.example.engine.MediaLibraryCatalog
+import kotlinx.coroutines.delay
+import kotlin.math.sin
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.model.Community
 import com.example.model.DirectoryPersona
@@ -800,7 +804,46 @@ private fun ActiveImmersiveLiveView(
     var showPollDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var showGuestDialog by remember { mutableStateOf(false) }
+    var showRaidDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    var selectedStageLayout by remember { mutableStateOf(LiveStudio40Engine.LiveStageLayout.SOLO_OR_1V1) }
+    var executedRaidIds by remember { mutableStateOf(setOf<String>()) }
+    var reactionParticles by remember { mutableStateOf<List<LiveStudio40Engine.FloatingReactionParticle>>(emptyList()) }
+    var particleClockMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    val totalViewers = liveState.realViewerCount + liveState.simulatedViewerCount
+
+    // Sync high-volume bounded floating reactions (1.8s..3.2s) from both user taps and active audience
+    LaunchedEffect(liveState.floatingReactions.size, liveState.likeCount) {
+        val latest = liveState.floatingReactions.lastOrNull()?.reaction ?: LiveQuickReaction.HEART
+        val now = System.currentTimeMillis()
+        if (liveState.likeCount > 0L || liveState.floatingReactions.isNotEmpty()) {
+            val burst = LiveStudio40Engine.visualBurstSizeForAudience(totalViewers)
+            reactionParticles = LiveStudio40Engine.spawnReactionBurst(
+                existing = reactionParticles,
+                reaction = latest,
+                burstCount = burst,
+                nowMs = now,
+                maxActiveParticles = LiveStudio40Engine.MAX_ACTIVE_PARTICLES_BALANCED
+            )
+        }
+    }
+    LaunchedEffect(reactionParticles.isNotEmpty()) {
+        while (reactionParticles.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            particleClockMs = now
+            val alive = LiveStudio40Engine.pruneExpiredParticles(reactionParticles, now)
+            if (alive.size != reactionParticles.size) {
+                reactionParticles = alive
+            }
+            delay(33L) // ~30 FPS lightweight UI clock, pauses automatically when empty
+        }
+    }
+    LaunchedEffect(liveState.activeGuests.size) {
+        if (liveState.activeGuests.isNotEmpty()) {
+            selectedStageLayout = LiveStudio40Engine.LiveStageLayout.forGuestCount(liveState.activeGuests.size)
+        }
+    }
 
     val chatListState = rememberLazyListState()
     LaunchedEffect(liveChat.size) {
@@ -809,7 +852,6 @@ private fun ActiveImmersiveLiveView(
         }
     }
 
-    val totalViewers = liveState.realViewerCount + liveState.simulatedViewerCount
     val mins = liveState.elapsedSeconds / 60L
     val secs = liveState.elapsedSeconds % 60L
     val durationText = "%02d:%02d".format(mins, secs)
@@ -1027,25 +1069,91 @@ private fun ActiveImmersiveLiveView(
             }
 
             if (liveState.activeGuests.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(liveState.activeGuests, key = { it.id }) { guest ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.62f),
-                            border = BorderStroke(1.dp, FameEmerald.copy(alpha = 0.6f))
+                // Live Studio 4.0 Multi-Guest Stage Grid (1v1 / 2-Guest / 3-Guest / 4-Guest Squad)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(1.dp, FameEmerald.copy(alpha = 0.48f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_multiguest_stage_${selectedStageLayout.id}")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Text(
+                                text = "Stage: ${selectedStageLayout.label} (${liveState.activeGuests.size}/${LiveStudio40Engine.MAX_GUESTS_ON_STAGE})",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(LiveStudio40Engine.LiveStageLayout.entries, key = { it.id }) { layout ->
+                                    Surface(
+                                        onClick = { selectedStageLayout = layout },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selectedStageLayout == layout) FameRose else Color.White.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = layout.id.replace("_", " "),
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 9.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val shownGuests = liveState.activeGuests.take(selectedStageLayout.maxGuests)
+                        val rows = shownGuests.chunked(if (selectedStageLayout == LiveStudio40Engine.LiveStageLayout.SOLO_OR_1V1) 1 else 2)
+                        rows.forEach { rowGuests ->
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Guest: ${guest.name} (Sim)", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Remove guest",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp).clickable { onRemoveGuest(guest.id) }
-                                )
+                                rowGuests.forEach { guest ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, FameEmerald.copy(alpha = 0.55f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = guest.name,
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Simulated Guest",
+                                                    color = FameEmerald,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "Remove guest",
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .clickable { onRemoveGuest(guest.id) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1053,17 +1161,39 @@ private fun ActiveImmersiveLiveView(
             }
         }
 
-        // Restrained Floating Reactions on the bottom-right edge
-        Column(
+        // Live Studio 4.0 High-Volume Bounded Floating Reactions (1.8s..3.2s smooth float & fade)
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 18.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(end = 14.dp, bottom = 84.dp)
+                .width(86.dp)
+                .height(220.dp)
+                .testTag("live_floating_reactions_layer")
         ) {
-            liveState.floatingReactions.takeLast(4).forEach { r ->
-                Text(r.reaction.emoji, fontSize = 20.sp)
+            reactionParticles.forEach { particle ->
+                val p = particle.progressAt(particleClockMs)
+                val alphaVal = when {
+                    p < 0.12f -> (p / 0.12f).coerceIn(0f, 1f)
+                    p > 0.72f -> ((1f - p) / 0.28f).coerceIn(0f, 1f)
+                    else -> 1f
+                }
+                val swayX = (sin((p * 6.283f + particle.horizontalOffsetFraction * 3f).toDouble()).toFloat() * 14f) +
+                    (particle.horizontalOffsetFraction * 20f)
+                val riseY = -p * 195f
+                Text(
+                    text = particle.reaction.emoji,
+                    fontSize = (20f * particle.scale).sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            translationX = swayX
+                            translationY = riseY
+                            alpha = alphaVal
+                            scaleX = particle.scale * (0.85f + 0.25f * (1f - p))
+                            scaleY = particle.scale * (0.85f + 0.25f * (1f - p))
+                        }
+                )
             }
         }
 
@@ -1256,11 +1386,19 @@ private fun ActiveImmersiveLiveView(
 
                 LiveControlRow(
                     icon = Icons.Default.PersonAdd,
-                    title = "Invite Guest",
-                    subtitle = "Go live with an AI creator (${liveState.activeGuests.size} on stage)"
+                    title = "Invite Guest & Layout (${selectedStageLayout.label})",
+                    subtitle = "Search creators • up to 4 guests (${liveState.activeGuests.size}/${LiveStudio40Engine.MAX_GUESTS_ON_STAGE} on stage)"
                 ) {
                     showControlsSheet = false
                     showGuestDialog = true
+                }
+                LiveControlRow(
+                    icon = Icons.Default.Groups,
+                    title = "Launch Live Raid",
+                    subtitle = "Transfer active viewers (${formatCompactCount(totalViewers)}) to another creator without duplication"
+                ) {
+                    showControlsSheet = false
+                    showRaidDialog = true
                 }
                 LiveControlRow(
                     icon = Icons.Default.Shield,
@@ -1371,26 +1509,75 @@ private fun ActiveImmersiveLiveView(
     }
 
     if (showGuestDialog) {
-        val candidates = remember { CelebrityCatalog.DIRECTORY.take(8) }
+        var guestSearchQuery by remember { mutableStateOf("") }
+        val activeIds = remember(liveState.activeGuests) { liveState.activeGuests.map { it.id }.toSet() }
+        val candidates = remember(guestSearchQuery, activeIds) {
+            LiveStudio40Engine.searchGuestCandidates(
+                query = guestSearchQuery,
+                simulatedDirectory = CelebrityCatalog.DIRECTORY,
+                activeGuestIds = activeIds
+            ).take(10)
+        }
         AlertDialog(
             onDismissRequest = { showGuestDialog = false },
-            title = { Text("Invite Simulated Guest", fontWeight = FontWeight.Bold) },
+            title = { Text("Multi-Guest Live Studio", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    candidates.forEach { persona ->
-                        val onStage = liveState.activeGuests.any { it.id == persona.id }
+                    Text(
+                        text = "Simulated creators join instantly; real creators always require explicit consent.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = guestSearchQuery,
+                        onValueChange = { guestSearchQuery = it },
+                        label = { Text("Search guests by name or niche") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("live_guest_search_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(LiveStudio40Engine.LiveStageLayout.entries, key = { it.id }) { layout ->
+                            FilterChip(
+                                selected = selectedStageLayout == layout,
+                                onClick = { selectedStageLayout = layout },
+                                label = { Text(layout.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    candidates.forEach { candidate ->
+                        val persona = CelebrityCatalog.DIRECTORY.firstOrNull { it.id == candidate.id }
+                        val onStage = candidate.inviteStatus == LiveStudio40Engine.GuestInviteStatus.ACCEPTED_ON_STAGE
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(persona.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                                Text("@${persona.handle} • ${persona.niche}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "${candidate.name} ${if (candidate.isSimulated) "(Simulated)" else "(Real)"}",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "@${candidate.handle} • ${candidate.niche}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            TextButton(onClick = {
-                                if (onStage) onRemoveGuest(persona.id) else onInviteGuest(persona)
-                            }) {
+                            TextButton(
+                                enabled = onStage || liveState.activeGuests.size < LiveStudio40Engine.MAX_GUESTS_ON_STAGE,
+                                onClick = {
+                                    if (onStage) {
+                                        onRemoveGuest(candidate.id)
+                                    } else if (persona != null) {
+                                        onInviteGuest(persona)
+                                    }
+                                }
+                            ) {
                                 Text(if (onStage) "Remove" else "Invite", fontWeight = FontWeight.Bold)
                             }
                         }
@@ -1398,6 +1585,66 @@ private fun ActiveImmersiveLiveView(
                 }
             },
             confirmButton = { TextButton(onClick = { showGuestDialog = false }) { Text("Done") } }
+        )
+    }
+
+    if (showRaidDialog) {
+        val raidTargets = remember { CelebrityCatalog.DIRECTORY.take(6) }
+        var raidError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showRaidDialog = false },
+            title = { Text("Launch Live Raid", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Send your active audience (${formatCompactCount(totalViewers)} viewers) to support another creator. Viewers transfer cleanly without duplicating.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    raidError?.let { err ->
+                        Text(err, color = FameRose, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                    raidTargets.forEach { target ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${target.name} (Simulated)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                Text("@${target.handle} • ${target.niche}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(
+                                onClick = {
+                                    val raidId = "raid_${liveState.sessionId}_${target.id}"
+                                    val plan = LiveStudio40Engine.planLiveRaid(
+                                        raidId = raidId,
+                                        sourceHostHandle = profile.username,
+                                        sourceConcurrentViewers = totalViewers,
+                                        target = target,
+                                        executedRaidIds = executedRaidIds
+                                    )
+                                    plan.fold(
+                                        onSuccess = { p ->
+                                            executedRaidIds = executedRaidIds + p.raidId
+                                            onSendComment("🚀 Live Raid launched! Sending ${formatCompactCount(p.transferredViewers)} viewers to @${p.targetCreatorHandle}!")
+                                            showRaidDialog = false
+                                            onRequestEndLive()
+                                        },
+                                        onFailure = { e ->
+                                            raidError = e.message ?: "Unable to launch raid right now."
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("live_raid_target_${target.id}")
+                            ) {
+                                Text("Raid", fontWeight = FontWeight.ExtraBold, color = FameRose)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showRaidDialog = false }) { Text("Close") } }
         )
     }
 }

@@ -89,6 +89,7 @@ fun GlobalCommunityLeaguePanel(
     var selectedMode by remember { mutableStateOf(initialMode) }
     var selectedCategory by remember { mutableStateOf(initialCategory) }
     var searchQuery by remember { mutableStateOf("") }
+    var organicOnly by remember { mutableStateOf(true) }
 
     val categories = remember(communities) {
         listOf("All") + communities.map { it.category }.distinct().sorted()
@@ -100,10 +101,16 @@ fun GlobalCommunityLeaguePanel(
         selectedMode,
         selectedCategory,
         searchQuery,
+        organicOnly,
         profile.userId,
         profile.activeProfileId,
         profile.joinedCommunityIds
     ) {
+        val sandboxIds = if (profile.isSandboxMode) {
+            communities.filter { it.ownerUid == profile.userId }.map { it.id }.toSet()
+        } else {
+            emptySet()
+        }
         CommunityLeagueEngine.buildLeaderboard(
             communities = communities,
             period = selectedPeriod,
@@ -113,7 +120,9 @@ fun GlobalCommunityLeaguePanel(
             playerUserId = profile.userId,
             playerProfileId = profile.activeProfileId,
             joinedCommunityIds = profile.joinedCommunityIds.toSet(),
-            topLimit = maxRows
+            topLimit = maxRows,
+            excludeSandboxAssisted = organicOnly,
+            sandboxAssistedCommunityIds = sandboxIds
         )
     }
 
@@ -185,7 +194,7 @@ fun GlobalCommunityLeaguePanel(
             }
         }
 
-        // Mode selector (Fastest Growing, Most Members, Most Active, Category Leaders)
+        // Mode selector (Fastest Growing, Most Members, Most Active, Category Leaders, Overall)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.testTag("league_mode_row")
@@ -196,6 +205,14 @@ fun GlobalCommunityLeaguePanel(
                     onClick = { selectedMode = mode },
                     label = { Text(mode.label) },
                     modifier = Modifier.testTag("league_mode_${mode.id}")
+                )
+            }
+            item(key = "organic_only_toggle") {
+                FilterChip(
+                    selected = organicOnly,
+                    onClick = { organicOnly = !organicOnly },
+                    label = { Text(if (organicOnly) "Organic Competitive" else "Include Sandbox") },
+                    modifier = Modifier.testTag("league_organic_filter_chip")
                 )
             }
         }
@@ -910,3 +927,237 @@ fun CommunityChallengesPanel(
         }
     }
 }
+
+/**
+ * Super Community 6.0 Wars, Divisions (Bronze -> Global Champion) & Community Levels/XP Hub.
+ */
+@Composable
+fun CommunityWarsAndLevelsPanel(
+    communities: List<Community>,
+    profile: PlayerProfile,
+    onOpenCommunity: (String) -> Unit
+) {
+    val matchups = remember(communities) {
+        CommunityLeagueEngine.buildCommunityWarMatchups(communities = communities, maxMatchups = 6)
+    }
+    val ownedCommunities = remember(communities, profile.userId, profile.activeProfileId) {
+        communities.filter {
+            !it.isSimulatedSeed && it.ownerUid == profile.userId
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("community_wars_panel"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 8-Division League Ladder Summary
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "8 League Divisions • Bronze to Global Champion",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(CommunityLeagueEngine.LeagueTier.entries, key = { it.id }) { tier ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(tier.badgeColorHex).copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color(tier.badgeColorHex).copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = tier.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(tier.badgeColorHex)
+                                )
+                                Text(
+                                    text = if (tier.minMembers == 0L) "Starter" else "${formatCompactCount(tier.minMembers)}+",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Owned Community Levels & XP
+        if (ownedCommunities.isNotEmpty()) {
+            Text(
+                text = "Your Community Levels & XP",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
+            ownedCommunities.forEach { comm ->
+                val lvl = remember(comm) { CommunityLeagueEngine.computeCommunityXpAndLevel(comm) }
+                val tier = remember(comm.reconciledMemberCount) {
+                    CommunityLeagueEngine.LeagueTier.forMemberCount(comm.reconciledMemberCount)
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenCommunity(comm.id) }
+                        .testTag("community_level_card_${comm.id}")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(comm.name, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Lv.${lvl.level} • ${tier.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(tier.badgeColorHex)
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { lvl.progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = "${formatCompactCount(lvl.currentXp)} / ${formatCompactCount(lvl.xpForNextLevel)} XP • Perks: ${lvl.unlockedPerks.lastOrNull() ?: "Core"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Weekly Community Wars Matchups
+        Text(
+            text = "Weekly Community Wars",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold
+        )
+        if (matchups.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "At least two active communities are needed to form weekly division war matchups.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            matchups.forEach { war ->
+                val totalScore = (war.challengerScore + war.defenderScore).coerceAtLeast(1L)
+                val challengerShare = (war.challengerScore.toFloat() / totalScore.toFloat()).coerceIn(0.08f, 0.92f)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                    border = BorderStroke(1.dp, Color(war.division.badgeColorHex).copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("community_war_matchup_${war.id}")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${war.division.label} Division • ${war.category}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(war.division.badgeColorHex)
+                            )
+                            Text(
+                                text = "Ends in ${war.endsInHours}h",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenCommunity(war.challenger.id) }
+                            ) {
+                                Text(
+                                    text = war.challenger.name,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${formatCompactCount(war.challengerScore)} pts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FameEmerald
+                                )
+                            }
+                            Text(
+                                text = "VS",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Black,
+                                color = FameGold,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenCommunity(war.defender.id) },
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(
+                                    text = war.defender.name,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End
+                                )
+                                Text(
+                                    text = "${formatCompactCount(war.defenderScore)} pts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FameAmber
+                                )
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { challengerShare },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = "Simulated War Prize: +${war.prizeCoins} virtual coins & +${war.prizeReputation} rep",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

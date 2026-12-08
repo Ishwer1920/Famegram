@@ -215,6 +215,18 @@ fun CreatorDashboardScreen(
                 text = { Text("Milestones") },
                 modifier = Modifier.testTag("dash_tab_milestones")
             )
+            Tab(
+                selected = selectedTab == 4,
+                onClick = { selectedTab = 4 },
+                text = { Text("Empire & HQ") },
+                modifier = Modifier.testTag("dash_tab_empire")
+            )
+            Tab(
+                selected = selectedTab == 5,
+                onClick = { selectedTab = 5 },
+                text = { Text("Career & Awards") },
+                modifier = Modifier.testTag("dash_tab_career_awards")
+            )
         }
 
         when (selectedTab) {
@@ -1126,6 +1138,19 @@ fun CreatorDashboardScreen(
                         }
                     }
                 }
+            }
+
+            4 -> {
+                CreatorEmpireTabContent(profile = profile)
+            }
+
+            5 -> {
+                CompetitiveCareerTabContent(
+                    profile = profile,
+                    posts = posts,
+                    communities = communities,
+                    liveSessions = liveSessions
+                )
             }
 
             else -> {

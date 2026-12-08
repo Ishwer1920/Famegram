@@ -1146,11 +1146,12 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            CreatorAvatar(
+                            com.example.ui.frames.AnimatedProfileAvatar(
                                 initials = slot.displayName.take(2).ifBlank { "FG" },
                                 mediaKey = slot.avatarPreset.ifBlank { "preset_studio" },
+                                frameId = slot.equippedProfileFrameId.takeIf { it.isNotBlank() },
                                 size = 46.dp,
-                                showStoryRing = isActive
+                                renderMode = com.example.ui.frames.FrameRenderMode.STATIC
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

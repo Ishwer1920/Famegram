@@ -214,9 +214,8 @@ class MainActivity : ComponentActivity() {
         // Mandatory Firebase App Check wiring with launch intent BEFORE UI or ViewModels
         configureAppCheck(this, intent)
 
-        // Initialize all 8 Android Notification Channels & schedule battery-aware background world sync
+        // Initialize Android Notification Channels (periodic background sync deferred until after first frame)
         NotificationChannels.ensureChannelsCreated(this)
-        WorldSyncWorker.schedulePeriodic(this)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
         extractCommunityUriDeepLink(intent)?.let { _pendingDeepLink.value = it }
         NotificationChannels.extractNotificationDocId(intent)?.let { _pendingNotificationDocId.value = it }
@@ -636,10 +635,15 @@ private fun AuthenticatedFameGramApp(
     val isEquippingFrame by viewModel.isEquippingFrame.collectAsStateWithLifecycle()
     val frameEquipError by viewModel.frameEquipError.collectAsStateWithLifecycle()
     val isGeneratingSandboxFollowers by viewModel.isGeneratingSandboxFollowers.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val locallyHiddenProfileIds by viewModel.locallyHiddenProfileIds.collectAsStateWithLifecycle()
+    val identityDeletionState by viewModel.identityDeletionState.collectAsStateWithLifecycle()
     val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         com.example.core.PerformanceMonitor.markFirstFrameRendered()
+        delay(800L)
+        WorldSyncWorker.schedulePeriodic(context.applicationContext)
     }
 
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
@@ -649,6 +653,7 @@ private fun AuthenticatedFameGramApp(
     var exploreInitialQuery by remember { mutableStateOf("") }
     var exploreAutoFocusNonce by remember { mutableIntStateOf(0) }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
+    val preservedNavStates = remember { com.example.ui.navigation.PreservedNavigationStates() }
 
     val openBackupFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -758,9 +763,11 @@ private fun AuthenticatedFameGramApp(
 
     fun navigateTo(dest: AppDestination) {
         if (dest is AppDestination.Main) {
+            if (navStack.size == 1 && navStack.first() == dest) return
             navStack.clear()
             navStack.add(dest)
         } else {
+            if (navStack.lastOrNull() == dest) return
             navStack.add(dest)
         }
     }
@@ -1137,7 +1144,11 @@ private fun AuthenticatedFameGramApp(
                                                     pendingSponsorships = sponsorships,
                                                     onAcceptCollab = { viewModel.acceptCollaboration(it) },
                                                     onAcceptSponsorship = { viewModel.acceptSponsorship(it) },
-                                                    onNegotiateSponsorship = { navigateTo(AppDestination.Dashboard) }
+                                                    onNegotiateSponsorship = { navigateTo(AppDestination.Dashboard) },
+                                                    preservedState = preservedNavStates.homeFeed,
+                                                    onPreservedStateChanged = { preservedNavStates.homeFeed = it },
+                                                    dmPreservedState = preservedNavStates.dmInbox,
+                                                    onDmPreservedStateChanged = { preservedNavStates.dmInbox = it }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
@@ -1152,7 +1163,10 @@ private fun AuthenticatedFameGramApp(
                                                     publicProfiles = publicProfiles,
                                                     searchProfileResults = searchProfileResults,
                                                     isSearchingProfiles = isSearchingProfiles,
+                                                    searchError = searchError,
+                                                    collaborations = collaborations,
                                                     onSearchPublicProfiles = { q -> viewModel.searchPublicProfiles(q) },
+                                                    onRetrySearch = { viewModel.retryPublicProfileSearch() },
                                                     onOpenPublicProfile = { rec ->
                                                         navigateTo(AppDestination.PublicProfile(rec))
                                                     },
@@ -1188,7 +1202,9 @@ private fun AuthenticatedFameGramApp(
                                                             prioritizeNewCreators = boostNew
                                                         )
                                                     },
-                                                    onOpenPremium = { navigateTo(AppDestination.Premium) }
+                                                    onOpenPremium = { navigateTo(AppDestination.Premium) },
+                                                    preservedState = preservedNavStates.explore,
+                                                    onPreservedStateChanged = { preservedNavStates.explore = it }
                                                 )
 
                                                 MainTab.CREATE -> CreateContentScreen(
@@ -1375,7 +1391,9 @@ private fun AuthenticatedFameGramApp(
                                             pendingSponsorships = sponsorships,
                                             onAcceptCollab = { viewModel.acceptCollaboration(it) },
                                             onAcceptSponsorship = { viewModel.acceptSponsorship(it) },
-                                            onNegotiateSponsorship = { viewModel.negotiateSponsorshipDeal(it) }
+                                            onNegotiateSponsorship = { viewModel.negotiateSponsorshipDeal(it) },
+                                            preservedState = preservedNavStates.dmInbox,
+                                            onPreservedStateChanged = { preservedNavStates.dmInbox = it }
                                         )
 
                                         is AppDestination.ChatRoom -> {
@@ -1817,93 +1835,22 @@ private fun AuthenticatedFameGramApp(
                                             onSwitchProfile = { profileId ->
                                                 viewModel.switchCreatorProfile(profileId)
                                             },
-                                            onDeleteProfile = { profileId ->
-                                                viewModel.deleteSingleCreatorProfile(profileId)
+                                            onDeleteProfile = { profileId, confirmUsername ->
+                                                viewModel.deleteSingleCreatorProfile(profileId, confirmUsername)
                                             },
-                                            onOpenUpgrade = { navigateTo(AppDestination.Premium) }
+                                            onOpenUpgrade = { navigateTo(AppDestination.Premium) },
+                                            locallyHiddenIds = locallyHiddenProfileIds,
+                                            deletionState = identityDeletionState,
+                                            onHideIdentityLocally = { viewModel.hideIdentityLocally(it) },
+                                            onRestoreHiddenIdentity = { viewModel.restoreHiddenIdentity(it) },
+                                            onClearDeletionError = { viewModel.clearIdentityDeletionError() }
                                         )
 
-                                        AppDestination.AdminDashboard -> {
-                                            if (!isAdminSessionActive) {
-                                                LaunchedEffect(Unit) {
-                                                    snackbarHostState.showSnackbar("Admin session expired. Re-verify in Settings → Admin Access.")
-                                                    navigateBack()
-                                                }
-                                            } else {
-                                                AdminDashboardScreen(
-                                                    config = globalAdminConfig,
-                                                    session = adminSession,
-                                                    users = adminUsers,
-                                                    auditLogs = adminAuditLogs,
-                                                    teamMembers = adminTeamMembers,
-                                                    announcements = adminAnnouncements,
-                                                    notificationDiagnostics = adminNotifDiagnostics,
-                                                    activeUserTokens = adminActiveUserTokens,
-                                                    registeredUserResults = adminRegisteredUsers,
-                                                    isSearchingRegisteredUsers = isSearchingAdminUsers,
-                                                    isBusy = isAdminBusy,
-                                                    onBack = { navigateBack() },
-                                                    onLockSession = {
-                                                        adminVm.lockAdminSession { navigateBack() }
-                                                    },
-                                                    onRefreshUsers = {
-                                                        adminVm.refreshUsers()
-                                                        adminVm.refreshMyDeviceTokens()
-                                                    },
-                                                    onSearchRegisteredUsers = { query ->
-                                                        adminVm.searchRegisteredUsers(query)
-                                                    },
-                                                    onClearRegisteredUserSearch = {
-                                                        adminVm.clearRegisteredUserSearch()
-                                                    },
-                                                    onUpdateFeatureFlag = { feat, state, msg, rollout ->
-                                                        adminVm.updateFeatureFlag(feat, state, msg, rollout)
-                                                    },
-                                                    onMoveFeatureOrder = { from, to ->
-                                                        adminVm.moveFeatureOrder(from, to)
-                                                    },
-                                                    onMoveSettingsOrder = { from, to ->
-                                                        adminVm.moveSettingsSectionOrder(from, to)
-                                                    },
-                                                    onUpdateSystemConfig = { cap, scale, darkDefault, announcement ->
-                                                        adminVm.updateSystemConfiguration(cap, scale, darkDefault, announcement)
-                                                    },
-                                                    onUpdateEconomyConfig = { s, m, l, daily, firstPost, profBonus, globalPush ->
-                                                        adminVm.updateEconomyAndPricing(s, m, l, daily, firstPost, profBonus, globalPush)
-                                                    },
-                                                    onInviteTeamMember = { targetUid, email, name, username, preset, customRole, perms, sendPwd ->
-                                                        adminVm.inviteOrUpdateTeamMember(
-                                                            targetUid = targetUid,
-                                                            email = email,
-                                                            displayName = name,
-                                                            username = username,
-                                                            rolePreset = preset,
-                                                            customRoleName = customRole,
-                                                            permissions = perms,
-                                                            sendPasswordSetupEmail = sendPwd
-                                                        )
-                                                    },
-                                                    onSuspendTeamMember = { memberId, email ->
-                                                        adminVm.suspendTeamMember(memberId, email)
-                                                    },
-                                                    onRevokeTeamMember = { memberId, email ->
-                                                        adminVm.revokeTeamMember(memberId, email)
-                                                    },
-                                                    onReactivateTeamMember = { memberId, email ->
-                                                        adminVm.reactivateTeamMember(memberId, email)
-                                                    },
-                                                    onSendAnnouncement = { title, body, cat, prio, aud, targetVal, link, expHrs ->
-                                                        adminVm.sendAdminAnnouncement(title, body, cat, prio, aud, targetVal, link, expHrs)
-                                                    },
-                                                    onToggleSuspendUser = { uid, suspend, reason ->
-                                                        adminVm.toggleUserSuspension(uid, suspend, reason)
-                                                    },
-                                                    onOverrideSubscription = { uid, tier, sandbox, reason ->
-                                                        adminVm.overrideUserSubscription(uid, tier, sandbox, reason)
-                                                    }
-                                                )
-                                            }
-                                        }
+                                        AppDestination.AdminDashboard -> AdminDashboardDestinationHost(
+                                            adminVm = adminVm,
+                                            snackbarHostState = snackbarHostState,
+                                            onBack = { navigateBack() }
+                                        )
 
                                         AppDestination.Verification -> com.example.ui.screens.VerificationApplicationScreen(
                                             profile = profile,
@@ -1963,7 +1910,9 @@ private fun AuthenticatedFameGramApp(
                                                     viewModel.openCommunity(cid)
                                                     navigateTo(AppDestination.CommunityDetail(cid))
                                                 }
-                                            }
+                                            },
+                                            preservedState = preservedNavStates.communitiesHub,
+                                            onPreservedStateChanged = { preservedNavStates.communitiesHub = it }
                                         )
 
                                         is AppDestination.CommunityDetail -> {
@@ -2241,161 +2190,17 @@ private fun AuthenticatedFameGramApp(
                                         )
 
                                         is AppDestination.OwnStoryView,
-                                        is AppDestination.PersonaStoryView -> {
-                                            val activeStories = remember(stories) {
-                                                com.example.engine.StorySequenceEngine.eligibleActiveOwnStories(stories)
-                                            }
-                                            val followedAiIds = remember(userAiStates) {
-                                                userAiStates.filterValues { it.followed }.keys
-                                            }
-                                            val explicitTargetPersona = (dest as? AppDestination.PersonaStoryView)?.persona
-                                            val storyDecks: List<StoryAccountDeck> = remember(
-                                                activeStories,
-                                                profile.activeProfileId,
-                                                profile.followingIds,
-                                                profile.blockedAccountIds,
-                                                aiCharacters,
-                                                followedAiIds,
-                                                explicitTargetPersona?.id
-                                            ) {
-                                                val orderedAccounts = com.example.engine.StorySequenceEngine.buildViewerSequence(
-                                                    profile = profile,
-                                                    activeOwnStories = activeStories,
-                                                    allPersonas = CelebrityCatalog.DIRECTORY,
-                                                    aiCharacters = aiCharacters,
-                                                    followedAiIds = followedAiIds,
-                                                    explicitTargetPersona = explicitTargetPersona
-                                                )
-                                                orderedAccounts.map { acct ->
-                                                    if (acct.isOwner) {
-                                                        StoryAccountDeck(
-                                                            accountKey = acct.accountKey,
-                                                            isOwner = true,
-                                                            handle = acct.handle,
-                                                            displayName = acct.displayName,
-                                                            initials = acct.initials,
-                                                            avatarColorHex = acct.avatarColorHex,
-                                                            avatarMediaKey = acct.avatarMediaKey,
-                                                            verified = acct.verified,
-                                                            persona = null,
-                                                            segments = activeStories.map { s ->
-                                                                StorySegmentItem(
-                                                                    id = s.id,
-                                                                    mediaKey = s.mediaKey,
-                                                                    videoUrl = s.videoUrl,
-                                                                    overlayText = s.overlayText,
-                                                                    sticker = s.sticker,
-                                                                    musicTrack = s.musicTrack,
-                                                                    location = s.location,
-                                                                    pollQuestion = s.pollQuestion,
-                                                                    pollOptions = s.pollOptions,
-                                                                    pollVotes = s.pollVotes,
-                                                                    pollVoterHandles = s.pollVoterHandles,
-                                                                    questionPrompt = s.questionPrompt,
-                                                                    countdownTitle = s.countdownTitle,
-                                                                    countdownEpochMs = s.countdownEpochMs,
-                                                                    countdownTimezone = s.countdownTimezone,
-                                                                    audience = s.audience,
-                                                                    canvasElementsJson = s.canvasElementsJson,
-                                                                    timeLabel = formatRelativeTime(s.createdAt),
-                                                                    viewsCount = s.viewsCount,
-                                                                    reactionsCount = s.reactionsCount,
-                                                                    viewers = s.viewers,
-                                                                    replies = s.replies,
-                                                                    highlightTitle = s.highlightTitle,
-                                                                    promotedCommunityId = s.promotedCommunityId,
-                                                                    promotedCommunityName = s.promotedCommunityName,
-                                                                    linkUrl = s.linkUrl
-                                                                )
-                                                            }
-                                                        )
-                                                    } else {
-                                                        val p = acct.persona!!
-                                                        StoryAccountDeck(
-                                                            accountKey = acct.accountKey,
-                                                            isOwner = false,
-                                                            handle = acct.handle,
-                                                            displayName = acct.displayName,
-                                                            initials = acct.initials,
-                                                            avatarColorHex = acct.avatarColorHex,
-                                                            avatarMediaKey = acct.avatarMediaKey,
-                                                            verified = acct.verified,
-                                                            persona = p,
-                                                            segments = listOf(
-                                                                StorySegmentItem(
-                                                                    id = "persona_story_${p.id}",
-                                                                    mediaKey = p.samplePostMediaKey,
-                                                                    videoUrl = p.sampleVideoUrl,
-                                                                    overlayText = p.sampleStoryText,
-                                                                    sticker = p.role.label.uppercase(),
-                                                                    musicTrack = "Trending Creator Audio",
-                                                                    timeLabel = "2h",
-                                                                    viewsCount = (p.simulatedFollowers / 25L).coerceAtLeast(150L),
-                                                                    reactionsCount = (p.simulatedFollowers / 200L).coerceAtLeast(24L)
-                                                                )
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            val initialAccountIdx = when (dest) {
-                                                is AppDestination.OwnStoryView -> storyDecks.indexOfFirst { it.isOwner }.coerceAtLeast(0)
-                                                is AppDestination.PersonaStoryView -> storyDecks.indexOfFirst { it.accountKey == dest.persona.id }.coerceAtLeast(0)
-                                                else -> 0
-                                            }
-                                            val initialSegmentIdx = when (dest) {
-                                                is AppDestination.OwnStoryView -> {
-                                                    val ownerDeck = storyDecks.getOrNull(initialAccountIdx)
-                                                    ownerDeck?.segments?.indexOfFirst { it.id == dest.storyId }?.coerceAtLeast(0) ?: 0
-                                                }
-                                                else -> 0
-                                            }
-
-                                            if (dest is AppDestination.OwnStoryView && activeStories.isEmpty()) {
-                                                LaunchedEffect(dest.storyId) { navigateBack() }
-                                            } else {
-                                                InteractiveStoryViewerScreen(
-                                                    decks = storyDecks,
-                                                    initialAccountIndex = initialAccountIdx,
-                                                    initialSegmentIndex = initialSegmentIdx,
-                                                    ownerProfile = profile,
-                                                    chatThreads = chatThreads,
-                                                    onUpdateTopViewersLimit = { newLimit ->
-                                                        viewModel.updateLiveAndStorySettings(profile.liveViewerCap, newLimit)
-                                                    },
-                                                    onClose = { navigateBack() },
-                                                    onPinToHighlight = { id, title -> viewModel.pinStoryToHighlight(id, title) },
-                                                    onDeleteOwnStory = { id -> viewModel.deleteOwnStory(id) },
-                                                    onSendStoryReply = { persona, summary, reply ->
-                                                        viewModel.sendStoryReplyOrReaction(persona, summary, reply)
-                                                    },
-                                                    onOpenPersonaProfile = { persona ->
-                                                        navigateBack()
-                                                        navigateTo(AppDestination.PersonaProfile(persona.id))
-                                                    },
-                                                    onOpenPersonaChat = { persona ->
-                                                        viewModel.openChat(persona)
-                                                        navigateBack()
-                                                        navigateTo(AppDestination.ChatRoom(persona.id))
-                                                    },
-                                                    onReportStory = { storyId, reason ->
-                                                        viewModel.reportContent(storyId, reason)
-                                                    },
-                                                    onVoteStoryPoll = { storyId, optionIdx ->
-                                                        viewModel.voteOnStoryPoll(storyId, optionIdx)
-                                                    },
-                                                    onCountdownExpired = { storyId, title ->
-                                                        viewModel.notifyCountdownCompleted(storyId, title)
-                                                    },
-                                                    onOpenCommunity = { cid ->
-                                                        navigateBack()
-                                                        viewModel.openCommunity(cid)
-                                                        navigateTo(AppDestination.CommunityDetail(cid))
-                                                    }
-                                                )
-                                            }
-                                        }
+                                        is AppDestination.PersonaStoryView -> StoryViewerDestinationHost(
+                                            dest = dest,
+                                            profile = profile,
+                                            stories = stories,
+                                            aiCharacters = aiCharacters,
+                                            userAiStates = userAiStates,
+                                            chatThreads = chatThreads,
+                                            viewModel = viewModel,
+                                            onNavigateBack = { navigateBack() },
+                                            onNavigateTo = { navigateTo(it) }
+                                        )
                                     }
                                 }
                             }
@@ -2598,8 +2403,15 @@ private fun AuthenticatedFameGramApp(
                     }
 
                     if (showAccountSwitcher) {
+                        val visibleSwitcherProfiles = remember(creatorProfiles, locallyHiddenProfileIds, profile.activeProfileId) {
+                            com.example.engine.IdentityDeletionCoordinator.filterVisibleIdentities(
+                                allProfiles = creatorProfiles,
+                                locallyHiddenIds = locallyHiddenProfileIds,
+                                activeProfileId = profile.activeProfileId.ifBlank { "primary" }
+                            )
+                        }
                         AccountSwitcherBottomSheet(
-                            profiles = creatorProfiles,
+                            profiles = visibleSwitcherProfiles,
                             activeProfileId = profile.activeProfileId.ifBlank { "primary" },
                             onSelectProfile = { profileId ->
                                 viewModel.switchCreatorProfile(profileId)
@@ -2773,5 +2585,248 @@ private fun AuthenticatedFameGramApp(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AdminDashboardDestinationHost(
+    adminVm: AdminViewModel,
+    snackbarHostState: SnackbarHostState,
+    onBack: () -> Unit
+) {
+    val isAdminSessionActive by adminVm.isAdminSessionActive.collectAsStateWithLifecycle()
+    val globalAdminConfig by adminVm.globalConfig.collectAsStateWithLifecycle()
+    val adminSession by adminVm.adminSession.collectAsStateWithLifecycle()
+    val adminUsers by adminVm.users.collectAsStateWithLifecycle()
+    val adminAuditLogs by adminVm.auditLogs.collectAsStateWithLifecycle()
+    val adminTeamMembers by adminVm.teamMembers.collectAsStateWithLifecycle()
+    val adminAnnouncements by adminVm.announcements.collectAsStateWithLifecycle()
+    val adminNotifDiagnostics by adminVm.notificationDiagnostics.collectAsStateWithLifecycle()
+    val adminActiveUserTokens by adminVm.activeUserTokens.collectAsStateWithLifecycle()
+    val adminRegisteredUsers by adminVm.registeredUserResults.collectAsStateWithLifecycle()
+    val isSearchingAdminUsers by adminVm.isSearchingRegisteredUsers.collectAsStateWithLifecycle()
+    val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
+
+    if (!isAdminSessionActive) {
+        LaunchedEffect(Unit) {
+            snackbarHostState.showSnackbar("Admin session expired. Re-verify in Settings → Admin Access.")
+            onBack()
+        }
+    } else {
+        AdminDashboardScreen(
+            config = globalAdminConfig,
+            session = adminSession,
+            users = adminUsers,
+            auditLogs = adminAuditLogs,
+            teamMembers = adminTeamMembers,
+            announcements = adminAnnouncements,
+            notificationDiagnostics = adminNotifDiagnostics,
+            activeUserTokens = adminActiveUserTokens,
+            registeredUserResults = adminRegisteredUsers,
+            isSearchingRegisteredUsers = isSearchingAdminUsers,
+            isBusy = isAdminBusy,
+            onBack = onBack,
+            onLockSession = { adminVm.lockAdminSession { onBack() } },
+            onRefreshUsers = {
+                adminVm.refreshUsers()
+                adminVm.refreshMyDeviceTokens()
+            },
+            onSearchRegisteredUsers = { adminVm.searchRegisteredUsers(it) },
+            onClearRegisteredUserSearch = { adminVm.clearRegisteredUserSearch() },
+            onUpdateFeatureFlag = { feat, state, msg, rollout ->
+                adminVm.updateFeatureFlag(feat, state, msg, rollout)
+            },
+            onMoveFeatureOrder = { from, to -> adminVm.moveFeatureOrder(from, to) },
+            onMoveSettingsOrder = { from, to -> adminVm.moveSettingsSectionOrder(from, to) },
+            onUpdateSystemConfig = { cap, scale, darkDefault, announcement ->
+                adminVm.updateSystemConfiguration(cap, scale, darkDefault, announcement)
+            },
+            onUpdateEconomyConfig = { s, m, l, daily, firstPost, profBonus, globalPush ->
+                adminVm.updateEconomyAndPricing(s, m, l, daily, firstPost, profBonus, globalPush)
+            },
+            onInviteTeamMember = { targetUid, email, name, username, preset, customRole, perms, sendPwd ->
+                adminVm.inviteOrUpdateTeamMember(
+                    targetUid = targetUid,
+                    email = email,
+                    displayName = name,
+                    username = username,
+                    rolePreset = preset,
+                    customRoleName = customRole,
+                    permissions = perms,
+                    sendPasswordSetupEmail = sendPwd
+                )
+            },
+            onSuspendTeamMember = { memberId, email -> adminVm.suspendTeamMember(memberId, email) },
+            onRevokeTeamMember = { memberId, email -> adminVm.revokeTeamMember(memberId, email) },
+            onReactivateTeamMember = { memberId, email -> adminVm.reactivateTeamMember(memberId, email) },
+            onSendAnnouncement = { title, body, cat, prio, aud, targetVal, link, expHrs ->
+                adminVm.sendAdminAnnouncement(title, body, cat, prio, aud, targetVal, link, expHrs)
+            },
+            onToggleSuspendUser = { uid, suspend, reason -> adminVm.toggleUserSuspension(uid, suspend, reason) },
+            onOverrideSubscription = { uid, tier, sandbox, reason ->
+                adminVm.overrideUserSubscription(uid, tier, sandbox, reason)
+            }
+        )
+    }
+}
+
+@Composable
+private fun StoryViewerDestinationHost(
+    dest: AppDestination,
+    profile: PlayerProfile,
+    stories: List<com.example.model.CreatorStory>,
+    aiCharacters: List<com.example.model.AiCharacter>,
+    userAiStates: Map<String, com.example.model.UserAiCharacterState>,
+    chatThreads: List<com.example.model.ChatThread>,
+    viewModel: GameViewModel,
+    onNavigateBack: () -> Unit,
+    onNavigateTo: (AppDestination) -> Unit
+) {
+    val activeStories = remember(stories) {
+        com.example.engine.StorySequenceEngine.eligibleActiveOwnStories(stories)
+    }
+    val followedAiIds = remember(userAiStates) {
+        userAiStates.filterValues { it.followed }.keys
+    }
+    val explicitTargetPersona = (dest as? AppDestination.PersonaStoryView)?.persona
+    val storyDecks: List<StoryAccountDeck> = remember(
+        activeStories,
+        profile.activeProfileId,
+        profile.followingIds,
+        profile.blockedAccountIds,
+        aiCharacters,
+        followedAiIds,
+        explicitTargetPersona?.id
+    ) {
+        val orderedAccounts = com.example.engine.StorySequenceEngine.buildViewerSequence(
+            profile = profile,
+            activeOwnStories = activeStories,
+            allPersonas = CelebrityCatalog.DIRECTORY,
+            aiCharacters = aiCharacters,
+            followedAiIds = followedAiIds,
+            explicitTargetPersona = explicitTargetPersona
+        )
+        orderedAccounts.map { acct ->
+            if (acct.isOwner) {
+                StoryAccountDeck(
+                    accountKey = acct.accountKey,
+                    isOwner = true,
+                    handle = acct.handle,
+                    displayName = acct.displayName,
+                    initials = acct.initials,
+                    avatarColorHex = acct.avatarColorHex,
+                    avatarMediaKey = acct.avatarMediaKey,
+                    verified = acct.verified,
+                    persona = null,
+                    segments = activeStories.map { s ->
+                        StorySegmentItem(
+                            id = s.id,
+                            mediaKey = s.mediaKey,
+                            videoUrl = s.videoUrl,
+                            overlayText = s.overlayText,
+                            sticker = s.sticker,
+                            musicTrack = s.musicTrack,
+                            location = s.location,
+                            pollQuestion = s.pollQuestion,
+                            pollOptions = s.pollOptions,
+                            pollVotes = s.pollVotes,
+                            pollVoterHandles = s.pollVoterHandles,
+                            questionPrompt = s.questionPrompt,
+                            countdownTitle = s.countdownTitle,
+                            countdownEpochMs = s.countdownEpochMs,
+                            countdownTimezone = s.countdownTimezone,
+                            audience = s.audience,
+                            canvasElementsJson = s.canvasElementsJson,
+                            timeLabel = formatRelativeTime(s.createdAt),
+                            viewsCount = s.viewsCount,
+                            reactionsCount = s.reactionsCount,
+                            viewers = s.viewers,
+                            replies = s.replies,
+                            highlightTitle = s.highlightTitle,
+                            promotedCommunityId = s.promotedCommunityId,
+                            promotedCommunityName = s.promotedCommunityName,
+                            linkUrl = s.linkUrl
+                        )
+                    }
+                )
+            } else {
+                val p = acct.persona!!
+                StoryAccountDeck(
+                    accountKey = acct.accountKey,
+                    isOwner = false,
+                    handle = acct.handle,
+                    displayName = acct.displayName,
+                    initials = acct.initials,
+                    avatarColorHex = acct.avatarColorHex,
+                    avatarMediaKey = acct.avatarMediaKey,
+                    verified = acct.verified,
+                    persona = p,
+                    segments = listOf(
+                        StorySegmentItem(
+                            id = "persona_story_${p.id}",
+                            mediaKey = p.samplePostMediaKey,
+                            videoUrl = p.sampleVideoUrl,
+                            overlayText = p.sampleStoryText,
+                            sticker = p.role.label.uppercase(),
+                            musicTrack = "Trending Creator Audio",
+                            timeLabel = "2h",
+                            viewsCount = (p.simulatedFollowers / 25L).coerceAtLeast(150L),
+                            reactionsCount = (p.simulatedFollowers / 200L).coerceAtLeast(24L)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    val initialAccountIdx = when (dest) {
+        is AppDestination.OwnStoryView -> storyDecks.indexOfFirst { it.isOwner }.coerceAtLeast(0)
+        is AppDestination.PersonaStoryView -> storyDecks.indexOfFirst { it.accountKey == dest.persona.id }.coerceAtLeast(0)
+        else -> 0
+    }
+    val initialSegmentIdx = when (dest) {
+        is AppDestination.OwnStoryView -> {
+            val ownerDeck = storyDecks.getOrNull(initialAccountIdx)
+            ownerDeck?.segments?.indexOfFirst { it.id == dest.storyId }?.coerceAtLeast(0) ?: 0
+        }
+        else -> 0
+    }
+
+    if (dest is AppDestination.OwnStoryView && activeStories.isEmpty()) {
+        LaunchedEffect(dest.storyId) { onNavigateBack() }
+    } else {
+        InteractiveStoryViewerScreen(
+            decks = storyDecks,
+            initialAccountIndex = initialAccountIdx,
+            initialSegmentIndex = initialSegmentIdx,
+            ownerProfile = profile,
+            chatThreads = chatThreads,
+            onUpdateTopViewersLimit = { newLimit ->
+                viewModel.updateLiveAndStorySettings(profile.liveViewerCap, newLimit)
+            },
+            onClose = onNavigateBack,
+            onPinToHighlight = { id, title -> viewModel.pinStoryToHighlight(id, title) },
+            onDeleteOwnStory = { id -> viewModel.deleteOwnStory(id) },
+            onSendStoryReply = { persona, summary, reply ->
+                viewModel.sendStoryReplyOrReaction(persona, summary, reply)
+            },
+            onOpenPersonaProfile = { persona ->
+                onNavigateBack()
+                onNavigateTo(AppDestination.PersonaProfile(persona.id))
+            },
+            onOpenPersonaChat = { persona ->
+                viewModel.openChat(persona)
+                onNavigateBack()
+                onNavigateTo(AppDestination.ChatRoom(persona.id))
+            },
+            onReportStory = { storyId, reason -> viewModel.reportContent(storyId, reason) },
+            onVoteStoryPoll = { storyId, optionIdx -> viewModel.voteOnStoryPoll(storyId, optionIdx) },
+            onCountdownExpired = { storyId, title -> viewModel.notifyCountdownCompleted(storyId, title) },
+            onOpenCommunity = { cid ->
+                onNavigateBack()
+                viewModel.openCommunity(cid)
+                onNavigateTo(AppDestination.CommunityDetail(cid))
+            }
+        )
     }
 }

@@ -378,6 +378,25 @@ object LivingCommunityEngine {
      * - Never duplicates previous ticks thanks to monotonic `lastEngagementSimEpochMs`.
      * - Never guarantees viral success for every post (seeded quality/relevance variation).
      */
+    enum class PostGrowthPattern(val id: String, val label: String) {
+        STEADY_ORGANIC("STEADY_ORGANIC", "Steady Organic"),
+        VIRAL_SURGE("VIRAL_SURGE", "Viral Surge"),
+        SLOW_BURN("SLOW_BURN", "Slow Burn"),
+        DELAYED_DISCOVERY("DELAYED_DISCOVERY", "Delayed Discovery"),
+        NICHE_STRONG("NICHE_STRONG", "Niche Hit")
+    }
+
+    fun selectGrowthPattern(seed: Long): PostGrowthPattern {
+        val roll = abs(seed % 100L)
+        return when {
+            roll < 36L -> PostGrowthPattern.STEADY_ORGANIC
+            roll < 56L -> PostGrowthPattern.SLOW_BURN
+            roll < 74L -> PostGrowthPattern.NICHE_STRONG
+            roll < 89L -> PostGrowthPattern.DELAYED_DISCOVERY
+            else -> PostGrowthPattern.VIRAL_SURGE
+        }
+    }
+
     fun simulateCommunityPostEngagement(
         post: CommunityPost,
         community: Community,
@@ -386,7 +405,8 @@ object LivingCommunityEngine {
         nowMs: Long = System.currentTimeMillis(),
         hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         seed: Long = 0L,
-        config: AudienceBalanceConfig = DEFAULT_CONFIG
+        config: AudienceBalanceConfig = DEFAULT_CONFIG,
+        growthPattern: PostGrowthPattern? = null
     ): CommunityPostEngagementDelta {
         val emptyDelta = CommunityPostEngagementDelta(
             postId = post.id,
@@ -481,15 +501,20 @@ object LivingCommunityEngine {
             .roundToLong()
             .coerceIn(0L, targetLikes)
 
-        // Smooth gradual development over simulated age (initial burst -> 6h -> 24h -> 72h stabilization)
+        // Smooth gradual development over simulated age (starts at 0 on publish, climbs gradually without sudden jump)
+        val resolvedPattern = growthPattern ?: selectGrowthPattern(effectiveSeed)
         val prevAgeMs = (prevSimMs - publishedMs).coerceAtLeast(0L)
-        val currAgeMs = (nowMs - publishedMs).coerceAtLeast(1_000L)
-        val prevFrac = communityEngagementCurve(prevAgeMs)
-        val currFrac = communityEngagementCurve(currAgeMs)
+        val currAgeMs = (nowMs - publishedMs).coerceAtLeast(0L)
+        val prevFrac = gradualCurveForPattern(prevAgeMs, resolvedPattern)
+        val currFrac = gradualCurveForPattern(currAgeMs, resolvedPattern)
         val progressStep = (currFrac - prevFrac).coerceAtLeast(0.0)
 
-        // If first simulation tick on a newly created post, grant a gentle initial opening wave
-        val effectiveFrac = if (post.lastEngagementSimEpochMs == 0L && currFrac < 0.04) 0.04 else currFrac
+        // Never jump abruptly on a brand-new post (<15s old); use smooth organic ramp instead.
+        val effectiveFrac = when {
+            currAgeMs < 15_000L -> currFrac.coerceAtMost(0.008)
+            post.lastEngagementSimEpochMs == 0L && currFrac < 0.025 -> max(currFrac, 0.015)
+            else -> currFrac
+        }
         val reachDelta = ((targetReach * effectiveFrac).roundToLong() - post.reachCount).coerceAtLeast(0L)
         val likesDelta = ((targetLikes * effectiveFrac).roundToLong() - post.simulatedLikesCount).coerceAtLeast(0L)
         val commentsDelta = ((targetComments * effectiveFrac).roundToLong() - post.effectiveTotalCommentsCount).coerceAtLeast(0L)
@@ -591,6 +616,29 @@ object LivingCommunityEngine {
             minutes <= 1_440.0 -> 0.56 + 0.30 * ((minutes - 360.0) / 1_080.0)
             minutes <= 4_320.0 -> 0.86 + 0.12 * ((minutes - 1_440.0) / 2_880.0)
             else -> (0.98 + 0.02 * (1.0 - exp(-(minutes - 4_320.0) / 4_320.0))).coerceIn(0.98, 1.0)
+        }
+    }
+
+    /**
+     * Pattern-aware gradual progression curve so posts exhibit realistic variety:
+     * steady organic growth, viral surges, slow burns, delayed discoveries, or strong niche hits.
+     */
+    fun gradualCurveForPattern(ageMs: Long, pattern: PostGrowthPattern): Double {
+        if (ageMs <= 0L) return 0.0
+        val base = communityEngagementCurve(ageMs)
+        val minutes = ageMs.toDouble() / 60_000.0
+        return when (pattern) {
+            PostGrowthPattern.STEADY_ORGANIC -> base
+            PostGrowthPattern.VIRAL_SURGE -> {
+                if (minutes < 1.0) base * 0.7
+                else (base * 1.18).coerceAtMost(1.0)
+            }
+            PostGrowthPattern.SLOW_BURN -> (base * 0.72 + (minutes / 4_320.0).coerceIn(0.0, 0.28)).coerceIn(0.0, 1.0)
+            PostGrowthPattern.DELAYED_DISCOVERY -> {
+                if (minutes < 120.0) base * 0.42
+                else (0.18 + (base - 0.18).coerceAtLeast(0.0) * 1.12).coerceIn(0.0, 1.0)
+            }
+            PostGrowthPattern.NICHE_STRONG -> (base * 0.94).coerceIn(0.0, 1.0)
         }
     }
 

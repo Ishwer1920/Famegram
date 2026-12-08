@@ -72,7 +72,9 @@ data class LiveAudienceState(
     val discoveryBoosterMultiplier: Double = 1.0,
     val effectiveCap: Long = LiveAudienceSimulationEngine.DEFAULT_MAX_CONCURRENT_VIEWERS,
     val tierLabel: String = "Rising Creator",
-    val rngSeedState: Long = 1L
+    val rngSeedState: Long = 1L,
+    val uniqueObservedViewers: Long = 0L,
+    val viralDiscoveryActive: Boolean = false
 )
 
 data class LiveAudienceSnapshot(
@@ -280,10 +282,21 @@ object LiveAudienceSimulationEngine {
             (current + boundedDelta).coerceIn(0L, safeCap)
         }
 
+        val viralActive = nextPhase == LiveGrowthPhase.SURGE && nextSec >= 20L
+        val reconciled = LiveStudio40Engine.reconcileAudienceCounters(
+            previousUnique = state.uniqueObservedViewers,
+            previousPeak = state.peakObservedViewers,
+            previousConcurrent = state.currentSimulatedViewers,
+            newConcurrent = nextViewers,
+            viralDiscoveryActive = viralActive
+        )
+
         return state.copy(
             elapsedSeconds = nextSec,
-            currentSimulatedViewers = nextViewers,
-            peakObservedViewers = max(state.peakObservedViewers, nextViewers),
+            currentSimulatedViewers = reconciled.concurrentViewers,
+            peakObservedViewers = reconciled.peakConcurrentViewers,
+            uniqueObservedViewers = reconciled.uniqueViewers,
+            viralDiscoveryActive = reconciled.viralDiscoveryActive,
             phase = nextPhase,
             phaseRemainingSeconds = remaining.coerceAtLeast(1L),
             momentum = phaseDriftMultiplier,

@@ -35,7 +35,8 @@ object CommunityLeagueEngine {
         HOURS_48("48H", "Last 48 Hours", "48h", 48L),
         DAYS_7("7D", "Last 7 Days", "7d", 168L),
         DAYS_30("30D", "Last 30 Days", "30d", 720L),
-        DAYS_365("365D", "Last 365 Days", "365d", 8760L);
+        DAYS_365("365D", "Last 365 Days", "365d", 8760L),
+        ALL_TIME("ALL_TIME", "All Time", "All", Long.MAX_VALUE);
 
         companion object {
             fun fromId(raw: String?): LeaderboardPeriod =
@@ -47,7 +48,8 @@ object CommunityLeagueEngine {
         FASTEST_GROWING("FASTEST_GROWING", "Fastest Growing"),
         MOST_MEMBERS("MOST_MEMBERS", "Most Members"),
         MOST_ACTIVE("MOST_ACTIVE", "Most Active"),
-        CATEGORY_LEADERS("CATEGORY_LEADERS", "Category Leaders")
+        CATEGORY_LEADERS("CATEGORY_LEADERS", "Category Leaders"),
+        OVERALL_PERFORMANCE("OVERALL_PERFORMANCE", "Overall Performance")
     }
 
     enum class LeagueTier(
@@ -62,7 +64,8 @@ object CommunityLeagueEngine {
         PLATINUM("PLATINUM", "Platinum", 10_000L, 0xFF38BDF8),
         DIAMOND("DIAMOND", "Diamond", 50_000L, 0xFF818CF8),
         ELITE("ELITE", "Elite", 250_000L, 0xFFEC4899),
-        LEGENDARY("LEGENDARY", "Legendary", 1_000_000L, 0xFFFF6B35);
+        LEGENDARY("LEGENDARY", "Legendary", 1_000_000L, 0xFFFF6B35),
+        GLOBAL_CHAMPION("GLOBAL_CHAMPION", "Global Champion", 10_000_000L, 0xFFE879F9);
 
         companion object {
             fun forMemberCount(members: Long): LeagueTier =
@@ -73,6 +76,37 @@ object CommunityLeagueEngine {
                 return entries.getOrNull(idx + 1)
             }
         }
+    }
+
+    data class CommunityLevelProgress(
+        val level: Int,
+        val currentXp: Long,
+        val xpForCurrentLevel: Long,
+        val xpForNextLevel: Long,
+        val unlockedPerks: List<String>
+    ) {
+        val progressFraction: Float
+            get() {
+                val span = (xpForNextLevel - xpForCurrentLevel).coerceAtLeast(1L)
+                return ((currentXp - xpForCurrentLevel).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+            }
+    }
+
+    data class CommunityWarMatchup(
+        val id: String,
+        val weekId: String,
+        val division: LeagueTier,
+        val category: String,
+        val challenger: Community,
+        val defender: Community,
+        val challengerScore: Long,
+        val defenderScore: Long,
+        val prizeCoins: Long,
+        val prizeReputation: Long,
+        val endsInHours: Long
+    ) {
+        val leadingCommunityId: String
+            get() = if (challengerScore >= defenderScore) challenger.id else defender.id
     }
 
     data class PeriodGrowthStats(
@@ -217,6 +251,17 @@ object CommunityLeagueEngine {
         period: LeaderboardPeriod,
         nowEpochMs: Long = System.currentTimeMillis()
     ): PeriodGrowthStats {
+        if (period == LeaderboardPeriod.ALL_TIME) {
+            val total = community.reconciledMemberCount.coerceAtLeast(0L)
+            val lost = community.totalMembersLost.coerceAtLeast(0L)
+            return PeriodGrowthStats(
+                period = period,
+                grossJoins = total + lost,
+                departures = lost,
+                netNewMembers = total,
+                hasSufficientHistory = total > 0L || community.historyStartedAtEpochMs > 0L
+            )
+        }
         val buckets = community.growthBuckets
         val hasHistoryMarker = buckets.isNotEmpty() || community.historyStartedAtEpochMs > 0L
         if (!hasHistoryMarker) {
@@ -310,7 +355,9 @@ object CommunityLeagueEngine {
         playerProfileId: String = "",
         joinedCommunityIds: Set<String> = emptySet(),
         nowEpochMs: Long = System.currentTimeMillis(),
-        topLimit: Int = 100
+        topLimit: Int = 100,
+        excludeSandboxAssisted: Boolean = false,
+        sandboxAssistedCommunityIds: Set<String> = emptySet()
     ): LeaderboardSnapshot {
         val q = searchQuery.trim().lowercase()
         val eligible = communities.filter { c ->
@@ -319,7 +366,8 @@ object CommunityLeagueEngine {
                 c.name.lowercase().contains(q) ||
                 c.category.lowercase().contains(q) ||
                 c.ownerHandle.lowercase().contains(q)
-            catOk && queryOk
+            val sandboxOk = !excludeSandboxAssisted || c.id !in sandboxAssistedCommunityIds
+            catOk && queryOk && sandboxOk
         }
 
         data class ScoredRow(
@@ -342,6 +390,12 @@ object CommunityLeagueEngine {
                     stats.netNewMembers * 3L + c.reconciledMemberCount
                 } else {
                     c.reconciledMemberCount
+                }
+                LeaderboardMode.OVERALL_PERFORMANCE -> {
+                    val growthPart = if (stats.hasSufficientHistory) stats.netNewMembers.coerceAtLeast(0L) * 4L else 0L
+                    val healthBonus = c.healthScore.coerceIn(0, 100) * 500L
+                    val levelBonus = computeCommunityXpAndLevel(c).level * 1_200L
+                    (c.reconciledMemberCount / 10L) + growthPart + (activity * 3L) + healthBonus + levelBonus
                 }
             }
             ScoredRow(
@@ -402,6 +456,97 @@ object CommunityLeagueEngine {
             insufficientHistoryCount = insufficientCount
         )
     }
+
+    // --- SUPER COMMUNITY 6.0: LEVELS/XP, COMMUNITY WARS & IDEMPOTENT REWARDS ---
+
+    fun computeCommunityXpAndLevel(community: Community): CommunityLevelProgress {
+        val memberXp = (community.reconciledMemberCount.coerceAtLeast(0L) / 25L).coerceAtMost(500_000L)
+        val postXp = community.postCount.coerceAtLeast(0L) * 40L
+        val pollXp = community.activePollVotesCount.coerceAtLeast(0L) * 2L
+        val healthXp = community.healthScore.coerceIn(0, 100) * 15L
+        val totalXp = (memberXp + postXp + pollXp + healthXp).coerceAtLeast(0L)
+
+        // Progressive level thresholds: Level L requires 250 * (L-1)^2 XP, capped at Level 50.
+        var level = 1
+        while (level < 50 && totalXp >= xpRequiredForLevel(level + 1)) {
+            level++
+        }
+        val currentThreshold = xpRequiredForLevel(level)
+        val nextThreshold = xpRequiredForLevel((level + 1).coerceAtMost(50))
+
+        val perks = buildList {
+            if (level >= 1) add("Core Feed & Polls")
+            if (level >= 3) add("+5% Organic Discovery")
+            if (level >= 5) add("Weekly Community Wars")
+            if (level >= 10) add("Custom Channels & Events")
+            if (level >= 20) add("Elite Division Sponsorship Bonus")
+            if (level >= 35) add("Global Champion Trophy Shelf")
+        }
+        return CommunityLevelProgress(
+            level = level,
+            currentXp = totalXp,
+            xpForCurrentLevel = currentThreshold,
+            xpForNextLevel = max(nextThreshold, currentThreshold + 1L),
+            unlockedPerks = perks
+        )
+    }
+
+    private fun xpRequiredForLevel(level: Int): Long {
+        if (level <= 1) return 0L
+        val step = (level - 1).toLong()
+        return 250L * step * step
+    }
+
+    /**
+     * Builds size-matched weekly Community Wars matchups across divisions so small and large
+     * communities compete fairly within comparable brackets.
+     */
+    fun buildCommunityWarMatchups(
+        communities: List<Community>,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        maxMatchups: Int = 8
+    ): List<CommunityWarMatchup> {
+        if (communities.size < 2) return emptyList()
+        val weekNumber = nowEpochMs / (7L * ONE_DAY_MS)
+        val weekId = "war_w_$weekNumber"
+        val elapsedInWeekMs = nowEpochMs % (7L * ONE_DAY_MS)
+        val remainingHours = ((7L * ONE_DAY_MS - elapsedInWeekMs) / ONE_HOUR_MS).coerceIn(1L, 168L)
+
+        val sorted = communities.sortedByDescending { it.reconciledMemberCount }
+        val matchups = mutableListOf<CommunityWarMatchup>()
+        var idx = 0
+        while (idx + 1 < sorted.size && matchups.size < maxMatchups) {
+            val a = sorted[idx]
+            val b = sorted[idx + 1]
+            idx += 2
+            val div = LeagueTier.forMemberCount(max(a.reconciledMemberCount, b.reconciledMemberCount))
+            val scoreA = LivingCommunityEngine.computeNormalizedWarScore(a, LivingCommunityEngine.CompetitionCategory.HIGHEST_ENGAGEMENT) +
+                computeCommunityXpAndLevel(a).level * 50L
+            val scoreB = LivingCommunityEngine.computeNormalizedWarScore(b, LivingCommunityEngine.CompetitionCategory.HIGHEST_ENGAGEMENT) +
+                computeCommunityXpAndLevel(b).level * 50L
+            val tierIndex = LeagueTier.entries.indexOf(div) + 1
+            matchups += CommunityWarMatchup(
+                id = "${weekId}_${a.id}_vs_${b.id}",
+                weekId = weekId,
+                division = div,
+                category = a.category.ifBlank { "General" },
+                challenger = a,
+                defender = b,
+                challengerScore = scoreA,
+                defenderScore = scoreB,
+                prizeCoins = 400L * tierIndex,
+                prizeReputation = 30L * tierIndex,
+                endsInHours = remainingHours
+            )
+        }
+        return matchups
+    }
+
+    /**
+     * Idempotent reward claim guard preventing duplicate seasonal, war, or milestone claims.
+     */
+    fun canClaimRewardIdempotently(rewardId: String, claimedRewardIds: Set<String>): Boolean =
+        rewardId.isNotBlank() && rewardId !in claimedRewardIds
 
     // --- MILESTONES & MISSIONS ---
 

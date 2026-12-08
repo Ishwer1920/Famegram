@@ -100,6 +100,7 @@ import com.example.core.persistPickedImageWithValidation
 import com.example.core.persistPickedVideoWithThumbnail
 import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.DemoCommunityAccount
+import com.example.engine.LivingCreatorUniverseEngine
 import com.example.engine.MediaLibraryCatalog
 import com.example.viewmodel.PostPublishState
 import com.example.engine.MilestoneAndTaskCatalog
@@ -514,12 +515,149 @@ fun CreateContentScreen(
                 }
             }
         } else {
+            // Content Studio 4.0 Quick vs Advanced Creation Mode State
+            var creationMode by remember { mutableStateOf(LivingCreatorUniverseEngine.CreationMode.QUICK) }
+            var advNiche by remember { mutableStateOf(profile.niche.ifBlank { "Lifestyle" }) }
+            var advHookStyle by remember { mutableStateOf("Curiosity Hook") }
+            var advVisualStyle by remember { mutableStateOf("Cinematic") }
+            var advEditingQuality by remember { mutableIntStateOf(76) }
+            var advPromotion by remember { mutableStateOf(LivingCreatorUniverseEngine.PromotionStrategy.ORGANIC_ONLY) }
+            val activeTrends = remember { LivingCreatorUniverseEngine.evaluateGlobalTrends().take(6) }
+            val activeWorldEvents = remember { LivingCreatorUniverseEngine.getActiveWorldEvents() }
+            var selectedTrendId by remember { mutableStateOf<String?>(null) }
+            val selectedTrend = remember(activeTrends, selectedTrendId) {
+                activeTrends.firstOrNull { it.id == selectedTrendId }
+            }
+            val qualityAssessment = remember(
+                advNiche,
+                caption,
+                advHookStyle,
+                advVisualStyle,
+                advEditingQuality,
+                advPromotion,
+                selectedTrend,
+                activeWorldEvents
+            ) {
+                LivingCreatorUniverseEngine.assessContentProduction(
+                    LivingCreatorUniverseEngine.ContentProductionSpec(
+                        niche = advNiche,
+                        topic = caption.ifBlank { "$advNiche drop" },
+                        hookStyle = advHookStyle,
+                        visualStyle = advVisualStyle,
+                        editingQuality = advEditingQuality,
+                        promotionStrategy = advPromotion,
+                        matchingTrendStage = selectedTrend?.stage,
+                        activeWorldEvents = activeWorldEvents
+                    )
+                )
+            }
+
             // Structured Photo / Video / Reel / Schedule Creator Flow
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Content Studio 4.0 Mode Switcher (Quick vs Advanced)
+                item(key = "content_studio_40_mode") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("content_studio_mode_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Content Studio 4.0",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    LivingCreatorUniverseEngine.CreationMode.entries.forEach { m ->
+                                        FilterChip(
+                                            selected = creationMode == m,
+                                            onClick = { creationMode = m },
+                                            label = { Text(m.label, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("studio_mode_${m.id}")
+                                        )
+                                    }
+                                }
+                            }
+                            if (creationMode == LivingCreatorUniverseEngine.CreationMode.ADVANCED) {
+                                Text("Hook Style", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val hooks = listOf("Curiosity Hook", "Storytime Opener", "Challenge Reveal", "Tutorial Breakdown", "Behind The Scenes")
+                                    items(hooks) { h ->
+                                        FilterChip(
+                                            selected = advHookStyle == h,
+                                            onClick = { advHookStyle = h },
+                                            label = { Text(h, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                Text("Attach Active Global Trend", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(activeTrends, key = { it.id }) { trend ->
+                                        FilterChip(
+                                            selected = selectedTrendId == trend.id,
+                                            onClick = {
+                                                selectedTrendId = if (selectedTrendId == trend.id) null else trend.id
+                                                if (selectedTrendId != null && !hashtagsRaw.contains(trend.hashtag, ignoreCase = true)) {
+                                                    hashtagsRaw = (hashtagsRaw.trim() + " " + trend.hashtag).trim()
+                                                }
+                                            },
+                                            label = { Text("${trend.hashtag} (${trend.stage.label})", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Editing Polish: $advEditingQuality%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text("Score: ${qualityAssessment.qualityScore}/100 • ${qualityAssessment.viralTierLabel}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = BrandEmerald)
+                                }
+                                Slider(
+                                    value = advEditingQuality.toFloat(),
+                                    onValueChange = { advEditingQuality = it.roundToInt() },
+                                    valueRange = 20f..100f
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(LivingCreatorUniverseEngine.PromotionStrategy.entries, key = { it.id }) { strat ->
+                                        FilterChip(
+                                            selected = advPromotion == strat,
+                                            onClick = { advPromotion = strat },
+                                            label = { Text(strat.label, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Projected Lifecycle: ${qualityAssessment.lifecycleCurve.label} • ${qualityAssessment.recommendations.firstOrNull().orEmpty()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text(
+                                    text = "Quick Mode active for fast publishing. Switch to Advanced Studio for hook tuning, global trend boosts & lifecycle forecasting.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // SECTION 1: Media Selection & Live Unmuted Preview
                 item {
                     StudioSectionCard(title = "1. Media & Preview") {

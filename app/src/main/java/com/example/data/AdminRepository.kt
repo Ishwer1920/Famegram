@@ -12,14 +12,18 @@ import com.example.model.AdminAuditLogEntry
 import com.example.model.AdminPermission
 import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
+import com.example.model.AdminStatsTimeWindow
+import com.example.model.AdminSystemStatistics
 import com.example.model.AdminTeamMember
 import com.example.model.AdminUserSummary
 import com.example.model.AnnouncementAudienceTarget
 import com.example.model.FcmDeviceTokenRecord
+import com.example.model.FounderSecurityStatus
 import com.example.model.GlobalAdminConfig
 import com.example.model.NotificationDeliveryDiagnostic
 import com.example.model.NotificationPriorityLevel
 import com.example.model.RegisteredUserLookup
+import com.example.model.TeamInviteOutcome
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -28,6 +32,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -38,20 +44,17 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.tasks.await
 
 /**
- * Firestore-backed Zero-Trust Admin & Team RBAC Repository (Phases 4, 5 & 9).
+ * Firestore & Cloud Functions Zero-Trust Admin & Team RBAC Repository (FameGram 7.1).
  *
- * Key fixes for Admin Access Denied bug:
- * 1. Forces fresh Firebase Auth ID token (`getIdToken(true)`) before verifying admin identity
- *    so `request.auth.token.email` and custom claims are guaranteed fresh for `firestore.rules`.
- * 2. Normalizes email (`trim().lowercase()`) and resolves BOTH Founder CEO and UID-verified
- *    `/adminTeam/{uid}` assignments (including accepting pending `INVITED` invitations).
- * 3. Protects CEO assignment against unauthorized promotion/modification both client-side and in rules.
- * 4. Supports authorized registered-user search by Gmail/username/displayName (UID-verified before invite).
- * 5. Uses Firebase Auth `sendPasswordResetEmail` when a password-setup link is requested — never plaintext passwords.
+ * - Routes team RBAC mutations, dedicated admin login activation, session revocation,
+ *   real backend system statistics, authoritative user suspension, and Emergency Founder
+ *   Recovery through server-enforced Cloud Functions callables.
+ * - Never fabricates email delivery success; reports honest backend `emailDeliveryStatus`.
  */
 class AdminRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val functions: FirebaseFunctions = Firebase.functions
 ) {
     private fun globalConfigDoc() = db.collection("adminConfig").document("global")
     private fun securityConfigDoc() = db.collection("adminConfig").document("security")
@@ -273,10 +276,10 @@ class AdminRepository(
     }
 
     /**
-     * Phase 5.1-5.6: Invite or update a UID-verified registered teammate.
-     * - Keyed by verified Firebase `uid` (`adminTeam/{targetUid}`) to prevent duplicate assignments.
-     * - Blocks non-Founder admins from granting or mutating `CEO` role.
-     * - Optionally sends a secure Firebase Auth password-setup/reset email (NEVER plaintext passwords).
+     * FameGram 7.1: Authoritative Cloud Function invite/update for team members.
+     * - Enforces strict separation between `TEAM_INVITE` and `TEAM_EDIT_ROLES` server-side.
+     * - Supports both registered users (with UID) and email-only dedicated admin invites (no creator profile required).
+     * - Returns honest `emailDeliveryStatus` (`SENT`, `NOT_CONFIGURED`, `FAILED`) and one-time activation code.
      */
     suspend fun inviteOrUpdateTeamMember(
         targetUid: String,
@@ -289,15 +292,12 @@ class AdminRepository(
         actorSession: AdminSession? = null,
         sendPasswordSetupEmail: Boolean = false,
         active: Boolean = true
-    ): Result<String> {
+    ): Result<TeamInviteOutcome> {
         val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         val cleanUid = targetUid.trim()
         val cleanEmail = AdminSecurityEngine.normalizeEmail(email)
-        if (cleanUid.isBlank()) {
-            return Result.failure(IllegalArgumentException("Select a verified registered user account first."))
-        }
         if (!cleanEmail.contains("@") || cleanEmail.length < 5) {
-            return Result.failure(IllegalArgumentException("A valid registered Google email is required."))
+            return Result.failure(IllegalArgumentException("A valid Google email address is required."))
         }
 
         val actorIsFounder = AdminSecurityEngine.isAllowlistedAdminEmail(actor.email) || (actorSession?.isFounderCeo == true)
@@ -305,80 +305,84 @@ class AdminRepository(
             return Result.failure(SecurityException("Only the Founder CEO can assign CEO access."))
         }
 
-        val nowMs = System.currentTimeMillis()
-        val resolvedTitle = customRoleName.trim().take(40).ifBlank { rolePreset.title }
-        val normalizedPerms = if (rolePreset == AdminRolePreset.CEO) {
-            AdminPermission.ALL_KEYS.toList()
-        } else {
-            permissions.map { it.trim().uppercase() }
-                .filter { it in AdminPermission.ALL_KEYS }
-                .distinct()
-                .ifEmpty { rolePreset.defaultPermissions.toList() }
-                .take(30)
-        }
-
         return try {
-            val docRef = teamCol().document(cleanUid)
-            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
-            val existingRole = existingSnap?.getString("rolePreset").orEmpty()
-            if (existingRole.equals("CEO", ignoreCase = true) && !actorIsFounder) {
-                return Result.failure(SecurityException("CEO assignments are protected and can only be modified by the Founder CEO."))
-            }
-
-            val existingStatus = existingSnap?.getString("status").orEmpty()
-            val nextStatus = when {
-                !active -> "REVOKED"
-                existingStatus == "ACTIVE" -> "ACTIVE"
-                else -> "INVITED"
-            }
-
-            val payload = mapOf(
-                "uid" to cleanUid,
+            runCatching { actor.getIdToken(true).await() }
+            val payload = hashMapOf<String, Any>(
+                "targetUid" to cleanUid,
                 "email" to cleanEmail,
-                "displayName" to displayName.trim().take(60).ifBlank { cleanEmail.substringBefore("@") },
+                "displayName" to displayName.trim().take(60),
                 "username" to username.trim().take(40),
                 "rolePreset" to rolePreset.id,
-                "roleId" to rolePreset.id,
-                "roleTitle" to resolvedTitle,
-                "customRole" to (rolePreset == AdminRolePreset.CUSTOM || customRoleName.isNotBlank()),
-                "customRoleName" to customRoleName.trim().take(40),
-                "active" to active,
-                "status" to nextStatus,
-                "permissions" to normalizedPerms,
-                "invitedByUid" to actor.uid,
-                "invitedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
-                "invitedAtEpochMs" to (existingSnap?.getLong("invitedAtEpochMs") ?: nowMs),
-                "acceptedAtEpochMs" to (existingSnap?.getLong("acceptedAtEpochMs") ?: 0L),
-                "lastLoginEpochMs" to (existingSnap?.getLong("lastLoginEpochMs") ?: 0L),
-                "revokedAtEpochMs" to if (active) 0L else nowMs,
-                "revokedByEmail" to if (active) "" else AdminSecurityEngine.normalizeEmail(actor.email),
-                "updatedAt" to FieldValue.serverTimestamp()
+                "customRoleName" to customRoleName.trim().take(48),
+                "permissions" to permissions.map { it.trim().uppercase() }.distinct().take(32),
+                "sendPasswordSetupEmail" to sendPasswordSetupEmail,
+                "active" to active
             )
-            docRef.set(payload).await()
-            PerformanceMonitor.recordFirestoreWrite()
-
-            var setupEmailNote = ""
-            if (sendPasswordSetupEmail) {
-                val resetSent = runCatching { auth.sendPasswordResetEmail(cleanEmail).await() }.isSuccess
-                setupEmailNote = if (resetSent) {
-                    " Secure password-setup link sent via Firebase Auth."
-                } else {
-                    " Teammate will sign in with their verified Google account."
-                }
-            }
-
-            appendAuditLog(
-                action = if (existingSnap?.exists() == true) "TEAM_MEMBER_UPDATED" else "TEAM_MEMBER_INVITED",
-                targetId = cleanUid,
-                summary = "Assigned $resolvedTitle to $cleanEmail (${normalizedPerms.size} perms, status=$nextStatus)"
-            )
+            val callRes = functions.getHttpsCallable("inviteOrUpdateAdminTeamMember")
+                .call(payload)
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = callRes.getData() as? Map<String, Any?> ?: emptyMap()
+            val status = data["status"]?.toString().orEmpty().ifBlank { "INVITED" }
+            val deliveryStatus = data["emailDeliveryStatus"]?.toString().orEmpty().ifBlank { "NOT_CONFIGURED" }
+            val deliveryNote = data["emailDeliveryNote"]?.toString().orEmpty()
+            val activationCode = data["oneTimeActivationCode"]?.toString().orEmpty()
+            val resolvedUid = data["uid"]?.toString().orEmpty().ifBlank { cleanUid }
+            val resolvedEmail = data["email"]?.toString().orEmpty().ifBlank { cleanEmail }
+            val roleLabel = customRoleName.trim().ifBlank { rolePreset.title }
+            val summaryMsg = "Saved $resolvedEmail as $roleLabel ($status). Email: $deliveryStatus."
             Result.success(
-                "${if (existingSnap?.exists() == true) "Updated" else "Invited"} $cleanEmail as $resolvedTitle.$setupEmailNote"
+                TeamInviteOutcome(
+                    uid = resolvedUid,
+                    email = resolvedEmail,
+                    status = status,
+                    emailDeliveryStatus = deliveryStatus,
+                    emailDeliveryNote = deliveryNote,
+                    oneTimeActivationCode = activationCode,
+                    message = summaryMsg
+                )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "adminTeam/$cleanUid")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    /**
+     * Dedicated Admin Login & Invitation Activation via server callable.
+     * Allows authorized admins to open an active admin session via Google Sign-In
+     * (and optional email-bound activation code) without requiring a public creator profile.
+     */
+    suspend fun activateDedicatedAdminLogin(activationCode: String = ""): Result<String> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in with your Google admin account first."))
+        return try {
+            user.getIdToken(true).await()
+            val res = functions.getHttpsCallable("activateAdminInvitation")
+                .call(hashMapOf("activationCode" to activationCode.trim().uppercase()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            val msg = data["message"]?.toString().orEmpty().ifBlank { "Dedicated admin session activated." }
+            Result.success(msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun revokeTeamMemberSessions(targetUid: String): Result<Unit> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            functions.getHttpsCallable("revokeAdminMemberSessions")
+                .call(hashMapOf("targetUid" to targetUid.trim()))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
@@ -388,105 +392,37 @@ class AdminRepository(
      */
     suspend fun acceptOwnInvitation(): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
-        val uid = user.uid
-        val nowMs = System.currentTimeMillis()
         return try {
-            runCatching { user.getIdToken(true).await() }
-            teamCol().document(uid).update(
-                mapOf(
-                    "status" to "ACTIVE",
-                    "active" to true,
-                    "acceptedAtEpochMs" to nowMs,
-                    "lastLoginEpochMs" to nowMs,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            PerformanceMonitor.recordFirestoreWrite()
+            user.getIdToken(true).await()
+            functions.getHttpsCallable("acceptAdminInvitation").call().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$uid")
             Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
 
-    suspend fun suspendTeamMember(memberId: String, email: String): Result<Unit> {
+    suspend fun suspendTeamMember(memberId: String, email: String): Result<Unit> =
+        mutateTeamMemberStatus(memberId = memberId, mode = "SUSPEND")
+
+    suspend fun revokeTeamMember(memberId: String, email: String): Result<Unit> =
+        mutateTeamMemberStatus(memberId = memberId, mode = "REVOKE")
+
+    suspend fun reactivateTeamMember(memberId: String, email: String): Result<Unit> =
+        mutateTeamMemberStatus(memberId = memberId, mode = "REACTIVATE")
+
+    private suspend fun mutateTeamMemberStatus(memberId: String, mode: String): Result<Unit> {
         val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         return try {
-            teamCol().document(memberId).update(
-                mapOf(
-                    "active" to false,
-                    "status" to "SUSPENDED",
-                    "revokedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            PerformanceMonitor.recordFirestoreWrite()
-            appendAuditLog(
-                action = "TEAM_MEMBER_SUSPENDED",
-                targetId = memberId,
-                summary = "Suspended admin access for $email"
-            )
+            runCatching { actor.getIdToken(true).await() }
+            functions.getHttpsCallable("revokeOrSuspendAdminMember")
+                .call(hashMapOf("targetUid" to memberId.trim(), "mode" to mode))
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
-            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
-        }
-    }
-
-    suspend fun revokeTeamMember(memberId: String, email: String): Result<Unit> {
-        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
-        val nowMs = System.currentTimeMillis()
-        return try {
-            teamCol().document(memberId).update(
-                mapOf(
-                    "active" to false,
-                    "status" to "REVOKED",
-                    "revokedAtEpochMs" to nowMs,
-                    "revokedByEmail" to AdminSecurityEngine.normalizeEmail(actor.email),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            PerformanceMonitor.recordFirestoreWrite()
-            appendAuditLog(
-                action = "TEAM_MEMBER_REVOKE",
-                targetId = memberId,
-                summary = "Revoked team access for $email"
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
-            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
-        }
-    }
-
-    suspend fun reactivateTeamMember(memberId: String, email: String): Result<Unit> {
-        return try {
-            teamCol().document(memberId).update(
-                mapOf(
-                    "active" to true,
-                    "status" to "ACTIVE",
-                    "revokedAtEpochMs" to 0L,
-                    "revokedByEmail" to "",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            PerformanceMonitor.recordFirestoreWrite()
-            appendAuditLog(
-                action = "TEAM_MEMBER_REACTIVATE",
-                targetId = memberId,
-                summary = "Restored active team access for $email"
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "adminTeam/$memberId")
             Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }
@@ -850,6 +786,7 @@ class AdminRepository(
                     reportedCount = reported,
                     suspended = doc.getBoolean("accountSuspended") ?: false,
                     suspensionReason = doc.getString("suspensionReason").orEmpty(),
+                    suspensionExpiresAtEpochMs = doc.getLong("suspensionExpiresAtEpochMs") ?: 0L,
                     activeProfileId = doc.getString("activeProfileId").orEmpty().ifBlank { "primary" },
                     accountDeletionStatus = doc.getString("accountDeletionStatus").orEmpty()
                 )
@@ -865,30 +802,209 @@ class AdminRepository(
         }
     }
 
-    suspend fun setUserSuspended(
-        targetUid: String,
-        suspended: Boolean,
-        reason: String
-    ): Result<Unit> {
+    /**
+     * Authoritative Backend System Statistics (Firestore `.count()` aggregations, never capped at 50).
+     */
+    suspend fun fetchSystemStatistics(window: AdminStatsTimeWindow): Result<AdminSystemStatistics> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
         return try {
-            db.collection("users").document(targetUid).update(
-                mapOf(
-                    "accountSuspended" to suspended,
-                    "suspensionReason" to if (suspended) reason.trim().take(200) else "",
-                    "updatedAt" to FieldValue.serverTimestamp()
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("getAdminSystemStatistics")
+                .call(hashMapOf("window" to window.id))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            fun num(key: String): Long = (data[key] as? Number)?.toLong() ?: 0L
+            Result.success(
+                AdminSystemStatistics(
+                    window = window,
+                    lastSyncedAtEpochMs = num("lastSyncedAtEpochMs").takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    totalRegisteredUsers = num("totalRegisteredUsers"),
+                    activeUsersInWindow = num("activeUsersInWindow"),
+                    newRegistrationsInWindow = num("newRegistrationsInWindow"),
+                    totalCreatorProfiles = num("totalCreatorProfiles"),
+                    suspendedUsersCount = num("suspendedUsersCount"),
+                    pendingDeletionsCount = num("pendingDeletionsCount"),
+                    freeUsersCount = num("freeUsersCount"),
+                    basicSubscribersCount = num("basicSubscribersCount"),
+                    proSubscribersCount = num("proSubscribersCount"),
+                    maxSubscribersCount = num("maxSubscribersCount"),
+                    activeSandboxCount = num("activeSandboxCount"),
+                    activeRedeemCodesCount = num("activeRedeemCodesCount"),
+                    activeAdminTeamCount = num("activeAdminTeamCount"),
+                    pendingInvitationsCount = num("pendingInvitationsCount"),
+                    suspendedAdminTeamCount = num("suspendedAdminTeamCount"),
+                    totalCommunitiesCount = num("totalCommunitiesCount"),
+                    openModerationReportsCount = num("openModerationReportsCount"),
+                    auditEventsInWindowCount = num("auditEventsInWindowCount"),
+                    notificationFailuresInWindowCount = num("notificationFailuresInWindowCount"),
+                    sourceLabel = data["sourceLabel"]?.toString().orEmpty().ifBlank { "Firestore Server Aggregation" }
                 )
-            ).await()
-            PerformanceMonitor.recordFirestoreWrite()
-            appendAuditLog(
-                action = if (suspended) "USER_SUSPEND" else "USER_RESTORE",
-                targetId = targetUid,
-                summary = if (suspended) "Suspended user ($reason)" else "Restored suspended user account."
             )
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    /**
+     * Authoritative User Suspension & Restoration via Cloud Function:
+     * Updates Firebase Auth `disabled`, revokes refresh tokens, sets custom claims,
+     * writes Firestore `users/{uid}` and `enforcementBans/{emailHash}`, and logs immutable audit entry.
+     */
+    suspend fun setUserSuspended(
+        targetUid: String,
+        suspended: Boolean,
+        reason: String,
+        durationHours: Long = 0L
+    ): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("adminSetUserSuspension")
+                .call(
+                    hashMapOf(
+                        "targetUid" to targetUid.trim(),
+                        "action" to if (suspended) "SUSPEND" else "RESTORE",
+                        "suspended" to suspended,
+                        "reason" to reason.trim().take(240),
+                        "durationHours" to durationHours.coerceAtLeast(0L)
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            val msg = data["message"]?.toString().orEmpty().ifBlank {
+                if (suspended) "User suspended and sessions revoked." else "User account restored."
+            }
+            Result.success(msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    // --- EMERGENCY FOUNDER RECOVERY SYSTEM (FAMEGRAM 7.1) ---
+
+    suspend fun getFounderSecurityStatus(): Result<FounderSecurityStatus> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("getFounderSecurityStatus").call().await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            fun num(key: String): Long = (data[key] as? Number)?.toLong() ?: 0L
+            Result.success(
+                FounderSecurityStatus(
+                    configured = data["configured"] as? Boolean ?: false,
+                    primaryFounderUid = data["primaryFounderUid"]?.toString().orEmpty(),
+                    primaryFounderEmail = data["primaryFounderEmail"]?.toString().orEmpty(),
+                    backupOwnerUid = data["backupOwnerUid"]?.toString().orEmpty(),
+                    backupOwnerEmail = data["backupOwnerEmail"]?.toString().orEmpty(),
+                    activeRecoveryCodesCount = num("activeRecoveryCodesCount").toInt(),
+                    usedRecoveryCodesCount = num("usedRecoveryCodesCount").toInt(),
+                    revokedRecoveryCodesCount = num("revokedRecoveryCodesCount").toInt(),
+                    lastCodeGeneratedAtEpochMs = num("lastCodeGeneratedAtEpochMs"),
+                    lastRecoveryUsedAtEpochMs = num("lastRecoveryUsedAtEpochMs"),
+                    isLockedOut = data["isLockedOut"] as? Boolean ?: false,
+                    lockedUntilEpochMs = num("lockedUntilEpochMs")
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun configureFounderBackupOwner(
+        backupOwnerEmail: String,
+        clearBackup: Boolean = false
+    ): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("configureFounderBackupOwner")
+                .call(
+                    hashMapOf(
+                        "backupOwnerEmail" to AdminSecurityEngine.normalizeEmail(backupOwnerEmail),
+                        "clearBackup" to clearBackup
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            Result.success(data["message"]?.toString().orEmpty().ifBlank { "Backup owner updated." })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun generateFounderRecoveryCodes(): Result<Pair<List<String>, String>> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("generateFounderRecoveryCodes").call().await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            val codes = (data["codes"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+            val warning = data["warning"]?.toString().orEmpty()
+                .ifBlank { "Save these one-time codes offline now. They will never be shown again." }
+            Result.success(codes to warning)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun revokeFounderRecoveryCodes(): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("revokeFounderRecoveryCodes").call().await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            Result.success(data["message"]?.toString().orEmpty().ifBlank { "Active recovery codes revoked." })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun executeFounderRecovery(recoveryCode: String): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in with Google first to execute emergency Founder recovery."))
+        return try {
+            actor.getIdToken(true).await()
+            val res = functions.getHttpsCallable("executeFounderRecovery")
+                .call(hashMapOf("recoveryCode" to recoveryCode.trim().uppercase()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            Result.success(data["message"]?.toString().orEmpty().ifBlank { "Founder access restored." })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
+        }
+    }
+
+    suspend fun revokeAllAdminSessions(): Result<String> {
+        val actor = auth.currentUser ?: return Result.failure(IllegalStateException("Your session has expired. Please sign in again."))
+        return try {
+            runCatching { actor.getIdToken(true).await() }
+            val res = functions.getHttpsCallable("revokeAllAdminSessions").call().await()
+            @Suppress("UNCHECKED_CAST")
+            val data = res.getData() as? Map<String, Any?> ?: emptyMap()
+            Result.success(data["message"]?.toString().orEmpty().ifBlank { "Other admin sessions revoked." })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(IllegalStateException(UserFacingErrorMapper.messageFor(e, "admin")))
         }
     }

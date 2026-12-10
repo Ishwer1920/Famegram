@@ -150,6 +150,7 @@ import com.example.ui.theme.ChatSentCoral
 import com.example.ui.theme.GlassVariant
 import com.example.ui.theme.LiquidGlassPill
 import com.example.ui.theme.LiquidGlassSurface
+import com.example.ui.navigation.DmInboxPreservedState
 import com.example.viewmodel.AiChatUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -181,12 +182,23 @@ fun DirectMessagesInboxScreen(
     onAcceptCollab: (CollaborationInvite) -> Unit = {},
     onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
     onNegotiateSponsorship: (BrandSponsorship) -> Unit = {},
-    embeddedInFeed: Boolean = false
+    embeddedInFeed: Boolean = false,
+    preservedState: DmInboxPreservedState = DmInboxPreservedState(),
+    onPreservedStateChanged: (DmInboxPreservedState) -> Unit = {}
 ) {
-    var roleFilter by remember { mutableStateOf("All") }
-    var searchQuery by remember { mutableStateOf("") }
+    var roleFilter by remember { mutableStateOf(preservedState.roleFilter) }
+    var searchQuery by remember { mutableStateOf(preservedState.searchQuery) }
     var showNewMessageSheet by remember { mutableStateOf(false) }
     var showCreateGroupSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(roleFilter, searchQuery) {
+        onPreservedStateChanged(
+            preservedState.copy(
+                roleFilter = roleFilter,
+                searchQuery = searchQuery
+            )
+        )
+    }
 
     val filters = listOf(
         "All", "Groups", "Admin AI", "Pinned", "Requests", "VIP & Celebs", "Influencers",

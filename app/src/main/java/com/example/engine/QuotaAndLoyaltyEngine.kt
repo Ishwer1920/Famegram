@@ -484,27 +484,17 @@ object QuotaAndLoyaltyEngine {
     }
 
     /**
-     * Unified access code validation (Phase 5).
-     * Never trusts public hardcoded production codes in release builds:
-     * release builds return [AccessCodeValidationResult.RequiresBackendValidation]
-     * to be handled by the `redeemAccessCode` Cloud Function.
+     * Unified access code validation (FameGram 7.1).
+     * Hardcoded client-side production/dev access codes have been removed.
+     * Every syntactically valid code returns [AccessCodeValidationResult.RequiresBackendValidation]
+     * so it is verified atomically by the server-managed `redeemAccessCode` Cloud Function.
      */
-    fun validateAccessCode(rawCode: String, isDebugBuild: Boolean): AccessCodeValidationResult {
-        val clean = rawCode.trim()
-        if (clean.isEmpty()) {
-            return AccessCodeValidationResult.Invalid("Please enter an access code.")
+    fun validateAccessCode(rawCode: String, @Suppress("UNUSED_PARAMETER") isDebugBuild: Boolean): AccessCodeValidationResult {
+        val formatError = RedeemCodeEngine.validateFormat(rawCode)
+        if (formatError != null) {
+            return AccessCodeValidationResult.Invalid(formatError)
         }
-        if (!isDebugBuild) {
-            return AccessCodeValidationResult.RequiresBackendValidation
-        }
-        return when (clean.lowercase()) {
-            "basic30", "dev_basic" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.BASIC_ONE_MONTH)
-            "pro30", "dev_pro" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.PRO_ONE_MONTH)
-            "max30", "dev_max", "1234" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.MAX_ONE_MONTH)
-            "sandbox30", "dev_sandbox" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_MONTH)
-            "12345" -> AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_YEAR)
-            else -> AccessCodeValidationResult.Invalid("Invalid development access code.")
-        }
+        return AccessCodeValidationResult.RequiresBackendValidation
     }
 
     fun validatePremiumAccessCode(rawCode: String, isDebugBuild: Boolean): PremiumAccessCodeResult {

@@ -335,6 +335,7 @@ private fun AppRoot(
     var showBrandIntro by remember { mutableStateOf(true) }
     var restartNonce by remember { mutableStateOf(0) }
     var skipAutoSignIn by remember { mutableStateOf(false) }
+    var openAdminOnLaunch by remember { mutableStateOf(false) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     SideEffect {
@@ -388,6 +389,11 @@ private fun AppRoot(
                     },
                     onContinueAsGuest = {
                         guestManager.startOrResumeGuestSession()
+                    },
+                    onAdminAuthSuccess = {
+                        skipAutoSignIn = false
+                        openAdminOnLaunch = true
+                        currentUser = Firebase.auth.currentUser
                     }
                 )
             }
@@ -415,11 +421,15 @@ private fun AppRoot(
                         onDeepLinkConsumed = onDeepLinkConsumed,
                         pendingGuestSession = pendingGuestMigration,
                         onClearGuestSession = { guestManager.clearGuestSession() },
+                        initialDedicatedAdminMode = openAdminOnLaunch,
+                        onConsumeDedicatedAdminMode = { openAdminOnLaunch = false },
                         onSignedOutOrSwitchedAccount = {
+                            openAdminOnLaunch = false
                             skipAutoSignIn = true
                             currentUser = null
                         },
                         onRestartGameAfterSurrender = {
+                            openAdminOnLaunch = false
                             guestManager.clearGuestSession()
                             skipAutoSignIn = true
                             currentUser = null
@@ -447,6 +457,8 @@ private fun AuthenticatedFameGramApp(
     onDeepLinkConsumed: () -> Unit,
     pendingGuestSession: GuestSessionData? = null,
     onClearGuestSession: () -> Unit = {},
+    initialDedicatedAdminMode: Boolean = false,
+    onConsumeDedicatedAdminMode: () -> Unit = {},
     onSignedOutOrSwitchedAccount: () -> Unit = {},
     onRestartGameAfterSurrender: () -> Unit = {}
 ) {
@@ -454,6 +466,7 @@ private fun AuthenticatedFameGramApp(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    var dedicatedAdminMode by remember(initialDedicatedAdminMode) { mutableStateOf(initialDedicatedAdminMode) }
 
     val viewModel: GameViewModel = viewModel(
         key = currentUserId,
@@ -913,6 +926,35 @@ private fun AuthenticatedFameGramApp(
                                 ) {
                                     Text("Sign Out / Switch Account")
                                 }
+                            }
+                        }
+                    } else if (dedicatedAdminMode) {
+                        Scaffold(
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            snackbarHost = { SnackbarHost(snackbarHostState) }
+                        ) { innerPadding ->
+                            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                                AdminDashboardDestinationHost(
+                                    adminVm = adminVm,
+                                    snackbarHostState = snackbarHostState,
+                                    awaitSessionHydration = true,
+                                    onBack = {
+                                        onConsumeDedicatedAdminMode()
+                                        if (profile.onboardingCompleted) {
+                                            dedicatedAdminMode = false
+                                        } else {
+                                            adminVm.lockAdminSession {
+                                                signOutWithCleanup(
+                                                    credentialManager = credentialManager,
+                                                    scope = scope,
+                                                    onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
+                                                ) {
+                                                    onSignedOutOrSwitchedAccount()
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     } else if (!profile.onboardingCompleted) {
@@ -2592,6 +2634,7 @@ private fun AuthenticatedFameGramApp(
 private fun AdminDashboardDestinationHost(
     adminVm: AdminViewModel,
     snackbarHostState: SnackbarHostState,
+    awaitSessionHydration: Boolean = false,
     onBack: () -> Unit
 ) {
     val isAdminSessionActive by adminVm.isAdminSessionActive.collectAsStateWithLifecycle()
@@ -2606,8 +2649,28 @@ private fun AdminDashboardDestinationHost(
     val adminRegisteredUsers by adminVm.registeredUserResults.collectAsStateWithLifecycle()
     val isSearchingAdminUsers by adminVm.isSearchingRegisteredUsers.collectAsStateWithLifecycle()
     val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
+    val adminSystemStats by adminVm.systemStats.collectAsStateWithLifecycle()
+    val selectedStatsWindow by adminVm.selectedStatsWindow.collectAsStateWithLifecycle()
+    val isLoadingStats by adminVm.isLoadingStats.collectAsStateWithLifecycle()
+    val statsError by adminVm.statsError.collectAsStateWithLifecycle()
+    val lastTeamInviteOutcome by adminVm.lastTeamInviteOutcome.collectAsStateWithLifecycle()
+    val founderSecurityStatus by adminVm.founderSecurityStatus.collectAsStateWithLifecycle()
+    val issuedRecoveryCodes by adminVm.issuedRecoveryCodes.collectAsStateWithLifecycle()
+    val recoveryCodesWarning by adminVm.recoveryCodesWarning.collectAsStateWithLifecycle()
 
-    if (!isAdminSessionActive) {
+    var hydrationGraceDone by remember(awaitSessionHydration) { mutableStateOf(!awaitSessionHydration) }
+    LaunchedEffect(awaitSessionHydration, isAdminSessionActive) {
+        if (awaitSessionHydration && !isAdminSessionActive) {
+            kotlinx.coroutines.delay(2_500L)
+            hydrationGraceDone = true
+        }
+    }
+
+    if (!isAdminSessionActive && !hydrationGraceDone) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+    } else if (!isAdminSessionActive) {
         LaunchedEffect(Unit) {
             snackbarHostState.showSnackbar("Admin session expired. Re-verify in Settings → Admin Access.")
             onBack()
@@ -2625,12 +2688,23 @@ private fun AdminDashboardDestinationHost(
             registeredUserResults = adminRegisteredUsers,
             isSearchingRegisteredUsers = isSearchingAdminUsers,
             isBusy = isAdminBusy,
+            systemStats = adminSystemStats,
+            selectedStatsWindow = selectedStatsWindow,
+            isLoadingStats = isLoadingStats,
+            statsError = statsError,
+            lastTeamInviteOutcome = lastTeamInviteOutcome,
+            founderSecurityStatus = founderSecurityStatus,
+            issuedRecoveryCodes = issuedRecoveryCodes,
+            recoveryCodesWarning = recoveryCodesWarning,
             onBack = onBack,
             onLockSession = { adminVm.lockAdminSession { onBack() } },
             onRefreshUsers = {
                 adminVm.refreshUsers()
+                adminVm.refreshSystemStatistics()
                 adminVm.refreshMyDeviceTokens()
             },
+            onSelectStatsWindow = { window -> adminVm.refreshSystemStatistics(window) },
+            onClearTeamInviteOutcome = { adminVm.clearTeamInviteOutcome() },
             onSearchRegisteredUsers = { adminVm.searchRegisteredUsers(it) },
             onClearRegisteredUserSearch = { adminVm.clearRegisteredUserSearch() },
             onUpdateFeatureFlag = { feat, state, msg, rollout ->
@@ -2644,7 +2718,7 @@ private fun AdminDashboardDestinationHost(
             onUpdateEconomyConfig = { s, m, l, daily, firstPost, profBonus, globalPush ->
                 adminVm.updateEconomyAndPricing(s, m, l, daily, firstPost, profBonus, globalPush)
             },
-            onInviteTeamMember = { targetUid, email, name, username, preset, customRole, perms, sendPwd ->
+            onInviteTeamMember = { targetUid, email, name, username, preset, customRole, perms, sendPwd, existingRole ->
                 adminVm.inviteOrUpdateTeamMember(
                     targetUid = targetUid,
                     email = email,
@@ -2653,19 +2727,29 @@ private fun AdminDashboardDestinationHost(
                     rolePreset = preset,
                     customRoleName = customRole,
                     permissions = perms,
-                    sendPasswordSetupEmail = sendPwd
+                    sendPasswordSetupEmail = sendPwd,
+                    existingTargetRole = existingRole
                 )
             },
             onSuspendTeamMember = { memberId, email -> adminVm.suspendTeamMember(memberId, email) },
             onRevokeTeamMember = { memberId, email -> adminVm.revokeTeamMember(memberId, email) },
             onReactivateTeamMember = { memberId, email -> adminVm.reactivateTeamMember(memberId, email) },
+            onRevokeTeamMemberSessions = { memberId, email -> adminVm.revokeTeamMemberSessions(memberId, email) },
             onSendAnnouncement = { title, body, cat, prio, aud, targetVal, link, expHrs ->
                 adminVm.sendAdminAnnouncement(title, body, cat, prio, aud, targetVal, link, expHrs)
             },
-            onToggleSuspendUser = { uid, suspend, reason -> adminVm.toggleUserSuspension(uid, suspend, reason) },
+            onToggleSuspendUser = { uid, suspend, reason, durationHours ->
+                adminVm.toggleUserSuspension(uid, suspend, reason, durationHours)
+            },
             onOverrideSubscription = { uid, tier, sandbox, reason ->
                 adminVm.overrideUserSubscription(uid, tier, sandbox, reason)
-            }
+            },
+            onLoadFounderSecurityStatus = { adminVm.loadFounderSecurityStatus() },
+            onConfigureBackupOwner = { email, clear -> adminVm.configureFounderBackupOwner(email, clear) },
+            onGenerateFounderRecoveryCodes = { adminVm.generateFounderRecoveryCodes() },
+            onClearIssuedRecoveryCodes = { adminVm.clearDisplayedRecoveryCodes() },
+            onRevokeFounderRecoveryCodes = { adminVm.revokeFounderRecoveryCodes() },
+            onRevokeAllOtherAdminSessions = { adminVm.revokeAllOtherAdminSessions() }
         )
     }
 }

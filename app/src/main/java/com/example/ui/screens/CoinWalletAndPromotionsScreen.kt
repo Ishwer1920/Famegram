@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
+import com.example.engine.EntitlementResolver
 import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.WalletSummary
 import com.example.model.CoinTransaction
@@ -227,13 +228,28 @@ fun CoinWalletAndPromotionsScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                AnimatedCompactCounterText(
-                                    targetValue = walletSummary.currentBalance,
-                                    suffix = " Coins",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
+                                val isSandboxActive = com.example.engine.EntitlementResolver.hasActiveSandbox(profile)
+                                if (isSandboxActive) {
+                                    Text(
+                                        text = "Unlimited Coins (Sandbox)",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = FameGold
+                                    )
+                                    Text(
+                                        text = "Preserved finite balance: ${formatCompactCount(walletSummary.currentBalance)} Coins (auto-restores if Sandbox expires)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.80f)
+                                    )
+                                } else {
+                                    AnimatedCompactCounterText(
+                                        targetValue = walletSummary.currentBalance,
+                                        suffix = " Coins",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
                                 Text(
                                     "Use Creator Coins to promote your own posts & reels for organic discovery exposure.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1085,15 +1101,17 @@ fun PromoteContentBottomSheet(
     }
 
     val selectedCost = priceFor(selectedPlan)
-    val preview = remember(post.id, selectedPlan, profile.followerCount, selectedCost) {
+    val hasActiveSandbox = remember(profile) { EntitlementResolver.hasActiveSandbox(profile) }
+    val preview = remember(post.id, selectedPlan, profile.followerCount, selectedCost, hasActiveSandbox) {
         PromotionAndWalletEngine.buildPreview(
             post = post,
             plan = selectedPlan,
             followerCount = profile.followerCount,
-            customCost = selectedCost
+            customCost = selectedCost,
+            hasActiveSandbox = hasActiveSandbox
         )
     }
-    val hasEnoughCoins = profile.coins >= selectedCost
+    val hasEnoughCoins = EntitlementResolver.canAffordVirtualSpend(profile, selectedCost)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1119,7 +1137,11 @@ fun PromoteContentBottomSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Balance: ${formatCompactCount(profile.coins)} Creator Coins",
+                        if (hasActiveSandbox) {
+                            "Unlimited Coins (Sandbox) • Saved wallet: ${formatCompactCount(profile.coins)}"
+                        } else {
+                            "Balance: ${formatCompactCount(profile.coins)} Creator Coins"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (hasEnoughCoins) FameEmerald else FameRose
                     )

@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.engine.AdminSecurityEngine
 import com.example.model.AdminAuditLogEntry
 import com.example.model.AdminPermission
 import com.example.model.AdminPermissionCategory
@@ -59,6 +60,7 @@ import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
 import com.example.model.AdminTeamMember
 import com.example.model.RegisteredUserLookup
+import com.example.model.TeamInviteOutcome
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
@@ -74,6 +76,8 @@ fun AdminTeamManagementSection(
     auditLogs: List<AdminAuditLogEntry>,
     registeredUsers: List<RegisteredUserLookup>,
     isSearchingUsers: Boolean,
+    lastTeamInviteOutcome: TeamInviteOutcome? = null,
+    onClearTeamInviteOutcome: () -> Unit = {},
     onSearchRegisteredUsers: (String) -> Unit,
     onClearRegisteredSearch: () -> Unit,
     onInviteOrUpdateTeamMember: (
@@ -84,18 +88,23 @@ fun AdminTeamManagementSection(
         rolePreset: AdminRolePreset,
         customRoleName: String,
         permissions: List<String>,
-        sendPasswordSetupEmail: Boolean
+        sendPasswordSetupEmail: Boolean,
+        existingTargetRole: AdminRolePreset?
     ) -> Unit,
     onSuspendTeamMember: (memberId: String, email: String) -> Unit,
     onRevokeTeamMember: (memberId: String, email: String) -> Unit,
-    onReactivateTeamMember: (memberId: String, email: String) -> Unit
+    onReactivateTeamMember: (memberId: String, email: String) -> Unit,
+    onRevokeTeamMemberSessions: (memberId: String, email: String) -> Unit = { _, _ -> }
 ) {
     val canInvite = session?.hasPermission(AdminPermission.TEAM_INVITE) == true
-    val canEdit = session?.hasPermission(AdminPermission.TEAM_ASSIGN_PERMS) == true
+    val canEdit = session?.hasPermission(AdminPermission.TEAM_EDIT_ROLES) == true ||
+        session?.hasPermission(AdminPermission.TEAM_ASSIGN_PERMS) == true
     val canRevoke = session?.hasPermission(AdminPermission.TEAM_REVOKE) == true
     val isFounder = session?.isFounderCeo == true
 
     var searchQuery by remember { mutableStateOf("") }
+    var directInviteEmail by remember { mutableStateOf("") }
+    var directInviteName by remember { mutableStateOf("") }
     var selectedUser by remember { mutableStateOf<RegisteredUserLookup?>(null) }
     var selectedRole by remember { mutableStateOf(AdminRolePreset.MODERATOR) }
     var customRoleName by remember { mutableStateOf("") }
@@ -103,14 +112,15 @@ fun AdminTeamManagementSection(
     var sendPasswordSetupEmail by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<AdminTeamMember?>(null) }
 
-    val availableRoles = remember(isFounder) {
-        if (isFounder) AdminRolePreset.entries
-        else AdminRolePreset.entries.filter { it != AdminRolePreset.CEO }
+    val availableRoles = remember(session, isFounder) {
+        AdminRolePreset.entries.filter { preset ->
+            AdminSecurityEngine.canAssignOrModifyRole(session, preset, existingTargetRole = null)
+        }
     }
 
     val teamAuditLogs = remember(auditLogs) {
         auditLogs.filter {
-            it.action.startsWith("TEAM_") || it.action.startsWith("ADMIN_SESSION")
+            it.action.startsWith("TEAM_") || it.action.startsWith("ADMIN_SESSION") || it.action.startsWith("ADMIN_DEDICATED")
         }.take(12)
     }
 
@@ -187,7 +197,7 @@ fun AdminTeamManagementSection(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                label = { Text("Search by Gmail, @username, or name") },
+                                label = { Text("Search registered user by Gmail or @username") },
                                 singleLine = true,
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                 modifier = Modifier
@@ -199,6 +209,43 @@ fun AdminTeamManagementSection(
                                 modifier = Modifier.testTag("admin_team_search_btn")
                             ) {
                                 Text("Find")
+                            }
+                        }
+
+                        if (selectedUser == null) {
+                            OutlinedTextField(
+                                value = directInviteEmail,
+                                onValueChange = { directInviteEmail = it },
+                                label = { Text("Or invite by Google email (no creator profile needed)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_team_direct_email_input")
+                            )
+                            if (directInviteEmail.trim().contains("@")) {
+                                OutlinedTextField(
+                                    value = directInviteName,
+                                    onValueChange = { directInviteName = it },
+                                    label = { Text("Teammate name (optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        val clean = directInviteEmail.trim().lowercase()
+                                        selectedUser = RegisteredUserLookup(
+                                            uid = "",
+                                            email = clean,
+                                            displayName = directInviteName.trim().ifBlank { clean.substringBefore("@") },
+                                            username = ""
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_team_use_direct_email_btn")
+                                ) {
+                                    Text("Use $directInviteEmail for Dedicated Admin Invite")
+                                }
                             }
                         }
 
@@ -337,22 +384,30 @@ fun AdminTeamManagementSection(
                             }
 
                             HorizontalDivider()
-                            Text(
-                                text = "Granular Permissions (${selectedPermissions.size} selected)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            PermissionMatrixSelector(
-                                selectedPermissions = selectedPermissions,
-                                enabled = selectedRole != AdminRolePreset.CEO,
-                                onTogglePermission = { key ->
-                                    selectedPermissions = if (key in selectedPermissions) {
-                                        selectedPermissions - key
-                                    } else {
-                                        selectedPermissions + key
+                            if (canEdit) {
+                                Text(
+                                    text = "Granular Permissions (${selectedPermissions.size} selected)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                PermissionMatrixSelector(
+                                    selectedPermissions = selectedPermissions,
+                                    enabled = selectedRole != AdminRolePreset.CEO,
+                                    onTogglePermission = { key ->
+                                        selectedPermissions = if (key in selectedPermissions) {
+                                            selectedPermissions - key
+                                        } else {
+                                            selectedPermissions + key
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            } else {
+                                Text(
+                                    text = "Preset permissions (${selectedRole.defaultPermissions.size}) will be assigned. Custom permission editing requires TEAM_EDIT_ROLES.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -360,9 +415,9 @@ fun AdminTeamManagementSection(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Send Password-Setup Email", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text("Include Password-Setup Link (if configured)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     Text(
-                                        "Optional Firebase Auth link if they also use email sign-in. Google Sign-In works immediately.",
+                                        "Teammates sign in via Team / Admin Login with Google + one-time activation code.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -375,18 +430,26 @@ fun AdminTeamManagementSection(
 
                             Button(
                                 onClick = {
+                                    val permsToSend = if (canEdit) {
+                                        selectedPermissions.toList()
+                                    } else {
+                                        selectedRole.defaultPermissions.toList()
+                                    }
                                     onInviteOrUpdateTeamMember(
                                         chosen.uid,
                                         chosen.email,
                                         chosen.displayName,
                                         chosen.username,
                                         selectedRole,
-                                        customRoleName.trim(),
-                                        selectedPermissions.toList(),
-                                        sendPasswordSetupEmail
+                                        if (canEdit) customRoleName.trim() else "",
+                                        permsToSend,
+                                        sendPasswordSetupEmail,
+                                        null
                                     )
                                     selectedUser = null
                                     searchQuery = ""
+                                    directInviteEmail = ""
+                                    directInviteName = ""
                                     customRoleName = ""
                                     sendPasswordSetupEmail = false
                                 },
@@ -498,7 +561,22 @@ fun AdminTeamManagementSection(
                             )
                         }
 
-                        if (!isProtectedCeo && (canEdit || canRevoke)) {
+                        if (member.emailDeliveryStatus.isNotBlank()) {
+                            Text(
+                                text = "Invite email status: ${member.emailDeliveryStatus}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (member.emailDeliveryStatus == "SENT") BrandEmerald else BrandAmber
+                            )
+                        }
+
+                        val memberRole = AdminRolePreset.fromId(member.rolePreset.ifBlank { member.roleId })
+                        val canModifyThisMember = AdminSecurityEngine.canSuspendOrRevokeTarget(
+                            actorSession = session,
+                            targetEmail = member.email,
+                            targetRole = memberRole
+                        )
+
+                        if (!isProtectedCeo && canModifyThisMember && (canEdit || canRevoke)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -540,6 +618,14 @@ fun AdminTeamManagementSection(
                                             Text("Reactivate")
                                         }
                                     }
+                                }
+                            }
+                            if (canRevoke && member.active) {
+                                TextButton(
+                                    onClick = { onRevokeTeamMemberSessions(member.uid.ifBlank { member.id }, member.email) },
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text("Revoke Active Sessions", color = BrandAmber, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -651,7 +737,8 @@ fun AdminTeamManagementSection(
                             editPreset,
                             editCustomName.trim(),
                             editPermissions.toList(),
-                            false
+                            false,
+                            AdminRolePreset.fromId(member.rolePreset.ifBlank { member.roleId })
                         )
                         editingMember = null
                     }
@@ -663,6 +750,63 @@ fun AdminTeamManagementSection(
                 TextButton(onClick = { editingMember = null }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    // Honest invitation outcome & one-time activation code modal
+    lastTeamInviteOutcome?.let { outcome ->
+        AlertDialog(
+            onDismissRequest = onClearTeamInviteOutcome,
+            title = { Text("Team Invitation Saved", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(outcome.message, style = MaterialTheme.typography.bodySmall)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (outcome.emailDeliveryStatus == "SENT") {
+                            BrandEmerald.copy(alpha = 0.14f)
+                        } else {
+                            BrandAmber.copy(alpha = 0.14f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Email Delivery: ${outcome.emailDeliveryStatus}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (outcome.emailDeliveryNote.isNotBlank()) {
+                                Text(outcome.emailDeliveryNote, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (outcome.oneTimeActivationCode.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("One-Time Email-Bound Activation Code (72h):", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = outcome.oneTimeActivationCode,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Share securely with ${outcome.email}. They can activate access from Sign-In → Team / Admin Login.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onClearTeamInviteOutcome) { Text("Done") }
             }
         )
     }

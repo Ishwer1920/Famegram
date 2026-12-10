@@ -205,7 +205,7 @@ object LiveStudio40Engine {
                 isSimulated = true,
                 requiresExplicitConsent = false,
                 inviteStatus = status,
-                followerCount = p.followers
+                followerCount = p.simulatedFollowers
             )
         }
         val combined = realMapped + simMapped

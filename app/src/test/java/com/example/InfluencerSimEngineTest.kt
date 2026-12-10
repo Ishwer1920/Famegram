@@ -64,12 +64,12 @@ class InfluencerSimEngineTest {
     }
 
     @Test
-    fun `sandbox secret code removes raw client bypass and validates scoped debug codes only`() {
+    fun `sandbox secret code removes raw client bypass and always requires server validation`() {
         assertFalse(FollowerSimulationEngine.validateSandboxCode("12345"))
         assertFalse(FollowerSimulationEngine.validateSandboxCode("cheat"))
         assertFalse(FollowerSimulationEngine.validateSandboxCode(""))
         assertEquals(
-            AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_MONTH),
+            AccessCodeValidationResult.RequiresBackendValidation,
             QuotaAndLoyaltyEngine.validateAccessCode("  sandbox30 ", isDebugBuild = true)
         )
         assertEquals(

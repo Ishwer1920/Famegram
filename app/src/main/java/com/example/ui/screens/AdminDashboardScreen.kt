@@ -68,16 +68,20 @@ import com.example.model.AdminAuditLogEntry
 import com.example.model.AdminPermission
 import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
+import com.example.model.AdminStatsTimeWindow
+import com.example.model.AdminSystemStatistics
 import com.example.model.AdminTeamMember
 import com.example.model.AdminUserSummary
 import com.example.model.AnnouncementAudienceTarget
 import com.example.model.AppFeatureKey
 import com.example.model.FcmDeviceTokenRecord
 import com.example.model.FeatureAvailabilityState
+import com.example.model.FounderSecurityStatus
 import com.example.model.GlobalAdminConfig
 import com.example.model.NotificationDeliveryDiagnostic
 import com.example.model.NotificationPriorityLevel
 import com.example.model.RegisteredUserLookup
+import com.example.model.TeamInviteOutcome
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
@@ -93,7 +97,8 @@ private enum class AdminModuleTab(val label: String) {
     CONTENT("Content"),
     AI_CONTROLS("AI & Economy"),
     SUBSCRIPTIONS("Subscriptions"),
-    SYSTEM_HEALTH("System Health")
+    SYSTEM_HEALTH("System Health"),
+    FOUNDER_SECURITY("Founder Security")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -110,9 +115,19 @@ fun AdminDashboardScreen(
     registeredUserResults: List<RegisteredUserLookup> = emptyList(),
     isSearchingRegisteredUsers: Boolean = false,
     isBusy: Boolean,
+    systemStats: AdminSystemStatistics? = null,
+    selectedStatsWindow: AdminStatsTimeWindow = AdminStatsTimeWindow.ALL_TIME,
+    isLoadingStats: Boolean = false,
+    statsError: String? = null,
+    lastTeamInviteOutcome: TeamInviteOutcome? = null,
+    founderSecurityStatus: FounderSecurityStatus? = null,
+    issuedRecoveryCodes: List<String> = emptyList(),
+    recoveryCodesWarning: String = "",
     onBack: () -> Unit,
     onLockSession: () -> Unit,
     onRefreshUsers: () -> Unit,
+    onSelectStatsWindow: (AdminStatsTimeWindow) -> Unit = {},
+    onClearTeamInviteOutcome: () -> Unit = {},
     onSearchRegisteredUsers: (String) -> Unit = {},
     onClearRegisteredUserSearch: () -> Unit = {},
     onUpdateFeatureFlag: (AppFeatureKey, FeatureAvailabilityState, String, Int) -> Unit,
@@ -120,18 +135,27 @@ fun AdminDashboardScreen(
     onMoveSettingsOrder: (Int, Int) -> Unit = { _, _ -> },
     onUpdateSystemConfig: (Long, Double, Boolean, String) -> Unit,
     onUpdateEconomyConfig: (Long, Long, Long, Long, Long, Long, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
-    onInviteTeamMember: (String, String, String, String, AdminRolePreset, String, List<String>, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onInviteTeamMember: (String, String, String, String, AdminRolePreset, String, List<String>, Boolean, AdminRolePreset?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onSuspendTeamMember: (String, String) -> Unit = { _, _ -> },
     onRevokeTeamMember: (String, String) -> Unit = { _, _ -> },
     onReactivateTeamMember: (String, String) -> Unit = { _, _ -> },
+    onRevokeTeamMemberSessions: (String, String) -> Unit = { _, _ -> },
     onSendAnnouncement: (String, String, String, NotificationPriorityLevel, AnnouncementAudienceTarget, String, String, Long) -> Unit = { _, _, _, _, _, _, _, _ -> },
-    onToggleSuspendUser: (String, Boolean, String) -> Unit,
-    onOverrideSubscription: (String, String, Boolean, String) -> Unit
+    onToggleSuspendUser: (String, Boolean, String, Long) -> Unit,
+    onOverrideSubscription: (String, String, Boolean, String) -> Unit,
+    onLoadFounderSecurityStatus: () -> Unit = {},
+    onConfigureBackupOwner: (String, Boolean) -> Unit = { _, _ -> },
+    onGenerateFounderRecoveryCodes: () -> Unit = {},
+    onClearIssuedRecoveryCodes: () -> Unit = {},
+    onRevokeFounderRecoveryCodes: () -> Unit = {},
+    onRevokeAllOtherAdminSessions: () -> Unit = {}
 ) {
     val visibleTabs = remember(session) {
         buildList {
             if (session == null) return@buildList
-            if (session.hasPermission(AdminPermission.DASHBOARD_VIEW)) add(AdminModuleTab.DASHBOARD)
+            if (session.hasPermission(AdminPermission.DASHBOARD_VIEW) || session.hasPermission(AdminPermission.ANALYTICS_VIEW)) {
+                add(AdminModuleTab.DASHBOARD)
+            }
             if (session.hasPermission(AdminPermission.USERS_VIEW)) add(AdminModuleTab.USERS)
             if (session.hasPermission(AdminPermission.TEAM_VIEW)) add(AdminModuleTab.TEAM)
             if (session.hasPermission(AdminPermission.CONTENT_VIEW) || session.hasPermission(AdminPermission.SYSTEM_SETTINGS)) {
@@ -144,6 +168,9 @@ fun AdminDashboardScreen(
             if (session.hasPermission(AdminPermission.SYSTEM_HEALTH) || session.hasPermission(AdminPermission.AUDIT_LOGS)) {
                 add(AdminModuleTab.SYSTEM_HEALTH)
             }
+            if (session.isFounderCeo) {
+                add(AdminModuleTab.FOUNDER_SECURITY)
+            }
             if (isEmpty()) add(AdminModuleTab.DASHBOARD)
         }
     }
@@ -154,9 +181,11 @@ fun AdminDashboardScreen(
     var userSearchQuery by remember { mutableStateOf("") }
     var editingFeature by remember { mutableStateOf<AppFeatureKey?>(null) }
     var overrideUser by remember { mutableStateOf<AdminUserSummary?>(null) }
+    var suspendTargetUser by remember { mutableStateOf<AdminUserSummary?>(null) }
 
     LaunchedEffect(Unit) {
         onRefreshUsers()
+        onSelectStatsWindow(selectedStatsWindow)
     }
 
     val sessionExpiryText = remember(session?.expiresAtEpochMs) {
@@ -226,8 +255,11 @@ fun AdminDashboardScreen(
             AdminModuleTab.DASHBOARD -> AdminOverviewTab(
                 config = config,
                 session = session,
-                users = users,
-                teamCount = teamMembers.count { it.active }
+                stats = systemStats,
+                selectedWindow = selectedStatsWindow,
+                isLoadingStats = isLoadingStats,
+                statsError = statsError,
+                onSelectWindow = onSelectStatsWindow
             )
 
             AdminModuleTab.USERS -> AdminUsersTab(
@@ -235,7 +267,7 @@ fun AdminDashboardScreen(
                 users = users,
                 searchQuery = userSearchQuery,
                 onSearchChange = { userSearchQuery = it },
-                onToggleSuspend = onToggleSuspendUser,
+                onRequestSuspendOrRestore = { suspendTargetUser = it },
                 onOpenSubscriptionOverride = { overrideUser = it }
             )
 
@@ -245,12 +277,15 @@ fun AdminDashboardScreen(
                 auditLogs = auditLogs,
                 registeredUsers = registeredUserResults,
                 isSearchingUsers = isSearchingRegisteredUsers,
+                lastTeamInviteOutcome = lastTeamInviteOutcome,
+                onClearTeamInviteOutcome = onClearTeamInviteOutcome,
                 onSearchRegisteredUsers = onSearchRegisteredUsers,
                 onClearRegisteredSearch = onClearRegisteredUserSearch,
                 onInviteOrUpdateTeamMember = onInviteTeamMember,
                 onSuspendTeamMember = onSuspendTeamMember,
                 onRevokeTeamMember = onRevokeTeamMember,
-                onReactivateTeamMember = onReactivateTeamMember
+                onReactivateTeamMember = onReactivateTeamMember,
+                onRevokeTeamMemberSessions = onRevokeTeamMemberSessions
             )
 
             AdminModuleTab.CONTENT -> AdminContentAndAnnouncementsTab(
@@ -278,6 +313,20 @@ fun AdminDashboardScreen(
                 auditLogs = auditLogs,
                 diagnostics = notificationDiagnostics,
                 activeTokens = activeUserTokens
+            )
+
+            AdminModuleTab.FOUNDER_SECURITY -> FounderSecurityCenterSection(
+                session = session,
+                status = founderSecurityStatus,
+                issuedRecoveryCodes = issuedRecoveryCodes,
+                recoveryCodesWarning = recoveryCodesWarning,
+                auditLogs = auditLogs,
+                onRefreshStatus = onLoadFounderSecurityStatus,
+                onConfigureBackupOwner = onConfigureBackupOwner,
+                onGenerateRecoveryCodes = onGenerateFounderRecoveryCodes,
+                onClearDisplayedRecoveryCodes = onClearIssuedRecoveryCodes,
+                onRevokeRecoveryCodes = onRevokeFounderRecoveryCodes,
+                onRevokeAllOtherAdminSessions = onRevokeAllOtherAdminSessions
             )
         }
     }
@@ -376,19 +425,107 @@ fun AdminDashboardScreen(
             }
         )
     }
+    // Authoritative User Suspension / Restoration Dialog
+    suspendTargetUser?.let { target ->
+        val isRestoring = target.suspended
+        var reason by remember(target.uid) { mutableStateOf("") }
+        var durationHours by remember(target.uid) { mutableStateOf(0L) } // 0 = permanent
+        val durationOptions = remember {
+            listOf(
+                24L to "24 Hours",
+                72L to "72 Hours",
+                168L to "7 Days",
+                720L to "30 Days",
+                0L to "Permanent"
+            )
+        }
+
+        AlertDialog(
+            onDismissRequest = { suspendTargetUser = null },
+            title = {
+                Text(
+                    text = if (isRestoring) "Restore @${target.username}" else "Suspend @${target.username}",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isRestoring) {
+                            "This will re-enable Firebase Authentication, clear the enforcement ban, and restore normal access."
+                        } else {
+                            "Authoritative enforcement: disables Firebase Authentication, revokes active sessions, blocks Firestore writes, and prevents self-deletion/re-registration bypass."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isRestoring) {
+                        Text("Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            durationOptions.forEach { (hrs, label) ->
+                                FilterChip(
+                                    selected = durationHours == hrs,
+                                    onClick = { durationHours = hrs },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text(if (isRestoring) "Restoration note (optional)" else "Suspension reason (required)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = isRestoring || reason.trim().length >= 3,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isRestoring) BrandEmerald else BrandCoral
+                    ),
+                    onClick = {
+                        onToggleSuspendUser(
+                            target.uid,
+                            !isRestoring,
+                            reason.trim().ifBlank { if (isRestoring) "Reinstated by administrator" else "Policy enforcement" },
+                            if (isRestoring) 0L else durationHours
+                        )
+                        suspendTargetUser = null
+                    }
+                ) {
+                    Text(if (isRestoring) "Restore Account" else "Confirm Suspension")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { suspendTargetUser = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminOverviewTab(
     config: GlobalAdminConfig,
     session: AdminSession?,
-    users: List<AdminUserSummary>,
-    teamCount: Int
+    stats: AdminSystemStatistics?,
+    selectedWindow: AdminStatsTimeWindow,
+    isLoadingStats: Boolean,
+    statsError: String?,
+    onSelectWindow: (AdminStatsTimeWindow) -> Unit
 ) {
     val perf = remember { PerformanceMonitor.snapshot() }
-    val paidCount = users.count { it.isPremium }
-    val suspendedCount = users.count { it.suspended }
     val activeFlags = AppFeatureKey.entries.count { !config.configFor(it).availabilityState().blocksUsage }
+    val syncedLabel = remember(stats?.lastSyncedAtEpochMs) {
+        val ts = stats?.lastSyncedAtEpochMs ?: 0L
+        if (ts > 0L) SimpleDateFormat("MMM d, hh:mm:ss a", Locale.US).format(Date(ts)) else "Not synced yet"
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -405,28 +542,138 @@ private fun AdminOverviewTab(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = BrandEmerald)
-                        Text("Operations Healthy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Real System Statistics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Text(
                         text = "${session?.adminEmail.orEmpty()} • Role: ${session?.role.orEmpty()} • ${session?.effectivePermissions()?.size ?: 0} permissions",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "Last synced: $syncedLabel • ${stats?.sourceLabel ?: "Firestore Server Aggregation"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
+
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMetricTile("Creators", formatCompactCount(users.size.toLong()), Modifier.weight(1f))
-                AdminMetricTile("Paid Plans", paidCount.toString(), Modifier.weight(1f))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AdminStatsTimeWindow.entries.forEach { window ->
+                    FilterChip(
+                        selected = selectedWindow == window,
+                        onClick = { onSelectWindow(window) },
+                        label = { Text(window.label) },
+                        modifier = Modifier.testTag("admin_stats_window_${window.id.lowercase()}")
+                    )
+                }
             }
         }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMetricTile("Suspended", suspendedCount.toString(), Modifier.weight(1f))
-                AdminMetricTile("Team Admins", (teamCount + 1).toString(), Modifier.weight(1f))
+
+        if (isLoadingStats) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Aggregating real backend metrics...", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
+
+        if (statsError != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BrandCoral.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(statsError, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onSelectWindow(selectedWindow) }) { Text("Retry") }
+                    }
+                }
+            }
+        }
+
+        if (stats != null) {
+            item {
+                Text(
+                    text = "Real Registered Users (Excludes Simulated Personas)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Registered Users", formatCompactCount(stats.totalRegisteredUsers), Modifier.weight(1f))
+                    AdminMetricTile("Active (${selectedWindow.label})", formatCompactCount(stats.activeUsersInWindow), Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("New Signups", formatCompactCount(stats.newRegistrationsInWindow), Modifier.weight(1f))
+                    AdminMetricTile("Creator Profiles", formatCompactCount(stats.totalCreatorProfiles), Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Suspended", stats.suspendedUsersCount.toString(), Modifier.weight(1f))
+                    AdminMetricTile("Pending Deletions", stats.pendingDeletionsCount.toString(), Modifier.weight(1f))
+                }
+            }
+
+            item {
+                Text("Subscriptions & Redeem Codes", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Free", formatCompactCount(stats.freeUsersCount), Modifier.weight(1f))
+                    AdminMetricTile("Basic / Pro / Max", "${stats.basicSubscribersCount}/${stats.proSubscribersCount}/${stats.maxSubscribersCount}", Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Active Sandbox", stats.activeSandboxCount.toString(), Modifier.weight(1f))
+                    AdminMetricTile("Active Redeem Codes", stats.activeRedeemCodesCount.toString(), Modifier.weight(1f))
+                }
+            }
+
+            item {
+                Text("Administration & Platform Health", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Active Admins", stats.activeAdminTeamCount.toString(), Modifier.weight(1f))
+                    AdminMetricTile("Pending Invites", stats.pendingInvitationsCount.toString(), Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Communities", formatCompactCount(stats.totalCommunitiesCount), Modifier.weight(1f))
+                    AdminMetricTile("Open Reports", stats.openModerationReportsCount.toString(), Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AdminMetricTile("Audit Events", stats.auditEventsInWindowCount.toString(), Modifier.weight(1f))
+                    AdminMetricTile("Push Failures", stats.notificationFailuresInWindowCount.toString(), Modifier.weight(1f))
+                }
+            }
+        }
+
         item {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -435,7 +682,7 @@ private fun AdminOverviewTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Live Runtime Snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Client Runtime Snapshot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text("Active Features: $activeFlags / ${AppFeatureKey.entries.size}", style = MaterialTheme.typography.bodySmall)
                     Text("Active Listeners: ${perf.activeListenersCount} • Firestore Reads: ${perf.firestoreReadsCount} • Writes: ${perf.firestoreWritesCount}", style = MaterialTheme.typography.bodySmall)
                     Text("Cold Start: ${perf.coldStartMs} ms • Avg Video Start: ${perf.avgVideoStartupMs} ms", style = MaterialTheme.typography.bodySmall)
@@ -466,10 +713,11 @@ private fun AdminUsersTab(
     users: List<AdminUserSummary>,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
-    onToggleSuspend: (String, Boolean, String) -> Unit,
+    onRequestSuspendOrRestore: (AdminUserSummary) -> Unit,
     onOpenSubscriptionOverride: (AdminUserSummary) -> Unit
 ) {
-    val canSuspend = session?.hasPermission(AdminPermission.USERS_SUSPEND) == true
+    val canSuspend = session?.hasPermission(AdminPermission.USERS_SUSPEND) == true ||
+        session?.hasPermission(AdminPermission.USERS_RESTORE) == true
     val canOverride = session?.hasPermission(AdminPermission.SUBSCRIPTIONS_SUPPORT) == true
     val filtered = remember(users, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -498,6 +746,13 @@ private fun AdminUsersTab(
             )
         }
         items(filtered, key = { it.uid }) { user ->
+            val expiryLabel = remember(user.suspensionExpiresAtEpochMs) {
+                if (user.suspensionExpiresAtEpochMs > 0L) {
+                    "Until " + SimpleDateFormat("MMM d, hh:mm a", Locale.US).format(Date(user.suspensionExpiresAtEpochMs))
+                } else {
+                    "Permanent"
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -526,6 +781,13 @@ private fun AdminUsersTab(
                             if (user.email.isNotBlank()) {
                                 Text(user.email, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (user.suspended) {
+                                Text(
+                                    text = "Suspended ($expiryLabel)${if (user.suspensionReason.isNotBlank()) " • ${user.suspensionReason}" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandCoral
+                                )
+                            }
                         }
                         if (user.suspended) {
                             Surface(shape = RoundedCornerShape(8.dp), color = BrandCoral.copy(alpha = 0.15f)) {
@@ -538,7 +800,7 @@ private fun AdminUsersTab(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (canSuspend) {
                                 OutlinedButton(
-                                    onClick = { onToggleSuspend(user.uid, !user.suspended, if (user.suspended) "Reinstated by admin" else "Policy review suspension") },
+                                    onClick = { onRequestSuspendOrRestore(user) },
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(

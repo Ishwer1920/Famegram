@@ -27,17 +27,17 @@ class StoryAndSubscriptionTest {
     }
 
     @Test
-    fun accessCodeUnlocksOnlyInDebugBuildsAndRequiresBackendInRelease() {
+    fun accessCodeValidatesFormatAndRequiresBackendValidation() {
         assertEquals(
-            PremiumAccessCodeResult.UnlockedDev,
+            PremiumAccessCodeResult.RequiresBackendValidation,
             QuotaAndLoyaltyEngine.validatePremiumAccessCode("1234", isDebugBuild = true)
         )
         assertEquals(
-            PremiumAccessCodeResult.UnlockedDev,
+            PremiumAccessCodeResult.RequiresBackendValidation,
             QuotaAndLoyaltyEngine.validatePremiumAccessCode("  dev_pro  ", isDebugBuild = true)
         )
         assertTrue(
-            QuotaAndLoyaltyEngine.validatePremiumAccessCode("wrongcode", isDebugBuild = true)
+            QuotaAndLoyaltyEngine.validatePremiumAccessCode("ab", isDebugBuild = true)
                 is PremiumAccessCodeResult.Invalid
         )
         assertTrue(

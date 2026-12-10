@@ -682,20 +682,153 @@ function timingSafeHexEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+// Legacy bootstrap email preserved strictly as fallback until founderSecurity/primary UID is verified
 const FOUNDER_CEO_EMAILS = new Set(["ishwer1920@gmail.com"]);
-const VALID_ADMIN_ROLES = new Set([
-  "CEO",
-  "SUPER_ADMIN",
-  "ADMIN",
-  "MODERATOR",
-  "SUPPORT",
-  "CUSTOM",
-]);
+
+const ROLE_RANK: Record<string, number> = {
+  CEO: 100,
+  FOUNDER_CEO: 100,
+  SUPER_ADMIN: 80,
+  ADMIN: 60,
+  DEVELOPER: 50,
+  MODERATOR: 40,
+  SUPPORT: 35,
+  SUPPORT_MANAGER: 35,
+  ANALYTICS_MANAGER: 35,
+  CUSTOM: 20,
+};
+
+const VALID_ADMIN_ROLES = new Set(Object.keys(ROLE_RANK));
+
+const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
+  SUPER_ADMIN: [
+    "DASHBOARD_VIEW", "ANALYTICS_VIEW", "USERS_VIEW", "USERS_SEARCH", "USERS_SUSPEND",
+    "USERS_RESTORE", "USERS_REPORTS", "CONTENT_VIEW", "CONTENT_MODERATE", "CONTENT_REMOVE",
+    "CONTENT_STORIES_REELS", "COMMUNITIES_VIEW", "COMMUNITIES_MODERATE", "COMMUNITIES_REPORTS",
+    "SUBSCRIPTIONS_VIEW", "SUBSCRIPTIONS_TRANSACTIONS", "SUBSCRIPTIONS_SUPPORT", "REDEEM_CODES_MANAGE",
+    "AI_VIEW", "AI_SETTINGS", "AI_METRICS", "TEAM_VIEW", "TEAM_INVITE", "TEAM_EDIT_ROLES",
+    "TEAM_ASSIGN_PERMS", "TEAM_REVOKE", "SYSTEM_HEALTH", "AUDIT_LOGS", "ANNOUNCEMENTS_SEND",
+  ],
+  ADMIN: [
+    "DASHBOARD_VIEW", "ANALYTICS_VIEW", "USERS_VIEW", "USERS_SEARCH", "CONTENT_VIEW",
+    "CONTENT_MODERATE", "COMMUNITIES_VIEW", "AI_VIEW", "AI_METRICS",
+  ],
+  DEVELOPER: [
+    "DASHBOARD_VIEW", "ANALYTICS_VIEW", "AI_VIEW", "AI_SETTINGS", "AI_METRICS",
+    "SYSTEM_HEALTH", "AUDIT_LOGS", "SYSTEM_SETTINGS",
+  ],
+  MODERATOR: [
+    "DASHBOARD_VIEW", "USERS_VIEW", "USERS_SEARCH", "USERS_REPORTS", "CONTENT_VIEW",
+    "CONTENT_MODERATE", "CONTENT_REMOVE", "CONTENT_STORIES_REELS",
+    "COMMUNITIES_VIEW", "COMMUNITIES_MODERATE", "COMMUNITIES_REPORTS",
+  ],
+  SUPPORT: [
+    "DASHBOARD_VIEW", "USERS_VIEW", "USERS_SEARCH", "USERS_REPORTS",
+    "SUBSCRIPTIONS_VIEW", "SUBSCRIPTIONS_SUPPORT",
+  ],
+  SUPPORT_MANAGER: [
+    "DASHBOARD_VIEW", "USERS_VIEW", "USERS_SEARCH", "USERS_REPORTS",
+    "SUBSCRIPTIONS_VIEW", "SUBSCRIPTIONS_SUPPORT",
+  ],
+  ANALYTICS_MANAGER: [
+    "DASHBOARD_VIEW", "ANALYTICS_VIEW", "AI_METRICS", "SUBSCRIPTIONS_VIEW", "SYSTEM_HEALTH",
+  ],
+  CUSTOM: ["DASHBOARD_VIEW"],
+};
+
+function normalizeAdminPermissionsServer(rawPerms: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(rawPerms)) return out;
+  for (const item of rawPerms) {
+    const norm = String(item || "").trim().toUpperCase();
+    if (!norm) continue;
+    switch (norm) {
+      case "ALL":
+        out.add("ALL");
+        break;
+      case "TEAM_ASSIGN_PERMS":
+      case "TEAM_EDIT_ROLES":
+        // Unified canonical permission pair (strictly separate from TEAM_INVITE)
+        out.add("TEAM_EDIT_ROLES");
+        out.add("TEAM_ASSIGN_PERMS");
+        break;
+      case "TEAM_MANAGE":
+        out.add("TEAM_VIEW");
+        out.add("TEAM_INVITE");
+        out.add("TEAM_EDIT_ROLES");
+        out.add("TEAM_ASSIGN_PERMS");
+        out.add("TEAM_REVOKE");
+        break;
+      case "SYSTEM_CONFIG":
+      case "SYSTEM_SETTINGS":
+        out.add("SYSTEM_SETTINGS");
+        out.add("SYSTEM_CONFIG");
+        break;
+      case "AUDIT_VIEW":
+      case "AUDIT_LOGS":
+        out.add("AUDIT_LOGS");
+        out.add("AUDIT_VIEW");
+        break;
+      case "ANNOUNCEMENTS":
+      case "ANNOUNCEMENTS_SEND":
+        out.add("ANNOUNCEMENTS_SEND");
+        break;
+      case "USERS":
+        out.add("USERS_VIEW");
+        out.add("USERS_SEARCH");
+        out.add("USERS_SUSPEND");
+        out.add("USERS_RESTORE");
+        out.add("USERS_REPORTS");
+        break;
+      default:
+        out.add(norm);
+        break;
+    }
+  }
+  return out;
+}
+
+interface FounderSecurityDoc {
+  primaryFounderUid?: string;
+  primaryFounderEmail?: string;
+  backupOwnerUid?: string;
+  backupOwnerEmail?: string;
+}
+
+async function getFounderSecurityConfig(): Promise<FounderSecurityDoc | null> {
+  try {
+    const snap = await db.collection("founderSecurity").doc("primary").get();
+    return snap.exists ? ((snap.data() as FounderSecurityDoc) || null) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isFounderOrBackupOwner(uid: string, email: string): Promise<{ isFounder: boolean; isBackupOwner: boolean }> {
+  const cleanEmail = email.trim().toLowerCase();
+  const cfg = await getFounderSecurityConfig();
+  if (cfg) {
+    const matchPrimary = (cfg.primaryFounderUid && cfg.primaryFounderUid === uid) ||
+      (!cfg.primaryFounderUid && cfg.primaryFounderEmail?.toLowerCase() === cleanEmail);
+    const matchBackup = Boolean(
+      (cfg.backupOwnerUid && cfg.backupOwnerUid === uid) ||
+      (!cfg.backupOwnerUid && cfg.backupOwnerEmail && cfg.backupOwnerEmail.toLowerCase() === cleanEmail)
+    );
+    if (matchPrimary) return { isFounder: true, isBackupOwner: false };
+    if (matchBackup) return { isFounder: false, isBackupOwner: true };
+  }
+  if (FOUNDER_CEO_EMAILS.has(cleanEmail)) {
+    return { isFounder: true, isBackupOwner: false };
+  }
+  return { isFounder: false, isBackupOwner: false };
+}
 
 interface ResolvedAdminAccess {
   authorized: boolean;
   isFounderCeo: boolean;
+  isBackupOwner: boolean;
   role: string;
+  rank: number;
   permissions: string[];
   status: string;
   teamDocRef: FirebaseFirestore.DocumentReference | null;
@@ -707,16 +840,20 @@ async function resolveAdminAccess(
   requiredPermissions?: string[]
 ): Promise<ResolvedAdminAccess> {
   const cleanEmail = email.trim().toLowerCase();
-  if (FOUNDER_CEO_EMAILS.has(cleanEmail)) {
+  const ownership = await isFounderOrBackupOwner(uid, cleanEmail);
+  if (ownership.isFounder) {
     return {
       authorized: true,
       isFounderCeo: true,
+      isBackupOwner: false,
       role: "CEO",
+      rank: 100,
       permissions: ["ALL"],
       status: "ACTIVE",
       teamDocRef: null,
     };
   }
+
   const byUidRef = db.collection("adminTeam").doc(uid);
   const byUidSnap = await byUidRef.get();
   let docSnap: FirebaseFirestore.DocumentSnapshot | null = byUidSnap.exists ? byUidSnap : null;
@@ -735,7 +872,9 @@ async function resolveAdminAccess(
     return {
       authorized: false,
       isFounderCeo: false,
+      isBackupOwner: ownership.isBackupOwner,
       role: "NONE",
+      rank: 0,
       permissions: [],
       status: "NONE",
       teamDocRef: null,
@@ -752,35 +891,42 @@ async function resolveAdminAccess(
     return {
       authorized: false,
       isFounderCeo: false,
+      isBackupOwner: ownership.isBackupOwner,
       role: String(member.rolePreset || "NONE"),
+      rank: 0,
       permissions: [],
       status,
       teamDocRef: docSnap.ref,
     };
   }
   const role = String(member.rolePreset || "ADMIN").toUpperCase();
-  const perms: string[] = Array.isArray(member.permissions)
-    ? member.permissions.map((p: unknown) => String(p).toUpperCase())
-    : [];
+  const rank = ROLE_RANK[role] ?? 20;
+  const normalizedPerms = normalizeAdminPermissionsServer(member.permissions);
+  const perms = Array.from(normalizedPerms);
   if (!requiredPermissions || requiredPermissions.length === 0) {
     return {
       authorized: true,
       isFounderCeo: false,
+      isBackupOwner: ownership.isBackupOwner,
       role,
+      rank,
       permissions: perms,
       status,
       teamDocRef: docSnap.ref,
     };
   }
+  const normalizedRequired = normalizeAdminPermissionsServer(requiredPermissions);
   const hasPerm =
     role === "CEO" ||
-    role === "SUPER_ADMIN" ||
-    perms.includes("ALL") ||
-    requiredPermissions.some((req) => perms.includes(req.toUpperCase()));
+    role === "FOUNDER_CEO" ||
+    normalizedPerms.has("ALL") ||
+    Array.from(normalizedRequired).some((req) => normalizedPerms.has(req));
   return {
     authorized: hasPerm,
     isFounderCeo: false,
+    isBackupOwner: ownership.isBackupOwner,
     role,
+    rank,
     permissions: perms,
     status,
     teamDocRef: docSnap.ref,
@@ -797,64 +943,355 @@ async function isAuthorizedTeamMember(
 }
 
 /**
- * 3. Server-Side Access Code Redemption (Zero-Trust Production Enforcement)
+ * 3. Server-Side Access Code Redemption (FameGram 7.1 — Zero-Trust Server-Managed Registry)
+ *
+ * Replaces all hardcoded codes with atomic Firestore transactions against `redeemCodes/{code}`
+ * and `redeemCodes/{code}/redemptions/{uid}` plus `users/{uid}/redeemedCodes/{code}`.
+ * Never consumes a code if entitlement write fails. Preserves higher existing tiers and longer expiry.
  */
+const TIER_RANK: Record<string, number> = { FREE: 0, BASIC: 1, PRO: 2, MAX: 3 };
+const INACTIVE_SUB_STATUSES = new Set(["EXPIRED", "ON_HOLD", "PAUSED", "REVOKED", "CANCELLED"]);
+
+function hasActiveSandboxOnUserDoc(userData: FirebaseFirestore.DocumentData | undefined, nowMs: number): boolean {
+  if (!userData || userData.sandboxUnlimited !== true) return false;
+  const status = String(userData.sandboxSubscriptionStatus || "").trim().toUpperCase();
+  if (INACTIVE_SUB_STATUSES.has(status)) return false;
+  const expiry = Number(userData.sandboxExpiresAtEpochMs || 0);
+  return expiry === 0 || expiry > nowMs;
+}
+
+function normalizeRedeemCodeServer(raw: unknown): string {
+  return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 48);
+}
+
 export const redeemAccessCode = onCall(async (request) => {
   const uid = request.auth?.uid;
   if (!uid) {
     throw new HttpsError("unauthenticated", "Sign in with Google to redeem an access code.");
   }
-  const normalized = String(request.data?.code || "").trim().toLowerCase();
+  const normalizedCode = normalizeRedeemCodeServer(request.data?.code);
+  if (normalizedCode.length < 4) {
+    throw new HttpsError("invalid-argument", "Enter a valid access code (at least 4 characters).");
+  }
+
   const now = Date.now();
   const userRef = db.collection("users").doc(uid);
+  const codeRef = db.collection("redeemCodes").doc(normalizedCode);
+  const userRedemptionRef = codeRef.collection("redemptions").doc(uid);
+  const userLedgerRef = userRef.collection("redeemedCodes").doc(normalizedCode);
 
-  if (normalized === "12345" || normalized === "famegram_sandbox") {
-    const duration = normalized === "12345" ? ONE_YEAR_MS : ONE_MONTH_MS;
-    const expiresAt = now + duration;
-    await userRef.update({
-      sandboxUnlimited: true,
-      sandboxPurchaseState: "VERIFIED",
-      sandboxSubscriptionStatus: "ACTIVE",
-      sandboxSource: "ACCESS_CODE",
-      sandboxExpiresAtEpochMs: expiresAt,
-      sandboxAutoRenewing: false,
+  const outcome = await db.runTransaction(async (tx) => {
+    const [userSnap, codeSnap, redemptionSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(codeRef),
+      tx.get(userRedemptionRef),
+    ]);
+
+    if (!userSnap.exists) {
+      throw new HttpsError("failed-precondition", "User account profile is not initialized yet. Please retry.");
+    }
+    const userData = userSnap.data() || {};
+    if (userData.accountSuspended === true) {
+      throw new HttpsError("permission-denied", "Suspended accounts cannot redeem access codes.");
+    }
+
+    if (!codeSnap.exists) {
+      throw new HttpsError("not-found", "Invalid access code. Please check the code and try again.");
+    }
+    const codeData = codeSnap.data() || {};
+    const status = String(codeData.status || "ACTIVE").trim().toUpperCase();
+    const isActive = codeData.active !== false && status === "ACTIVE";
+    if (!isActive) {
+      throw new HttpsError("failed-precondition", "This access code has been disabled or revoked.");
+    }
+
+    const startsAt = Number(codeData.startsAtEpochMs || 0);
+    if (startsAt > 0 && now < startsAt) {
+      throw new HttpsError("failed-precondition", "This access code is not active yet.");
+    }
+    const codeExpiresAt = Number(codeData.expiresAtEpochMs || 0);
+    if (codeExpiresAt > 0 && now >= codeExpiresAt) {
+      throw new HttpsError("failed-precondition", "This access code has expired.");
+    }
+
+    const perUserLimit = Math.max(1, Number(codeData.perUserLimit || 1));
+    const userPriorCount = redemptionSnap.exists ? Number(redemptionSnap.data()?.count || 1) : 0;
+    if (userPriorCount >= perUserLimit) {
+      // Idempotent / already-redeemed message without consuming again
+      throw new HttpsError("already-exists", "You have already redeemed this access code on this account.");
+    }
+
+    const maxRedemptions = Number(codeData.maxRedemptions || 0);
+    const usedCount = Number(codeData.usedCount || 0);
+    if (maxRedemptions > 0 && usedCount >= maxRedemptions) {
+      throw new HttpsError("resource-exhausted", "This access code has reached its redemption limit.");
+    }
+
+    const grantType = String(codeData.grantType || "").trim().toUpperCase();
+    const durationDays = Math.max(1, Math.min(3650, Number(codeData.durationDays || 30)));
+    const durationMs = durationDays * 24 * 60 * 60 * 1000;
+
+    let grantedTier: "BASIC" | "PRO" | "MAX" | null = null;
+    let grantsSandbox = false;
+    switch (grantType) {
+      case "BASIC":
+        grantedTier = "BASIC";
+        break;
+      case "PRO":
+        grantedTier = "PRO";
+        break;
+      case "MAX":
+        grantedTier = "MAX";
+        break;
+      case "SANDBOX":
+        grantsSandbox = true;
+        break;
+      case "PRO_SANDBOX_BUNDLE":
+        grantedTier = "PRO";
+        grantsSandbox = true;
+        break;
+      case "MAX_SANDBOX_BUNDLE":
+        grantedTier = "MAX";
+        grantsSandbox = true;
+        break;
+      default:
+        throw new HttpsError("internal", "Access code configuration is invalid. Contact support.");
+    }
+
+    const userUpdates: Record<string, unknown> = {
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+
+    let finalTier: string | null = null;
+    let finalPremiumExpiry = 0;
+    let finalSandboxExpiry = 0;
+
+    if (grantedTier) {
+      const existingTier = String(userData.subscriptionTier || "FREE").trim().toUpperCase();
+      const existingExpiry = Number(userData.premiumExpiresAtEpochMs || 0);
+      const existingActive = userData.isPremium === true &&
+        !INACTIVE_SUB_STATUSES.has(String(userData.premiumSubscriptionStatus || "").toUpperCase()) &&
+        (existingExpiry === 0 || existingExpiry > now);
+
+      const nextRank = TIER_RANK[grantedTier] || 0;
+      const prevRank = existingActive ? (TIER_RANK[existingTier] || 0) : 0;
+      const effectiveTier = prevRank > nextRank ? existingTier : grantedTier;
+      const baseExpiry = existingActive && existingExpiry > now ? existingExpiry : now;
+      finalPremiumExpiry = Math.max(baseExpiry, now) + durationMs;
+      finalTier = effectiveTier;
+
+      userUpdates.isPremium = true;
+      userUpdates.subscriptionTier = effectiveTier;
+      userUpdates.premiumPurchaseState = "VERIFIED";
+      userUpdates.premiumSubscriptionStatus = "ACTIVE";
+      userUpdates.premiumSource = "REDEEM_CODE";
+      userUpdates.premiumExpiresAtEpochMs = finalPremiumExpiry;
+      userUpdates.premiumAutoRenewing = false;
+    }
+
+    if (grantsSandbox) {
+      const existingSandboxExpiry = Number(userData.sandboxExpiresAtEpochMs || 0);
+      const sandboxActive = hasActiveSandboxOnUserDoc(userData, now);
+      const baseSandbox = sandboxActive && existingSandboxExpiry > now ? existingSandboxExpiry : now;
+      finalSandboxExpiry = Math.max(baseSandbox, now) + durationMs;
+
+      userUpdates.sandboxUnlimited = true;
+      userUpdates.sandboxPurchaseState = "VERIFIED";
+      userUpdates.sandboxSubscriptionStatus = "ACTIVE";
+      userUpdates.sandboxSource = "REDEEM_CODE";
+      userUpdates.sandboxExpiresAtEpochMs = finalSandboxExpiry;
+      userUpdates.sandboxAutoRenewing = false;
+    }
+
+    // Atomic writes: entitlement update + code usage increment + per-user ledger
+    tx.update(userRef, userUpdates);
+    tx.update(codeRef, {
+      usedCount: usedCount + 1,
+      lastRedeemedAtEpochMs: now,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    tx.set(userRedemptionRef, {
+      uid,
+      code: normalizedCode,
+      count: userPriorCount + 1,
+      grantType,
+      grantedTier: finalTier,
+      grantsSandbox,
+      premiumExpiresAtEpochMs: finalPremiumExpiry,
+      sandboxExpiresAtEpochMs: finalSandboxExpiry,
+      redeemedAtEpochMs: now,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    tx.set(userLedgerRef, {
+      code: normalizedCode,
+      grantType,
+      grantedTier: finalTier,
+      grantsSandbox,
+      premiumExpiresAtEpochMs: finalPremiumExpiry,
+      sandboxExpiresAtEpochMs: finalSandboxExpiry,
+      redeemedAtEpochMs: now,
+      active: true,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    const labelParts: string[] = [];
+    if (finalTier) labelParts.push(`FameGram ${finalTier}`);
+    if (grantsSandbox) labelParts.push("Unlimited Sandbox");
     return {
-      grant: normalized === "12345" ? "SANDBOX_ONE_YEAR" : "SANDBOX_ONE_MONTH",
-      expiresAtEpochMs: expiresAt,
-      message: normalized === "12345" ? "Sandbox unlocked for 1 year!" : "Sandbox unlocked for 1 month!",
+      code: normalizedCode,
+      grantType,
+      grant: grantType,
+      tier: finalTier,
+      grantsSandbox,
+      expiresAtEpochMs: finalPremiumExpiry || finalSandboxExpiry,
+      sandboxExpiresAtEpochMs: finalSandboxExpiry,
+      alreadyRedeemed: false,
+      message: `${labelParts.join(" + ")} unlocked for ${durationDays} days!`,
     };
+  });
+
+  return outcome;
+});
+
+/**
+ * 3A-2. Reconcile & restore active redeemed entitlements for the signed-in user.
+ */
+export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in to sync redeemed entitlements.");
+  }
+  const now = Date.now();
+  const userRef = db.collection("users").doc(uid);
+  const [userSnap, ledgerSnap] = await Promise.all([
+    userRef.get(),
+    userRef.collection("redeemedCodes").where("active", "==", true).limit(50).get(),
+  ]);
+  if (!userSnap.exists) {
+    throw new HttpsError("not-found", "User profile not found.");
+  }
+  const userData = userSnap.data() || {};
+  let bestTier = String(userData.subscriptionTier || "FREE").toUpperCase();
+  let bestTierRank = userData.isPremium === true && Number(userData.premiumExpiresAtEpochMs || 0) > now
+    ? (TIER_RANK[bestTier] || 0)
+    : 0;
+  let bestPremiumExpiry = bestTierRank > 0 ? Number(userData.premiumExpiresAtEpochMs || 0) : 0;
+  let bestSandboxExpiry = hasActiveSandboxOnUserDoc(userData, now)
+    ? Number(userData.sandboxExpiresAtEpochMs || 0)
+    : 0;
+  let restoredAny = false;
+
+  for (const docSnap of ledgerSnap.docs) {
+    const row = docSnap.data();
+    const rowTier = String(row.grantedTier || "").toUpperCase();
+    const rowPremExp = Number(row.premiumExpiresAtEpochMs || 0);
+    if (rowTier && rowPremExp > now) {
+      const rank = TIER_RANK[rowTier] || 0;
+      if (rank > bestTierRank || (rank === bestTierRank && rowPremExp > bestPremiumExpiry)) {
+        bestTier = rowTier;
+        bestTierRank = rank;
+        bestPremiumExpiry = rowPremExp;
+        restoredAny = true;
+      }
+    }
+    const rowSandboxExp = Number(row.sandboxExpiresAtEpochMs || 0);
+    if (row.grantsSandbox === true && rowSandboxExp > now && rowSandboxExp > bestSandboxExpiry) {
+      bestSandboxExpiry = rowSandboxExp;
+      restoredAny = true;
+    }
   }
 
-  const tierGrantMap: Record<string, "BASIC" | "PRO" | "MAX"> = {
-    famegram_basic: "BASIC",
-    famegram_pro: "PRO",
-    famegram_max: "MAX",
-    "1234": "MAX",
+  const updates: Record<string, unknown> = {
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
-  const grantedTier = tierGrantMap[normalized];
-  if (grantedTier) {
-    const expiresAt = now + ONE_MONTH_MS;
-    await userRef.update({
-      isPremium: true,
-      subscriptionTier: grantedTier,
-      premiumPurchaseState: "VERIFIED",
-      premiumSubscriptionStatus: "ACTIVE",
-      premiumSource: "ACCESS_CODE",
-      premiumExpiresAtEpochMs: expiresAt,
-      premiumAutoRenewing: false,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    return {
-      grant: `PREMIUM_${grantedTier}_ONE_MONTH`,
-      tier: grantedTier,
-      expiresAtEpochMs: expiresAt,
-      message: `FameGram ${grantedTier} unlocked for 1 month!`,
-    };
+  if (bestTierRank > 0 && bestPremiumExpiry > now) {
+    updates.isPremium = true;
+    updates.subscriptionTier = bestTier;
+    updates.premiumPurchaseState = "VERIFIED";
+    updates.premiumSubscriptionStatus = "ACTIVE";
+    updates.premiumExpiresAtEpochMs = bestPremiumExpiry;
   }
+  if (bestSandboxExpiry > now) {
+    updates.sandboxUnlimited = true;
+    updates.sandboxPurchaseState = "VERIFIED";
+    updates.sandboxSubscriptionStatus = "ACTIVE";
+    updates.sandboxExpiresAtEpochMs = bestSandboxExpiry;
+  }
+  if (restoredAny) {
+    await userRef.update(updates);
+  }
+  return {
+    restored: restoredAny,
+    activeTier: bestTierRank > 0 ? bestTier : "FREE",
+    sandboxActive: bestSandboxExpiry > now,
+    message: restoredAny
+      ? "Active redeemed entitlements synced and restored."
+      : "Your entitlements are already up to date.",
+  };
+});
 
-  throw new HttpsError("invalid-argument", "Invalid access code.");
+/**
+ * 3A-3. Admin-only Redeem Code Management (Create / Update / Disable / Revoke)
+ */
+export const adminUpsertRedeemCode = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) {
+    throw new HttpsError("unauthenticated", "Admin sign-in required.");
+  }
+  const allowed = await isAuthorizedTeamMember(uid, email, ["REDEEM_CODES_MANAGE", "SYSTEM_SETTINGS"]);
+  if (!allowed) {
+    throw new HttpsError("permission-denied", "Missing REDEEM_CODES_MANAGE permission.");
+  }
+  const code = normalizeRedeemCodeServer(request.data?.code);
+  if (code.length < 4) {
+    throw new HttpsError("invalid-argument", "Code must be at least 4 alphanumeric characters.");
+  }
+  const grantType = String(request.data?.grantType || "PRO").trim().toUpperCase();
+  const validGrants = new Set(["BASIC", "PRO", "MAX", "SANDBOX", "PRO_SANDBOX_BUNDLE", "MAX_SANDBOX_BUNDLE"]);
+  if (!validGrants.has(grantType)) {
+    throw new HttpsError("invalid-argument", "Unsupported grantType.");
+  }
+  const durationDays = Math.max(1, Math.min(3650, Number(request.data?.durationDays || 30)));
+  const maxRedemptions = Math.max(0, Math.min(1_000_000, Number(request.data?.maxRedemptions || 100)));
+  const perUserLimit = Math.max(1, Math.min(10, Number(request.data?.perUserLimit || 1)));
+  const active = request.data?.active !== false;
+  const status = active ? "ACTIVE" : String(request.data?.status || "DISABLED").toUpperCase();
+  const startsAtEpochMs = Math.max(0, Number(request.data?.startsAtEpochMs || 0));
+  const expiresAtEpochMs = Math.max(0, Number(request.data?.expiresAtEpochMs || 0));
+  const note = String(request.data?.note || "").trim().slice(0, 200);
+
+  const codeRef = db.collection("redeemCodes").doc(code);
+  const existing = await codeRef.get();
+  await codeRef.set({
+    code,
+    grantType,
+    durationDays,
+    maxRedemptions,
+    perUserLimit,
+    active,
+    status,
+    startsAtEpochMs,
+    expiresAtEpochMs,
+    note,
+    usedCount: existing.exists ? Number(existing.data()?.usedCount || 0) : 0,
+    updatedByUid: uid,
+    updatedByEmail: email,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(existing.exists ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp(), createdByUid: uid }),
+  }, { merge: true });
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    adminEmail: email,
+    action: existing.exists ? "UPDATE_REDEEM_CODE" : "CREATE_REDEEM_CODE",
+    targetId: code,
+    details: `grant=${grantType}, days=${durationDays}, max=${maxRedemptions}, active=${active}`,
+    timestampEpochMs: Date.now(),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { success: true, code, status };
 });
 
 /**
@@ -1061,18 +1498,27 @@ export const createPromotionAtomic = onCall(async (request) => {
       throw new HttpsError("permission-denied", "You can only promote your own posts or reels.");
     }
     const userSnap = await tx.get(userRef);
-    const currentCoins = Number(userSnap.data()?.coins || 0);
-    if (currentCoins < cost) {
+    const userData = userSnap.data() || {};
+    if (userData.accountSuspended === true) {
+      throw new HttpsError("permission-denied", "Suspended accounts cannot launch promotions.");
+    }
+    const currentCoins = Math.max(0, Number(userData.coins || 0));
+    const hasActiveSandbox = hasActiveSandboxOnUserDoc(userData, nowMs);
+    const effectiveCost = hasActiveSandbox ? 0 : cost;
+    if (!hasActiveSandbox && currentCoins < effectiveCost) {
       throw new HttpsError("failed-precondition", `Not enough Creator Coins. Need ${cost}, have ${currentCoins}.`);
     }
-    const nextCoins = currentCoins - cost;
-    const totalSpent = Number(userSnap.data()?.totalCoinsSpent || 0) + cost;
+    // Active Sandbox preserves finite wallet balance completely without mutating or setting Long.MAX_VALUE
+    const nextCoins = hasActiveSandbox ? currentCoins : Math.max(0, currentCoins - effectiveCost);
+    const totalSpent = Number(userData.totalCoinsSpent || 0) + effectiveCost;
 
-    tx.update(userRef, {
-      coins: nextCoins,
-      totalCoinsSpent: totalSpent,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    if (effectiveCost > 0) {
+      tx.update(userRef, {
+        coins: nextCoins,
+        totalCoinsSpent: totalSpent,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
     tx.set(promoRef, {
       userId: uid,
       contentId,
@@ -1080,7 +1526,7 @@ export const createPromotionAtomic = onCall(async (request) => {
       contentCaption: String(postSnap.data()?.caption || "").slice(0, 120),
       contentMediaKey: String(postSnap.data()?.mediaKey || "preset_lifestyle"),
       planId,
-      coinsSpent: cost,
+      coinsSpent: effectiveCost,
       durationHours,
       discoveryMultiplier: multMap[planId],
       estimatedReachMin: planId === "SMALL" ? 450 : planId === "MEDIUM" ? 1200 : 3200,
@@ -1104,13 +1550,13 @@ export const createPromotionAtomic = onCall(async (request) => {
     });
     tx.set(userRef.collection("transactions").doc(), {
       userId: uid,
-      title: `Promote (${planId})`,
+      title: hasActiveSandbox ? `Promote (${planId}) • Sandbox` : `Promote (${planId})`,
       category: "PROMOTION",
-      amount: -cost,
+      amount: -effectiveCost,
       balanceAfter: nextCoins,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
-    return { alreadyCreated: false, promotionId: promoRef.id, balanceAfter: nextCoins };
+    return { alreadyCreated: false, promotionId: promoRef.id, balanceAfter: nextCoins, coveredBySandbox: hasActiveSandbox };
   });
 
   return result;
@@ -1529,7 +1975,62 @@ export const searchRegisteredUsersForAdmin = onCall(async (request) => {
 });
 
 /**
- * 7. Invite or Update Admin Team Member (UID-Verified, Zero Plaintext Passwords, CEO-Protected)
+ * Helper to dispatch real admin invitation emails ONLY when an email delivery webhook
+ * (`ADMIN_EMAIL_WEBHOOK_URL`) is explicitly configured via environment variables.
+ * Never falsely reports "SENT" when unconfigured.
+ */
+async function trySendAdminEmailViaWebhook(payload: {
+  toEmail: string;
+  subject: string;
+  roleTitle: string;
+  invitedByEmail: string;
+  activationCode: string;
+  passwordResetLink?: string;
+}): Promise<{ status: "SENT" | "NOT_CONFIGURED" | "FAILED"; note: string }> {
+  const webhookUrl = (process.env.ADMIN_EMAIL_WEBHOOK_URL || "").trim();
+  if (!webhookUrl) {
+    return {
+      status: "NOT_CONFIGURED",
+      note: "Automated email delivery is not configured on this server. Share the one-time activation code securely or have the teammate sign in with their verified Google account in Team / Admin Login.",
+    };
+  }
+  try {
+    const authToken = (process.env.ADMIN_EMAIL_WEBHOOK_TOKEN || "").trim();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        status: "FAILED",
+        note: `Email provider rejected dispatch (HTTP ${res.status}). Share the activation code securely or retry.`,
+      };
+    }
+    return {
+      status: "SENT",
+      note: `Invitation email dispatched to ${payload.toEmail}.`,
+    };
+  } catch {
+    return {
+      status: "FAILED",
+      note: "Email provider could not be reached. Share the one-time activation code securely.",
+    };
+  }
+}
+
+/**
+ * 7. Invite or Update Admin Team Member (FameGram 7.1 — Strict RBAC, No Privilege Escalation, Honest Email Status)
+ *
+ * Security invariants:
+ * - Strictly separates `TEAM_INVITE` (creating a new invite at a strictly lower role preset)
+ *   from `TEAM_EDIT_ROLES` / `TEAM_ASSIGN_PERMS` (editing an existing member or assigning custom permissions).
+ * - Non-Founder admins can NEVER invite/modify CEO or any equal/higher-ranked role, nor grant permissions they lack.
+ * - Supports email-bound invitations even before the teammate has created a public creator profile.
+ * - Generates a salted hashed one-time invitation code (`adminInvitations/{hash}`) with 72h expiry;
+ *   never stores plaintext passwords and never falsely claims an email was sent.
  */
 export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
   const actorUid = request.auth?.uid;
@@ -1537,57 +2038,155 @@ export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
   if (!actorUid || !actorEmail) {
     throw new HttpsError("unauthenticated", "Sign in required.");
   }
-  const actorAccess = await resolveAdminAccess(actorUid, actorEmail, ["TEAM_INVITE", "TEAM_EDIT_ROLES"]);
+  const actorAccess = await resolveAdminAccess(actorUid, actorEmail);
   if (!actorAccess.authorized) {
     throw new HttpsError("permission-denied", "You don't have permission to access this section.");
   }
+  const actorPermSet = normalizeAdminPermissionsServer(actorAccess.permissions);
+  const canInvite = actorAccess.isFounderCeo || actorPermSet.has("ALL") || actorPermSet.has("TEAM_INVITE");
+  const canEditRoles = actorAccess.isFounderCeo || actorPermSet.has("ALL") ||
+    actorPermSet.has("TEAM_EDIT_ROLES") || actorPermSet.has("TEAM_ASSIGN_PERMS");
 
   const targetUid = String(request.data?.targetUid || "").trim();
   const targetEmailInput = String(request.data?.email || "").trim().toLowerCase();
   const rolePreset = String(request.data?.rolePreset || "ADMIN").trim().toUpperCase();
   const customRoleName = String(request.data?.customRoleName || "").trim().slice(0, 48);
-  const permissions: string[] = Array.isArray(request.data?.permissions)
+  const rawPermissions: string[] = Array.isArray(request.data?.permissions)
     ? request.data.permissions.map((p: unknown) => String(p).trim().toUpperCase()).filter(Boolean)
     : [];
-  const generatePasswordSetupLink = Boolean(request.data?.generatePasswordSetupLink);
+  const sendPasswordSetupEmail = Boolean(request.data?.generatePasswordSetupLink || request.data?.sendPasswordSetupEmail);
 
   if (!VALID_ADMIN_ROLES.has(rolePreset)) {
     throw new HttpsError("invalid-argument", "Invalid admin role.");
   }
-  if (rolePreset === "CEO" && !actorAccess.isFounderCeo) {
+  if ((rolePreset === "CEO" || rolePreset === "FOUNDER_CEO") && !actorAccess.isFounderCeo) {
     throw new HttpsError("permission-denied", "Only the Founder CEO can assign the CEO role.");
   }
+  const targetRank = ROLE_RANK[rolePreset] ?? 20;
+  if (!actorAccess.isFounderCeo && targetRank >= actorAccess.rank) {
+    throw new HttpsError("permission-denied", "Cannot assign a role equal to or higher than your own rank.");
+  }
 
-  // Resolve and verify registered Firebase Auth account
-  let authUser: admin.auth.UserRecord;
+  // Resolve Firebase Auth account (or email-bound pre-profile invitation if permitted)
+  let authUser: admin.auth.UserRecord | null = null;
   try {
     authUser = targetUid
       ? await admin.auth().getUser(targetUid)
-      : await admin.auth().getUserByEmail(targetEmailInput);
+      : (targetEmailInput ? await admin.auth().getUserByEmail(targetEmailInput) : null);
   } catch {
-    throw new HttpsError("not-found", "Target user must be an existing registered FameGram account.");
+    authUser = null;
   }
 
-  const verifiedUid = authUser.uid;
-  const verifiedEmail = (authUser.email || targetEmailInput).trim().toLowerCase();
-  if (!verifiedEmail) {
-    throw new HttpsError("invalid-argument", "Target account has no verified email address.");
+  const verifiedUid = authUser?.uid || (targetUid || `pending_${sha256Hex(targetEmailInput).slice(0, 20)}`);
+  const verifiedEmail = (authUser?.email || targetEmailInput).trim().toLowerCase();
+  if (!verifiedEmail || !verifiedEmail.includes("@")) {
+    throw new HttpsError("invalid-argument", "A valid email address is required for admin invitations.");
   }
-  if (FOUNDER_CEO_EMAILS.has(verifiedEmail) && !actorAccess.isFounderCeo) {
-    throw new HttpsError("permission-denied", "Cannot modify the Founder CEO account.");
+
+  const targetOwnership = await isFounderOrBackupOwner(verifiedUid, verifiedEmail);
+  if ((targetOwnership.isFounder || targetOwnership.isBackupOwner) && !actorAccess.isFounderCeo) {
+    throw new HttpsError("permission-denied", "Founder and Backup Owner records are protected.");
   }
 
   const teamRef = db.collection("adminTeam").doc(verifiedUid);
   const existingSnap = await teamRef.get();
-  if (existingSnap.exists && String(existingSnap.data()?.rolePreset || "") === "CEO" && !actorAccess.isFounderCeo) {
-    throw new HttpsError("permission-denied", "Only the Founder CEO can modify a CEO record.");
+  const isUpdate = existingSnap.exists;
+
+  // Strict separation: updating an existing member or custom permissions requires TEAM_EDIT_ROLES / TEAM_ASSIGN_PERMS
+  if (isUpdate) {
+    if (!canEditRoles) {
+      throw new HttpsError(
+        "permission-denied",
+        "Editing existing admin roles or permissions requires TEAM_EDIT_ROLES (invite-only admins cannot escalate or edit roles)."
+      );
+    }
+    const existingRole = String(existingSnap.data()?.rolePreset || "ADMIN").toUpperCase();
+    const existingRank = ROLE_RANK[existingRole] ?? 20;
+    if ((existingRole === "CEO" || existingRole === "FOUNDER_CEO") && !actorAccess.isFounderCeo) {
+      throw new HttpsError("permission-denied", "Only the Founder CEO can modify a CEO record.");
+    }
+    if (!actorAccess.isFounderCeo && existingRank >= actorAccess.rank) {
+      throw new HttpsError("permission-denied", "Cannot modify an admin with equal or higher privilege rank.");
+    }
+  } else {
+    if (!canInvite && !canEditRoles) {
+      throw new HttpsError("permission-denied", "Missing TEAM_INVITE permission.");
+    }
+  }
+
+  // Determine effective permissions cleanly; invite-only admins strictly get the role's preset permissions
+  let effectivePerms: string[];
+  if (rolePreset === "CEO" || rolePreset === "FOUNDER_CEO") {
+    effectivePerms = ["ALL"];
+  } else if (!canEditRoles) {
+    // Invite-only admin cannot craft custom elevated permission lists
+    effectivePerms = ROLE_DEFAULT_PERMISSIONS[rolePreset] || ["DASHBOARD_VIEW"];
+  } else {
+    const normalized = Array.from(normalizeAdminPermissionsServer(rawPermissions));
+    effectivePerms = normalized.length > 0
+      ? normalized
+      : (ROLE_DEFAULT_PERMISSIONS[rolePreset] || ["DASHBOARD_VIEW"]);
+  }
+
+  // Prevent privilege escalation: non-Founder cannot grant permissions they do not hold themselves
+  if (!actorAccess.isFounderCeo) {
+    if (effectivePerms.includes("FOUNDER_RECOVERY_MANAGE") || effectivePerms.includes("ALL")) {
+      throw new HttpsError("permission-denied", "Cannot grant Founder-level permissions.");
+    }
+    if (!actorPermSet.has("ALL")) {
+      const escalated = effectivePerms.filter((p) => !actorPermSet.has(p));
+      if (escalated.length > 0) {
+        throw new HttpsError(
+          "permission-denied",
+          `Cannot grant permissions you do not hold: ${escalated.slice(0, 5).join(", ")}.`
+        );
+      }
+    }
   }
 
   const nowMs = Date.now();
   const prevStatus = existingSnap.exists ? String(existingSnap.data()?.status || "INVITED") : "INVITED";
   const nextStatus = prevStatus === "ACTIVE" ? "ACTIVE" : "INVITED";
-  const displayName = String(request.data?.displayName || authUser.displayName || "Admin Teammate").slice(0, 60);
+  const displayName = String(request.data?.displayName || authUser?.displayName || verifiedEmail.split("@")[0]).slice(0, 60);
   const username = String(request.data?.username || "").slice(0, 40);
+
+  // Generate high-entropy one-time invitation activation code (72h TTL) for new/pending invitations
+  let oneTimeActivationCode = "";
+  let passwordResetLink: string | undefined;
+  if (!isUpdate || nextStatus === "INVITED") {
+    const rawHex = crypto.randomBytes(8).toString("hex").toUpperCase();
+    oneTimeActivationCode = `ADM-${rawHex.slice(0, 4)}-${rawHex.slice(4, 8)}-${rawHex.slice(8, 12)}`;
+    const codeHash = sha256Hex(oneTimeActivationCode);
+    await db.collection("adminInvitations").doc(codeHash).set({
+      codeHash,
+      targetUid: verifiedUid,
+      email: verifiedEmail,
+      rolePreset,
+      invitedByUid: actorUid,
+      invitedByEmail: actorEmail,
+      used: false,
+      expiresAtEpochMs: nowMs + 72 * 60 * 60 * 1000,
+      createdAtEpochMs: nowMs,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  if (sendPasswordSetupEmail && authUser) {
+    try {
+      passwordResetLink = await admin.auth().generatePasswordResetLink(verifiedEmail);
+    } catch {
+      passwordResetLink = undefined;
+    }
+  }
+
+  const emailDispatch = await trySendAdminEmailViaWebhook({
+    toEmail: verifiedEmail,
+    subject: `FameGram Admin Invitation (${customRoleName || rolePreset})`,
+    roleTitle: customRoleName || rolePreset,
+    invitedByEmail: actorEmail,
+    activationCode: oneTimeActivationCode,
+    passwordResetLink,
+  });
 
   await teamRef.set(
     {
@@ -1596,12 +2195,20 @@ export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
       displayName,
       username,
       rolePreset,
+      roleId: rolePreset,
+      roleTitle: customRoleName || rolePreset,
+      customRole: rolePreset === "CUSTOM" || customRoleName.length > 0,
       customRoleName,
-      permissions,
+      permissions: effectivePerms,
       active: true,
       status: nextStatus,
+      emailDeliveryStatus: emailDispatch.status,
       addedByEmail: actorEmail,
       invitedByUid: actorUid,
+      invitedByEmail: actorEmail,
+      invitedAtEpochMs: existingSnap.exists
+        ? Number(existingSnap.data()?.invitedAtEpochMs || existingSnap.data()?.createdAtEpochMs || nowMs)
+        : nowMs,
       createdAtEpochMs: existingSnap.exists
         ? Number(existingSnap.data()?.createdAtEpochMs || nowMs)
         : nowMs,
@@ -1611,23 +2218,13 @@ export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
     { merge: true }
   );
 
-  let passwordSetupLinkGenerated = false;
-  if (generatePasswordSetupLink) {
-    try {
-      await admin.auth().generatePasswordResetLink(verifiedEmail);
-      passwordSetupLinkGenerated = true;
-    } catch {
-      // Account may be Google-only; Google Sign-In works directly without a separate password
-    }
-  }
-
   await db.collection("adminAuditLogs").add({
     adminUid: actorUid,
     actorUid,
     adminEmail: actorEmail,
-    action: existingSnap.exists ? "TEAM_MEMBER_UPDATED" : "TEAM_MEMBER_INVITED",
+    action: isUpdate ? "TEAM_MEMBER_UPDATED" : "TEAM_MEMBER_INVITED",
     targetId: verifiedUid,
-    summary: `${existingSnap.exists ? "Updated" : "Invited"} ${verifiedEmail} as ${customRoleName || rolePreset} (${permissions.length} permissions).`,
+    summary: `${isUpdate ? "Updated" : "Invited"} ${verifiedEmail} as ${customRoleName || rolePreset} (${effectivePerms.length} perms, email=${emailDispatch.status}).`,
     timestampEpochMs: nowMs,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });
@@ -1637,8 +2234,200 @@ export const inviteOrUpdateAdminTeamMember = onCall(async (request) => {
     uid: verifiedUid,
     email: verifiedEmail,
     status: nextStatus,
-    passwordSetupLinkGenerated,
+    emailDeliveryStatus: emailDispatch.status,
+    emailDeliveryNote: emailDispatch.note,
+    oneTimeActivationCode,
+    passwordSetupLinkGenerated: Boolean(passwordResetLink && emailDispatch.status === "SENT"),
   };
+});
+
+/**
+ * 7B. Dedicated Admin Login & Email-Bound Invitation Activation (No Public Creator Profile Required)
+ */
+export const activateAdminInvitation = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) {
+    throw new HttpsError("unauthenticated", "Sign in with your verified Google admin email first.");
+  }
+  const nowMs = Date.now();
+  const rawCode = String(request.data?.activationCode || "").trim().toUpperCase().replace(/\s+/g, "");
+
+  // Allow either code-verified activation OR matching active/invited adminTeam record by UID/email
+  let matchedTeamDoc: FirebaseFirestore.DocumentSnapshot | null = null;
+
+  if (rawCode) {
+    const hash = sha256Hex(rawCode);
+    const invRef = db.collection("adminInvitations").doc(hash);
+    const invSnap = await invRef.get();
+    if (!invSnap.exists) {
+      throw new HttpsError("invalid-argument", "Invalid admin invitation code.");
+    }
+    const inv = invSnap.data() || {};
+    if (inv.used === true) {
+      throw new HttpsError("failed-precondition", "This invitation code has already been used.");
+    }
+    if (Number(inv.expiresAtEpochMs || 0) > 0 && Number(inv.expiresAtEpochMs) < nowMs) {
+      throw new HttpsError("failed-precondition", "This invitation code has expired. Request a new invitation.");
+    }
+    if (String(inv.email || "").trim().toLowerCase() !== email) {
+      throw new HttpsError("permission-denied", "This invitation code is bound to a different email address.");
+    }
+    const oldDocId = String(inv.targetUid || "");
+    const oldSnap = oldDocId ? await db.collection("adminTeam").doc(oldDocId).get() : null;
+    if (oldSnap && oldSnap.exists && oldDocId !== uid) {
+      // Migrate pre-profile email-bound record onto the teammate's real Firebase Auth UID
+      await db.collection("adminTeam").doc(uid).set({
+        ...(oldSnap.data() || {}),
+        uid,
+        email,
+        status: "ACTIVE",
+        active: true,
+        acceptedAtEpochMs: nowMs,
+        lastLoginEpochMs: nowMs,
+        updatedAtEpochMs: nowMs,
+      }, { merge: true });
+      await oldSnap.ref.delete().catch(() => undefined);
+    }
+    await invRef.update({ used: true, usedByUid: uid, usedAtEpochMs: nowMs });
+  }
+
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (ownership.isFounder) {
+    await db.collection("adminSessions").doc(uid).set({
+      uid,
+      adminEmail: email,
+      role: "CEO",
+      permissions: ["ALL"],
+      isFounderCeo: true,
+      active: true,
+      issuedAtEpochMs: nowMs,
+      expiresAtEpochMs: nowMs + 30 * 60 * 1000,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return {
+      authorized: true,
+      role: "CEO",
+      isFounderCeo: true,
+      permissions: ["ALL"],
+      expiresAtEpochMs: nowMs + 30 * 60 * 1000,
+      message: "Founder CEO admin session verified.",
+    };
+  }
+
+  const byUidSnap = await db.collection("adminTeam").doc(uid).get();
+  if (byUidSnap.exists) {
+    matchedTeamDoc = byUidSnap;
+  } else {
+    const byEmailSnap = await db.collection("adminTeam")
+      .where("email", "==", email)
+      .where("active", "==", true)
+      .limit(1)
+      .get();
+    if (!byEmailSnap.empty) {
+      const legacy = byEmailSnap.docs[0];
+      await db.collection("adminTeam").doc(uid).set({
+        ...(legacy.data() || {}),
+        uid,
+        email,
+        status: "ACTIVE",
+        active: true,
+        acceptedAtEpochMs: nowMs,
+        lastLoginEpochMs: nowMs,
+        updatedAtEpochMs: nowMs,
+      }, { merge: true });
+      if (legacy.id !== uid) {
+        await legacy.ref.delete().catch(() => undefined);
+      }
+      matchedTeamDoc = await db.collection("adminTeam").doc(uid).get();
+    }
+  }
+
+  if (!matchedTeamDoc || !matchedTeamDoc.exists) {
+    throw new HttpsError("permission-denied", "No active admin assignment or invitation found for this email.");
+  }
+  const data = matchedTeamDoc.data() || {};
+  const st = String(data.status || "").toUpperCase();
+  if (data.active !== true || (st !== "ACTIVE" && st !== "INVITED")) {
+    throw new HttpsError("permission-denied", `Admin access is ${st || "inactive"}.`);
+  }
+
+  const role = String(data.rolePreset || "ADMIN").toUpperCase();
+  const perms = Array.from(normalizeAdminPermissionsServer(data.permissions));
+  await db.collection("adminTeam").doc(uid).set({
+    status: "ACTIVE",
+    active: true,
+    acceptedAtEpochMs: Number(data.acceptedAtEpochMs || nowMs),
+    lastLoginEpochMs: nowMs,
+    updatedAtEpochMs: nowMs,
+  }, { merge: true });
+
+  const expiresAtEpochMs = nowMs + 30 * 60 * 1000;
+  await db.collection("adminSessions").doc(uid).set({
+    uid,
+    adminEmail: email,
+    role,
+    permissions: perms,
+    isFounderCeo: false,
+    active: true,
+    issuedAtEpochMs: nowMs,
+    expiresAtEpochMs,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "ADMIN_DEDICATED_LOGIN",
+    targetId: uid,
+    summary: `${email} verified dedicated admin session (${role}).`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    authorized: true,
+    role,
+    isFounderCeo: false,
+    permissions: perms,
+    expiresAtEpochMs,
+    message: `Dedicated ${role} session active.`,
+  };
+});
+
+/**
+ * 7C. Revoke Admin Member Sessions & Refresh Tokens
+ */
+export const revokeAdminMemberSessions = onCall(async (request) => {
+  const actorUid = request.auth?.uid;
+  const actorEmail = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!actorUid || !actorEmail) throw new HttpsError("unauthenticated", "Sign in required.");
+  const actorAccess = await resolveAdminAccess(actorUid, actorEmail, ["TEAM_REVOKE"]);
+  if (!actorAccess.authorized) {
+    throw new HttpsError("permission-denied", "Missing TEAM_REVOKE permission.");
+  }
+  const targetUid = String(request.data?.targetUid || "").trim();
+  if (!targetUid) throw new HttpsError("invalid-argument", "targetUid is required.");
+  const targetSnap = await db.collection("adminTeam").doc(targetUid).get();
+  const targetEmail = String(targetSnap.data()?.email || "").trim().toLowerCase();
+  const targetOwnership = await isFounderOrBackupOwner(targetUid, targetEmail);
+  if ((targetOwnership.isFounder || targetOwnership.isBackupOwner) && !actorAccess.isFounderCeo) {
+    throw new HttpsError("permission-denied", "Cannot revoke Founder or Backup Owner sessions.");
+  }
+  await db.collection("adminSessions").doc(targetUid).delete().catch(() => undefined);
+  await admin.auth().revokeRefreshTokens(targetUid).catch(() => undefined);
+  await db.collection("adminAuditLogs").add({
+    adminUid: actorUid,
+    actorUid,
+    adminEmail: actorEmail,
+    action: "ADMIN_SESSIONS_REVOKED",
+    targetId: targetUid,
+    summary: `Revoked active admin sessions & tokens for ${targetEmail || targetUid}.`,
+    timestampEpochMs: Date.now(),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true };
 });
 
 /**
@@ -1757,6 +2546,7 @@ const USER_DELETABLE_SUBCOLLECTIONS = [
   "moderationAppeals",
   "promotions",
   "aiCharacterMemory",
+  "redeemedCodes",
 ];
 
 async function deleteCollectionPaginated(
@@ -1907,6 +2697,30 @@ export const requestAccountDeletion = onCall(async (request) => {
   if (!uid) {
     throw new HttpsError("unauthenticated", "Your session has expired. Please sign in again.");
   }
+  const nowMs = Date.now();
+  // Enforcement ban & suspension guard: suspended accounts cannot self-delete to evade a ban
+  const userSnap = await db.collection("users").doc(uid).get();
+  if (userSnap.exists && userSnap.data()?.accountSuspended === true) {
+    throw new HttpsError(
+      "permission-denied",
+      "Suspended accounts cannot be self-deleted while an enforcement action is active."
+    );
+  }
+  if (email) {
+    const banSnap = await db.collection("enforcementBans").doc(sha256Hex(email)).get();
+    if (banSnap.exists) {
+      const banData = banSnap.data() || {};
+      const banActive = banData.active === true &&
+        (Number(banData.expiresAtEpochMs || 0) === 0 || Number(banData.expiresAtEpochMs || 0) > nowMs);
+      if (banActive) {
+        throw new HttpsError(
+          "permission-denied",
+          "Accounts with an active enforcement suspension cannot be deleted to bypass moderation."
+        );
+      }
+    }
+  }
+
   const backupCreated = Boolean(request.data?.backupCreated);
   const reqRef = db.collection("accountDeletionRequests").doc(uid);
   const existing = await reqRef.get();
@@ -1920,7 +2734,6 @@ export const requestAccountDeletion = onCall(async (request) => {
     return { status: currentStatus, message: "Your account deletion is being processed." };
   }
 
-  const nowMs = Date.now();
   await reqRef.set(
     {
       uid,
@@ -1978,4 +2791,714 @@ export const onAccountDeletionRequested = onDocumentCreated(
     await executeAccountDeletionWorkflow(uid, email);
   }
 );
+
+/**
+ * 10B. Check Account Enforcement / Suspension Status (Blocks Suspension Re-Registration Bypass)
+ */
+export const checkAccountEnforcementStatus = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in required.");
+  }
+  const nowMs = Date.now();
+  const userSnap = await db.collection("users").doc(uid).get();
+  const userData = userSnap.exists ? userSnap.data() || {} : {};
+  let suspended = userData.accountSuspended === true;
+  let reason = String(userData.suspensionReason || "");
+  let expiresAtEpochMs = Number(userData.suspensionExpiresAtEpochMs || 0);
+
+  // Auto-expire elapsed temporary suspension cleanly
+  if (suspended && expiresAtEpochMs > 0 && expiresAtEpochMs <= nowMs) {
+    await db.collection("users").doc(uid).set({
+      accountSuspended: false,
+      suspensionReason: "",
+      suspensionExpiresAtEpochMs: 0,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true }).catch(() => undefined);
+    if (email) {
+      await db.collection("enforcementBans").doc(sha256Hex(email)).set({
+        active: false,
+        restoredAtEpochMs: nowMs,
+      }, { merge: true }).catch(() => undefined);
+    }
+    suspended = false;
+    reason = "";
+    expiresAtEpochMs = 0;
+  }
+
+  if (!suspended && email) {
+    const banSnap = await db.collection("enforcementBans").doc(sha256Hex(email)).get();
+    if (banSnap.exists) {
+      const ban = banSnap.data() || {};
+      const banExpiry = Number(ban.expiresAtEpochMs || 0);
+      if (ban.active === true && (banExpiry === 0 || banExpiry > nowMs)) {
+        suspended = true;
+        reason = String(ban.reason || "Suspended by FameGram administration.");
+        expiresAtEpochMs = banExpiry;
+        // Propagate enforcement ban onto the newly created UID to prevent bypass
+        if (userSnap.exists) {
+          await db.collection("users").doc(uid).set({
+            accountSuspended: true,
+            suspensionReason: reason,
+            suspensionExpiresAtEpochMs: banExpiry,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true }).catch(() => undefined);
+        }
+      }
+    }
+  }
+
+  return {
+    isSuspended: suspended,
+    reason,
+    expiresAtEpochMs,
+    isPermanent: suspended && expiresAtEpochMs <= 0,
+  };
+});
+
+/**
+ * 11. Real Backend Admin System Statistics (FameGram 7.1)
+ *
+ * Uses Firestore `.count()` aggregations and explicit time-window queries across
+ * real registered collections (NEVER samples first 50 docs, NEVER counts simulated
+ * AI personas as real registered creators).
+ */
+export const getAdminSystemStatistics = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Admin sign-in required.");
+  const access = await resolveAdminAccess(uid, email, ["DASHBOARD_VIEW", "ANALYTICS_VIEW"]);
+  if (!access.authorized) {
+    throw new HttpsError("permission-denied", "Missing DASHBOARD_VIEW or ANALYTICS_VIEW permission.");
+  }
+
+  const windowRaw = String(request.data?.window || "ALL_TIME").trim().toUpperCase();
+  const nowMs = Date.now();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const windowStartMs = windowRaw === "TODAY"
+    ? nowMs - DAY_MS
+    : windowRaw === "LAST_7_DAYS"
+    ? nowMs - 7 * DAY_MS
+    : windowRaw === "LAST_30_DAYS"
+    ? nowMs - 30 * DAY_MS
+    : 0;
+  const windowStartTs = windowStartMs > 0
+    ? admin.firestore.Timestamp.fromMillis(windowStartMs)
+    : null;
+
+  const usersCol = db.collection("users");
+  const safeCount = async (q: FirebaseFirestore.Query): Promise<number> => {
+    try {
+      const agg = await q.count().get();
+      return Number(agg.data().count || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  const [
+    totalRegisteredUsers,
+    suspendedUsersCount,
+    basicSubscribersCount,
+    proSubscribersCount,
+    maxSubscribersCount,
+    activeSandboxCount,
+    activeUsersInWindow,
+    newRegistrationsInWindow,
+    totalCreatorProfiles,
+    pendingDeletionsCount,
+    activeRedeemCodesCount,
+    activeAdminTeamCount,
+    pendingInvitationsCount,
+    suspendedAdminTeamCount,
+    totalCommunitiesCount,
+    openModerationReportsCount,
+    auditEventsInWindowCount,
+    notificationFailuresInWindowCount,
+  ] = await Promise.all([
+    safeCount(usersCol),
+    safeCount(usersCol.where("accountSuspended", "==", true)),
+    safeCount(usersCol.where("isPremium", "==", true).where("subscriptionTier", "==", "BASIC")),
+    safeCount(usersCol.where("isPremium", "==", true).where("subscriptionTier", "==", "PRO")),
+    safeCount(usersCol.where("isPremium", "==", true).where("subscriptionTier", "==", "MAX")),
+    safeCount(usersCol.where("sandboxUnlimited", "==", true)),
+    windowStartMs > 0
+      ? safeCount(usersCol.where("lastWorldSyncEpochMs", ">=", windowStartMs))
+      : safeCount(usersCol),
+    windowStartTs
+      ? safeCount(usersCol.where("createdAt", ">=", windowStartTs))
+      : safeCount(usersCol),
+    safeCount(db.collection("public_profiles")),
+    safeCount(db.collection("accountDeletionRequests").where("status", "in", ["DELETION_PENDING", "CLEANING_DATA", "CLEANING_MEDIA", "FAILED_REQUIRES_RETRY"])),
+    safeCount(db.collection("redeemCodes").where("active", "==", true)),
+    safeCount(db.collection("adminTeam").where("active", "==", true).where("status", "==", "ACTIVE")),
+    safeCount(db.collection("adminTeam").where("status", "==", "INVITED")),
+    safeCount(db.collection("adminTeam").where("status", "==", "SUSPENDED")),
+    safeCount(db.collection("communities")),
+    safeCount(db.collection("moderationReports").where("status", "==", "OPEN")),
+    windowStartMs > 0
+      ? safeCount(db.collection("adminAuditLogs").where("timestampEpochMs", ">=", windowStartMs))
+      : safeCount(db.collection("adminAuditLogs")),
+    windowStartMs > 0
+      ? safeCount(db.collection("notificationDiagnostics").where("status", "==", "FAILED").where("createdAtEpochMs", ">=", windowStartMs))
+      : safeCount(db.collection("notificationDiagnostics").where("status", "==", "FAILED")),
+  ]);
+
+  const paidTotal = basicSubscribersCount + proSubscribersCount + maxSubscribersCount;
+  const freeUsersCount = Math.max(0, totalRegisteredUsers - paidTotal);
+
+  return {
+    window: windowRaw,
+    lastSyncedAtEpochMs: nowMs,
+    totalRegisteredUsers,
+    activeUsersInWindow,
+    newRegistrationsInWindow,
+    totalCreatorProfiles,
+    suspendedUsersCount,
+    pendingDeletionsCount,
+    freeUsersCount,
+    basicSubscribersCount,
+    proSubscribersCount,
+    maxSubscribersCount,
+    activeSandboxCount,
+    activeRedeemCodesCount,
+    activeAdminTeamCount,
+    pendingInvitationsCount,
+    suspendedAdminTeamCount,
+    totalCommunitiesCount,
+    openModerationReportsCount,
+    auditEventsInWindowCount,
+    notificationFailuresInWindowCount,
+    sourceLabel: "Firestore Server Aggregation (.count)",
+  };
+});
+
+/**
+ * 12. Authoritative User Suspension & Restoration (FameGram 7.1 — Auth + Claims + Firestore + Enforcement Ban)
+ *
+ * Replaces insecure client direct Firestore writes:
+ * - Verifies USERS_SUSPEND / USERS_RESTORE permission.
+ * - Protects Founder CEO, Backup Owner, and equal/higher-rank admins.
+ * - Disables/re-enables Firebase Auth account, revokes refresh tokens, sets custom claims (`suspended`),
+ *   writes authoritative Firestore `users/{uid}` + `enforcementBans/{emailHash}`, invalidates admin sessions,
+ *   and logs immutable `adminAuditLogs`.
+ */
+export const adminSetUserSuspension = onCall(async (request) => {
+  const actorUid = request.auth?.uid;
+  const actorEmail = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!actorUid || !actorEmail) throw new HttpsError("unauthenticated", "Admin sign-in required.");
+
+  const targetUid = String(request.data?.targetUid || "").trim();
+  const actionRaw = String(request.data?.action || (request.data?.suspended ? "SUSPEND" : "RESTORE"))
+    .trim()
+    .toUpperCase();
+  const isSuspend = actionRaw === "SUSPEND";
+  const reason = String(request.data?.reason || "").trim().slice(0, 240);
+  const durationHours = Math.max(0, Math.min(24 * 365 * 5, Number(request.data?.durationHours || 0)));
+
+  if (!targetUid) throw new HttpsError("invalid-argument", "targetUid is required.");
+  if (isSuspend && reason.length < 3) {
+    throw new HttpsError("invalid-argument", "A suspension reason (at least 3 characters) is required.");
+  }
+
+  const requiredPerm = isSuspend ? ["USERS_SUSPEND"] : ["USERS_RESTORE"];
+  const actorAccess = await resolveAdminAccess(actorUid, actorEmail, requiredPerm);
+  if (!actorAccess.authorized) {
+    throw new HttpsError("permission-denied", `Missing ${requiredPerm[0]} permission.`);
+  }
+  if (targetUid === actorUid && isSuspend) {
+    throw new HttpsError("failed-precondition", "You cannot suspend your own administrator account.");
+  }
+
+  // Load target user & check Founder/admin protection
+  const userRef = db.collection("users").doc(targetUid);
+  const [userSnap, targetTeamSnap] = await Promise.all([
+    userRef.get(),
+    db.collection("adminTeam").doc(targetUid).get(),
+  ]);
+  let authUser: admin.auth.UserRecord | null = null;
+  try {
+    authUser = await admin.auth().getUser(targetUid);
+  } catch {
+    authUser = null;
+  }
+
+  const targetEmail = String(
+    authUser?.email || userSnap.data()?.emailLower || userSnap.data()?.email || targetTeamSnap.data()?.email || ""
+  ).trim().toLowerCase();
+
+  const targetOwnership = await isFounderOrBackupOwner(targetUid, targetEmail);
+  if (targetOwnership.isFounder || targetOwnership.isBackupOwner) {
+    throw new HttpsError("permission-denied", "Founder CEO and Backup Owner accounts cannot be suspended.");
+  }
+  if (targetTeamSnap.exists && targetTeamSnap.data()?.active === true) {
+    const targetRole = String(targetTeamSnap.data()?.rolePreset || "ADMIN").toUpperCase();
+    const targetRank = ROLE_RANK[targetRole] ?? 20;
+    if (!actorAccess.isFounderCeo && targetRank >= actorAccess.rank) {
+      throw new HttpsError("permission-denied", "Cannot suspend an administrator of equal or higher rank.");
+    }
+  }
+
+  const nowMs = Date.now();
+  const expiresAtEpochMs = isSuspend && durationHours > 0 ? nowMs + durationHours * 60 * 60 * 1000 : 0;
+
+  // 1. Update Firebase Auth user state, custom claims, and revoke refresh tokens immediately
+  if (authUser) {
+    const existingClaims = authUser.customClaims || {};
+    await admin.auth().updateUser(targetUid, { disabled: isSuspend });
+    await admin.auth().setCustomUserClaims(targetUid, {
+      ...existingClaims,
+      suspended: isSuspend,
+      suspensionExpiresAtEpochMs: expiresAtEpochMs,
+    });
+    if (isSuspend) {
+      await admin.auth().revokeRefreshTokens(targetUid);
+    }
+  }
+
+  // 2. Authoritative Firestore user update
+  if (userSnap.exists) {
+    await userRef.set({
+      accountSuspended: isSuspend,
+      suspensionReason: isSuspend ? reason : "",
+      suspendedAtEpochMs: isSuspend ? nowMs : 0,
+      suspensionExpiresAtEpochMs: isSuspend ? expiresAtEpochMs : 0,
+      suspendedByUid: isSuspend ? actorUid : "",
+      restoredAtEpochMs: isSuspend ? 0 : nowMs,
+      restoredByUid: isSuspend ? "" : actorUid,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  }
+
+  // 3. Enforcement ban record keyed by email hash to block re-registration bypass
+  if (targetEmail) {
+    const emailHash = sha256Hex(targetEmail);
+    await db.collection("enforcementBans").doc(emailHash).set({
+      emailHash,
+      targetUid,
+      active: isSuspend,
+      reason: isSuspend ? reason : "",
+      expiresAtEpochMs: isSuspend ? expiresAtEpochMs : 0,
+      updatedByUid: actorUid,
+      updatedAtEpochMs: nowMs,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  }
+
+  // 4. Invalidate any active admin session for suspended user
+  if (isSuspend) {
+    await db.collection("adminSessions").doc(targetUid).delete().catch(() => undefined);
+  }
+
+  // 5. Immutable audit log
+  const durationLabel = !isSuspend
+    ? "restored"
+    : durationHours > 0
+    ? `${durationHours}h temporary`
+    : "permanent";
+  await db.collection("adminAuditLogs").add({
+    adminUid: actorUid,
+    actorUid,
+    adminEmail: actorEmail,
+    action: isSuspend ? "USER_SUSPENDED_AUTHORITATIVE" : "USER_RESTORED_AUTHORITATIVE",
+    targetId: targetUid,
+    summary: isSuspend
+      ? `Suspended ${targetEmail || targetUid} (${durationLabel}): ${reason}`
+      : `Restored ${targetEmail || targetUid} (${reason || "Enforcement lifted"})`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    ok: true,
+    targetUid,
+    suspended: isSuspend,
+    expiresAtEpochMs,
+    authSynced: Boolean(authUser),
+    message: isSuspend
+      ? `User suspended (${durationLabel}) and active sessions revoked.`
+      : "User account and authentication restored.",
+  };
+});
+
+/**
+ * 13. Emergency Founder Recovery System (FameGram 7.1 — Zero Hardcoded Master Password)
+ *
+ * Uses `founderSecurity/primary` (server-only), UID-bound primary & backup owners,
+ * `crypto.randomBytes` + `crypto.scryptSync` salted hashed one-time recovery codes,
+ * constant-time comparison, rate limiting, and immutable audit logging.
+ */
+interface HashedRecoveryCodeEntry {
+  id: string;
+  salt: string;
+  hash: string;
+  usedAtEpochMs: number;
+  revokedAtEpochMs: number;
+}
+
+function hashRecoveryCodeScrypt(rawCode: string, saltHex: string): string {
+  const normalized = rawCode.trim().toUpperCase().replace(/\s+/g, "");
+  return crypto.scryptSync(normalized, saltHex, 32).toString("hex");
+}
+
+function generateOneTimeRecoveryCode(): string {
+  const bytes = crypto.randomBytes(10).toString("hex").toUpperCase();
+  return `FG71-${bytes.slice(0, 5)}-${bytes.slice(5, 10)}-${bytes.slice(10, 15)}-${bytes.slice(15, 20)}`;
+}
+
+export const getFounderSecurityStatus = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in required.");
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (!ownership.isFounder && !ownership.isBackupOwner) {
+    throw new HttpsError("permission-denied", "Founder Security Center is restricted to the Founder CEO and verified Backup Owner.");
+  }
+
+  const ref = db.collection("founderSecurity").doc("primary");
+  let snap = await ref.get();
+  if (!snap.exists && ownership.isFounder) {
+    // Safely initialize UID-bound founderSecurity/primary on first verified Founder visit
+    await ref.set({
+      primaryFounderUid: uid,
+      primaryFounderEmail: email,
+      backupOwnerUid: "",
+      backupOwnerEmail: "",
+      recoveryCodes: [],
+      failedAttempts: 0,
+      lockedUntilEpochMs: 0,
+      lastCodeGeneratedAtEpochMs: 0,
+      lastRecoveryUsedAtEpochMs: 0,
+      createdAtEpochMs: Date.now(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    snap = await ref.get();
+  }
+  const d = snap.data() || {};
+  const codes: HashedRecoveryCodeEntry[] = Array.isArray(d.recoveryCodes) ? d.recoveryCodes : [];
+  const activeCount = codes.filter((c) => !c.usedAtEpochMs && !c.revokedAtEpochMs).length;
+  const usedCount = codes.filter((c) => Boolean(c.usedAtEpochMs)).length;
+  const revokedCount = codes.filter((c) => Boolean(c.revokedAtEpochMs) && !c.usedAtEpochMs).length;
+  const lockedUntil = Number(d.lockedUntilEpochMs || 0);
+
+  return {
+    configured: snap.exists,
+    primaryFounderUid: String(d.primaryFounderUid || uid),
+    primaryFounderEmail: String(d.primaryFounderEmail || email),
+    backupOwnerUid: String(d.backupOwnerUid || ""),
+    backupOwnerEmail: String(d.backupOwnerEmail || ""),
+    activeRecoveryCodesCount: activeCount,
+    usedRecoveryCodesCount: usedCount,
+    revokedRecoveryCodesCount: revokedCount,
+    lastCodeGeneratedAtEpochMs: Number(d.lastCodeGeneratedAtEpochMs || 0),
+    lastRecoveryUsedAtEpochMs: Number(d.lastRecoveryUsedAtEpochMs || 0),
+    isLockedOut: lockedUntil > Date.now(),
+    lockedUntilEpochMs: lockedUntil,
+  };
+});
+
+export const configureFounderBackupOwner = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in required.");
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (!ownership.isFounder) {
+    throw new HttpsError("permission-denied", "Only the primary Founder CEO can configure the verified Backup Owner.");
+  }
+  const backupEmail = String(request.data?.backupOwnerEmail || "").trim().toLowerCase();
+  const clearBackup = Boolean(request.data?.clearBackup);
+  const ref = db.collection("founderSecurity").doc("primary");
+  const nowMs = Date.now();
+
+  if (clearBackup) {
+    await ref.set({
+      primaryFounderUid: uid,
+      primaryFounderEmail: email,
+      backupOwnerUid: "",
+      backupOwnerEmail: "",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await db.collection("adminAuditLogs").add({
+      adminUid: uid,
+      actorUid: uid,
+      adminEmail: email,
+      action: "FOUNDER_BACKUP_OWNER_REMOVED",
+      targetId: "founderSecurity/primary",
+      summary: "Primary Founder removed backup owner assignment.",
+      timestampEpochMs: nowMs,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { ok: true, message: "Backup owner cleared." };
+  }
+
+  if (!backupEmail || !backupEmail.includes("@") || backupEmail === email) {
+    throw new HttpsError("invalid-argument", "Enter a different, valid registered email for the Backup Owner.");
+  }
+
+  let backupAuthUser: admin.auth.UserRecord;
+  try {
+    backupAuthUser = await admin.auth().getUserByEmail(backupEmail);
+  } catch {
+    throw new HttpsError("not-found", "Backup Owner email must be a verified registered Firebase Auth account.");
+  }
+
+  await ref.set({
+    primaryFounderUid: uid,
+    primaryFounderEmail: email,
+    backupOwnerUid: backupAuthUser.uid,
+    backupOwnerEmail: backupEmail,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "FOUNDER_BACKUP_OWNER_SET",
+    targetId: backupAuthUser.uid,
+    summary: `Configured verified Backup Owner: ${backupEmail}.`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, backupOwnerUid: backupAuthUser.uid, backupOwnerEmail: backupEmail, message: `Backup Owner set to ${backupEmail}.` };
+});
+
+export const generateFounderRecoveryCodes = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in required.");
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (!ownership.isFounder) {
+    throw new HttpsError("permission-denied", "Only the primary Founder CEO can generate emergency recovery codes.");
+  }
+  const nowMs = Date.now();
+  const count = 8;
+  const plaintextCodes: string[] = [];
+  const hashedEntries: HashedRecoveryCodeEntry[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const code = generateOneTimeRecoveryCode();
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = hashRecoveryCodeScrypt(code, salt);
+    plaintextCodes.push(code);
+    hashedEntries.push({
+      id: `rc_${nowMs}_${i}`,
+      salt,
+      hash,
+      usedAtEpochMs: 0,
+      revokedAtEpochMs: 0,
+    });
+  }
+
+  // Replace existing active codes so regenerated sets automatically invalidate older unused codes
+  await db.collection("founderSecurity").doc("primary").set({
+    primaryFounderUid: uid,
+    primaryFounderEmail: email,
+    recoveryCodes: hashedEntries,
+    failedAttempts: 0,
+    lockedUntilEpochMs: 0,
+    lastCodeGeneratedAtEpochMs: nowMs,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "FOUNDER_RECOVERY_CODES_GENERATED",
+    targetId: "founderSecurity/primary",
+    summary: `Generated ${count} new scrypt-hashed one-time Founder recovery codes (previous codes invalidated).`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Plaintext codes are returned ONCE in this response and NEVER persisted in plaintext
+  return {
+    codes: plaintextCodes,
+    generatedAtEpochMs: nowMs,
+    warning: "Store these one-time recovery codes offline right now. They will never be shown again.",
+  };
+});
+
+export const revokeFounderRecoveryCodes = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in required.");
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (!ownership.isFounder) {
+    throw new HttpsError("permission-denied", "Only the primary Founder CEO can revoke recovery codes.");
+  }
+  const nowMs = Date.now();
+  const ref = db.collection("founderSecurity").doc("primary");
+  const snap = await ref.get();
+  const prev: HashedRecoveryCodeEntry[] = Array.isArray(snap.data()?.recoveryCodes) ? snap.data()?.recoveryCodes : [];
+  const revoked = prev.map((c) => (c.usedAtEpochMs || c.revokedAtEpochMs ? c : { ...c, revokedAtEpochMs: nowMs }));
+  await ref.set({
+    recoveryCodes: revoked,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "FOUNDER_RECOVERY_CODES_REVOKED",
+    targetId: "founderSecurity/primary",
+    summary: "Revoked all active Founder emergency recovery codes.",
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true, message: "All active emergency recovery codes have been revoked." };
+});
+
+export const executeFounderRecovery = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in with Google before executing Founder recovery.");
+
+  const rawCode = String(request.data?.recoveryCode || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (rawCode.length < 12) {
+    throw new HttpsError("invalid-argument", "Enter a valid one-time Founder recovery code.");
+  }
+
+  const nowMs = Date.now();
+  const ref = db.collection("founderSecurity").doc("primary");
+
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw new HttpsError("failed-precondition", "Founder recovery codes have not been initialized.");
+    }
+    const d = snap.data() || {};
+    const lockedUntil = Number(d.lockedUntilEpochMs || 0);
+    if (lockedUntil > nowMs) {
+      const remMins = Math.ceil((lockedUntil - nowMs) / 60000);
+      throw new HttpsError("resource-exhausted", `Founder recovery temporarily locked. Retry in ${remMins} minute(s).`);
+    }
+
+    // Require caller to be either primary Founder or configured Backup Owner
+    const primaryEmail = String(d.primaryFounderEmail || "").toLowerCase();
+    const backupEmail = String(d.backupOwnerEmail || "").toLowerCase();
+    const isAuthorizedClaimant =
+      d.primaryFounderUid === uid ||
+      d.backupOwnerUid === uid ||
+      (primaryEmail && primaryEmail === email) ||
+      (backupEmail && backupEmail === email);
+    if (!isAuthorizedClaimant) {
+      throw new HttpsError("permission-denied", "Only the registered Primary Founder or Backup Owner may execute emergency recovery.");
+    }
+
+    const codes: HashedRecoveryCodeEntry[] = Array.isArray(d.recoveryCodes) ? [...d.recoveryCodes] : [];
+    let matchedIndex = -1;
+    for (let i = 0; i < codes.length; i++) {
+      const entry = codes[i];
+      if (entry.usedAtEpochMs || entry.revokedAtEpochMs) continue;
+      const candidateHash = hashRecoveryCodeScrypt(rawCode, entry.salt);
+      if (timingSafeHexEqual(candidateHash, entry.hash)) {
+        matchedIndex = i;
+        break;
+      }
+    }
+
+    if (matchedIndex < 0) {
+      const nextFails = Number(d.failedAttempts || 0) + 1;
+      const nextLock = nextFails >= 5 ? nowMs + 30 * 60 * 1000 : 0;
+      tx.set(ref, {
+        failedAttempts: nextFails,
+        lockedUntilEpochMs: nextLock,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      throw new HttpsError("permission-denied", "Invalid or already used recovery code.");
+    }
+
+    // Consume one-time code atomically & re-bind Founder ownership to recovered UID
+    codes[matchedIndex] = { ...codes[matchedIndex], usedAtEpochMs: nowMs };
+    tx.set(ref, {
+      primaryFounderUid: uid,
+      primaryFounderEmail: email,
+      recoveryCodes: codes,
+      failedAttempts: 0,
+      lockedUntilEpochMs: 0,
+      lastRecoveryUsedAtEpochMs: nowMs,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    const expiresAtEpochMs = nowMs + 30 * 60 * 1000;
+    tx.set(db.collection("adminSessions").doc(uid), {
+      uid,
+      adminEmail: email,
+      role: "CEO",
+      permissions: ["ALL"],
+      isFounderCeo: true,
+      active: true,
+      issuedAtEpochMs: nowMs,
+      expiresAtEpochMs,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    return { expiresAtEpochMs, codeId: codes[matchedIndex].id };
+  });
+
+  // Revoke any other potentially compromised admin sessions & lift accidental suspension on recovered founder
+  const otherSessions = await db.collection("adminSessions").limit(100).get();
+  const batch = db.batch();
+  otherSessions.docs.forEach((docSnap) => {
+    if (docSnap.id !== uid) batch.delete(docSnap.ref);
+  });
+  await batch.commit().catch(() => undefined);
+  await db.collection("users").doc(uid).set({
+    accountSuspended: false,
+    suspensionReason: "",
+    suspensionExpiresAtEpochMs: 0,
+  }, { merge: true }).catch(() => undefined);
+
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "FOUNDER_EMERGENCY_RECOVERY_EXECUTED",
+    targetId: result.codeId,
+    summary: `Emergency Founder recovery completed by ${email}; all other admin sessions revoked.`,
+    timestampEpochMs: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    ok: true,
+    expiresAtEpochMs: result.expiresAtEpochMs,
+    message: "Founder CEO access restored and all other admin sessions revoked.",
+  };
+});
+
+export const revokeAllAdminSessions = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  const email = String(request.auth?.token?.email || "").trim().toLowerCase();
+  if (!uid || !email) throw new HttpsError("unauthenticated", "Sign in required.");
+  const ownership = await isFounderOrBackupOwner(uid, email);
+  if (!ownership.isFounder) {
+    throw new HttpsError("permission-denied", "Only the Founder CEO can revoke all admin sessions.");
+  }
+  const snap = await db.collection("adminSessions").limit(200).get();
+  const batch = db.batch();
+  let revokedCount = 0;
+  snap.docs.forEach((docSnap) => {
+    if (docSnap.id !== uid) {
+      batch.delete(docSnap.ref);
+      revokedCount++;
+    }
+  });
+  await batch.commit();
+  await db.collection("adminAuditLogs").add({
+    adminUid: uid,
+    actorUid: uid,
+    adminEmail: email,
+    action: "FOUNDER_REVOKED_ALL_ADMIN_SESSIONS",
+    targetId: "adminSessions",
+    summary: `Founder revoked ${revokedCount} active admin session(s).`,
+    timestampEpochMs: Date.now(),
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { ok: true, revokedCount, message: `Revoked ${revokedCount} active admin session(s).` };
+});
 

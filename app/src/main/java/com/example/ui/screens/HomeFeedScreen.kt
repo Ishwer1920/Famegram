@@ -140,6 +140,8 @@ import com.example.ui.theme.BrandMagenta
 import com.example.ui.theme.BrandRoyalPurple
 import com.example.ui.theme.BrandStarGold
 import com.example.ui.theme.BrandSunsetCoral
+import com.example.ui.navigation.DmInboxPreservedState
+import com.example.ui.navigation.HomeFeedPreservedState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -220,15 +222,21 @@ fun HomeFeedScreen(
     pendingSponsorships: List<BrandSponsorship> = emptyList(),
     onAcceptCollab: (CollaborationInvite) -> Unit = {},
     onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
-    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {}
+    onNegotiateSponsorship: (BrandSponsorship) -> Unit = {},
+    preservedState: HomeFeedPreservedState = HomeFeedPreservedState(),
+    onPreservedStateChanged: (HomeFeedPreservedState) -> Unit = {},
+    dmPreservedState: DmInboxPreservedState = DmInboxPreservedState(),
+    onDmPreservedStateChanged: (DmInboxPreservedState) -> Unit = {}
 ) {
-    var feedSegment by remember { mutableIntStateOf(FeedSectionPage.INITIAL_PAGE.index) } // 0=For You, 1=Following, 2=Communities, 3=Messages
+    val initialPageIndex = preservedState.selectedSegment.coerceIn(0, FeedSectionPage.PAGE_COUNT - 1)
+    var feedSegment by remember { mutableIntStateOf(initialPageIndex) } // 0=For You, 1=Following, 2=Communities, 3=Messages
     val pagerState = rememberPagerState(
-        initialPage = FeedSectionPage.INITIAL_PAGE.index,
+        initialPage = initialPageIndex,
         pageCount = { FeedSectionPage.PAGE_COUNT }
     )
     LaunchedEffect(pagerState.currentPage) {
         feedSegment = pagerState.currentPage
+        onPreservedStateChanged(preservedState.copy(selectedSegment = pagerState.currentPage))
     }
     var commentTargetPost by remember { mutableStateOf<CreatorPost?>(null) }
     var commentDraft by remember { mutableStateOf("") }
@@ -606,7 +614,9 @@ fun HomeFeedScreen(
                         onAcceptCollab = onAcceptCollab,
                         onAcceptSponsorship = onAcceptSponsorship,
                         onNegotiateSponsorship = onNegotiateSponsorship,
-                        embeddedInFeed = true
+                        embeddedInFeed = true,
+                        preservedState = dmPreservedState,
+                        onPreservedStateChanged = onDmPreservedStateChanged
                     )
                 }
 

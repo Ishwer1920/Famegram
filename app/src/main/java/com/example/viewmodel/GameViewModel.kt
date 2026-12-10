@@ -19,6 +19,7 @@ import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CreatorEcosystemEngine
 import com.example.engine.DemoCommunityAccounts
+import com.example.engine.EntitlementResolver
 import com.example.engine.FollowerSimulationEngine
 import com.example.engine.LivingCommunityEngine
 import com.example.engine.MediaLibraryCatalog
@@ -30,6 +31,7 @@ import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.QuotaAction
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.QuotaStatus
+import com.example.engine.RedeemCodeEngine
 import com.example.engine.ReelsCatalog
 import com.example.engine.SandboxQuotaEngine
 import com.example.engine.SmartAudienceConversionEngine
@@ -421,16 +423,52 @@ class GameViewModel(
     private val _isSearchingProfiles = MutableStateFlow(false)
     val isSearchingProfiles: StateFlow<Boolean> = _isSearchingProfiles.asStateFlow()
 
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private var lastPublicSearchQuery: String = ""
+
+    private val _locallyHiddenProfileIds = MutableStateFlow<Set<String>>(emptySet())
+    val locallyHiddenProfileIds: StateFlow<Set<String>> = _locallyHiddenProfileIds.asStateFlow()
+
+    private val _identityDeletionState = MutableStateFlow(
+        com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState()
+    )
+    val identityDeletionState: StateFlow<com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState> =
+        _identityDeletionState.asStateFlow()
+
+    fun hideIdentityLocally(profileId: String) {
+        val activeId = currentProfile()?.activeProfileId?.ifBlank { "primary" } ?: "primary"
+        if (profileId == activeId) return
+        _locallyHiddenProfileIds.value = _locallyHiddenProfileIds.value + profileId
+    }
+
+    fun restoreHiddenIdentity(profileId: String) {
+        _locallyHiddenProfileIds.value = _locallyHiddenProfileIds.value - profileId
+    }
+
+    fun clearIdentityDeletionError() {
+        _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState()
+    }
+
+    fun retryPublicProfileSearch() {
+        searchPublicProfiles(lastPublicSearchQuery)
+    }
+
     fun searchPublicProfiles(query: String) {
+        lastPublicSearchQuery = query
         viewModelScope.launch {
             _isSearchingProfiles.value = true
+            _searchError.value = null
             try {
                 val results = repository.searchPublicProfiles(queryText = query, limit = 30L)
                 val blocked = currentProfile()?.blockedAccountIds.orEmpty().toSet()
                 _searchProfileResults.value = results.filterNot { rec ->
                     val compositeId = "${rec.ownerUserId}_${rec.profileId}"
-                    rec.profileId in blocked || compositeId in blocked
+                    rec.profileId in blocked || compositeId in blocked || rec.ownerUserId in blocked
                 }
+            } catch (e: Exception) {
+                _searchError.value = e.localizedMessage?.take(140) ?: "Search temporarily unavailable. Tap Retry."
             } finally {
                 _isSearchingProfiles.value = false
             }
@@ -662,19 +700,26 @@ class GameViewModel(
     ) {
         viewModelScope.launch {
             val snapshot = com.example.data.PersistentBackupManager.decodeSnapshot(summary.rawJson)
-            if (snapshot == null) {
-                _snackbarEvents.tryEmit("Backup file could not be verified.")
+            val guard = com.example.engine.AccountLifecycleCoordinator.canRestoreBackup(
+                signedInEmail = userEmail,
+                backupEmailHash = summary.emailHash,
+                snapshot = snapshot,
+                isAccountSuspended = currentProfile()?.accountSuspended == true
+            )
+            if (guard is com.example.engine.AccountLifecycleCoordinator.GuardResult.Blocked) {
+                _snackbarEvents.tryEmit(guard.message)
                 return@launch
             }
-            val res = repository.restoreBackupSnapshotToCloud(currentUserId, snapshot)
+            val verifiedSnapshot = snapshot ?: return@launch
+            val res = repository.restoreBackupSnapshotToCloud(currentUserId, verifiedSnapshot)
             if (res.isSuccess) {
                 _detectedPhoneBackup.value = null
                 val themeCb = onThemeRestored ?: onThemeRestoredCallback
-                if (snapshot.themeMode.isNotBlank()) {
-                    themeCb?.invoke(snapshot.themeMode)
+                if (verifiedSnapshot.themeMode.isNotBlank()) {
+                    themeCb?.invoke(verifiedSnapshot.themeMode)
                 }
                 retryProfileInit()
-                _snackbarEvents.tryEmit("Restored ${snapshot.creatorProfiles.size.coerceAtLeast(1)} creator profile(s) from backup!")
+                _snackbarEvents.tryEmit("Restored ${verifiedSnapshot.creatorProfiles.size.coerceAtLeast(1)} creator profile(s) from backup!")
             } else {
                 _snackbarEvents.tryEmit("Could not restore backup: ${res.exceptionOrNull()?.localizedMessage ?: "error"}")
             }
@@ -1006,6 +1051,11 @@ class GameViewModel(
                     .take(15)
 
                 val knownHandles = followers.value.map { it.username }
+                val nowForChurn = System.currentTimeMillis()
+                val recentCreatedProfiles = creatorProfiles.value.count { slot ->
+                    slot.createdAtEpochMs > 0L &&
+                        (nowForChurn - slot.createdAtEpochMs) <= com.example.engine.NewCreatorDiscoveryEngine.ANTI_EXPLOIT_ACCOUNT_CHURN_COOLDOWN_MS
+                }
                 val sim = FollowerSimulationEngine.simulatePostEngagement(
                     currentFollowers = profile.followerCount,
                     reputation = profile.reputation,
@@ -1016,7 +1066,10 @@ class GameViewModel(
                     taggedUsers = taggedUsers,
                     audioTrack = audioTrack,
                     isReel = isVideo,
-                    knownFollowerHandles = knownHandles
+                    knownFollowerHandles = knownHandles,
+                    nicheCategory = profile.category,
+                    isOriginalContent = true,
+                    recentAccountCreationsInWindow = recentCreatedProfiles
                 )
 
                 val activeDeal = sponsorships.value.firstOrNull {
@@ -3037,46 +3090,72 @@ class GameViewModel(
         }
     }
 
+    private val _isRedeemingCode = MutableStateFlow(false)
+    val isRedeemingCode: StateFlow<Boolean> = _isRedeemingCode.asStateFlow()
+
     fun redeemAccessCode(code: String, onError: (String) -> Unit) {
-        if (currentProfile() == null) return
-        when (val result = QuotaAndLoyaltyEngine.validateAccessCode(code, BuildConfig.DEBUG)) {
-            is AccessCodeValidationResult.UnlockedDev -> {
-                viewModelScope.launch {
-                    val res = repository.redeemDevAccessCode(currentUserId, result.grant)
-                    if (res.isSuccess) {
-                        val grant = result.grant
-                        if (grant.grantedTier != null) {
-                            _premiumUnlockedEvent.value = true
-                            emitInAppAndPersistNotification(
-                                type = "MILESTONE",
-                                title = "${grant.label} Activated!",
-                                actorHandle = "famegram_vip",
-                                message = "Access code applied: ${grant.label} is now active on your account.",
-                                deepLinkDestination = "premium"
-                            )
-                        }
-                        if (grant.grantsSandbox) {
-                            _sandboxUnlockedEvent.value = true
-                            emitInAppAndPersistNotification(
-                                type = "MILESTONE",
-                                title = "Sandbox Membership Activated!",
-                                actorHandle = "famegram_sandbox",
-                                message = "Access code applied: ${grant.label} unlocked in Settings → Sandbox.",
-                                deepLinkDestination = "sandbox"
-                            )
-                        }
-                        _snackbarEvents.tryEmit("Activated: ${grant.label}")
-                    } else {
-                        onError("Could not redeem access code right now. Please try again.")
+        if (currentProfile() == null) {
+            onError("Sign in to redeem an access code.")
+            return
+        }
+        if (_isRedeemingCode.value) return
+        val formatError = RedeemCodeEngine.validateFormat(code)
+        if (formatError != null) {
+            onError(formatError)
+            return
+        }
+        viewModelScope.launch {
+            _isRedeemingCode.value = true
+            try {
+                val res = repository.redeemAccessCodeViaBackend(code)
+                res.onSuccess { outcome ->
+                    if (!outcome.grantedTier.isNullOrBlank()) {
+                        _premiumUnlockedEvent.value = true
+                        emitInAppAndPersistNotification(
+                            type = "MILESTONE",
+                            title = "FameGram ${outcome.grantedTier} Activated!",
+                            actorHandle = "famegram_vip",
+                            message = outcome.message,
+                            deepLinkDestination = "premium"
+                        )
                     }
+                    if (outcome.grantsSandbox) {
+                        _sandboxUnlockedEvent.value = true
+                        emitInAppAndPersistNotification(
+                            type = "MILESTONE",
+                            title = "Sandbox Membership Activated!",
+                            actorHandle = "famegram_sandbox",
+                            message = outcome.message,
+                            deepLinkDestination = "sandbox"
+                        )
+                    }
+                    _snackbarEvents.tryEmit(outcome.message)
+                }.onFailure { err ->
+                    val raw = err.localizedMessage.orEmpty()
+                    val friendly = when {
+                        raw.contains("UNAVAILABLE", ignoreCase = true) ||
+                            raw.contains("DEADLINE", ignoreCase = true) ||
+                            raw.contains("network", ignoreCase = true) ->
+                            "Could not reach the redemption server. Check your connection and try again."
+                        raw.isNotBlank() -> raw
+                        else -> "Invalid or expired access code. Please check the code and retry."
+                    }
+                    onError(friendly)
                 }
+            } finally {
+                _isRedeemingCode.value = false
             }
-            AccessCodeValidationResult.RequiresBackendValidation -> {
-                onError("Production access codes are verified securely via the redeemAccessCode Cloud Function.")
-            }
-            is AccessCodeValidationResult.Invalid -> {
-                onError(result.message)
-            }
+        }
+    }
+
+    fun syncRedeemedEntitlements() {
+        if (currentProfile() == null) return
+        viewModelScope.launch {
+            repository.syncRedeemedEntitlementsViaBackend()
+                .onSuccess { msg -> _snackbarEvents.tryEmit(msg) }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not sync entitlements right now.")
+                }
         }
     }
 
@@ -3257,23 +3336,58 @@ class GameViewModel(
         }
     }
 
-    fun deleteSingleCreatorProfile(profileId: String) {
+    fun deleteSingleCreatorProfile(profileId: String, confirmUsername: String = "") {
         val current = currentProfile() ?: return
         val slots = creatorProfiles.value
         if (slots.size <= 1) {
-            _snackbarEvents.tryEmit("You have only 1 profile. Use Delete Entire Account to erase your FameGram account.")
+            val msg = "You have only 1 profile. Use Delete Entire Account to erase your FameGram account."
+            _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.ERROR,
+                errorMessage = msg
+            )
+            _snackbarEvents.tryEmit(msg)
+            return
+        }
+        val targetSlot = slots.firstOrNull { it.id == profileId }
+        if (confirmUsername.isNotBlank() && targetSlot != null &&
+            !com.example.engine.IdentityDeletionCoordinator.isExplicitConfirmationValid(confirmUsername, targetSlot.username)
+        ) {
+            val msg = "Confirmation username did not match @${targetSlot.username}."
+            _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.ERROR,
+                errorMessage = msg
+            )
+            _snackbarEvents.tryEmit(msg)
             return
         }
         viewModelScope.launch {
             val currentSlotId = current.activeProfileId.ifBlank { "primary" }
             if (profileId == currentSlotId) {
                 val fallback = slots.firstOrNull { it.id != profileId } ?: return@launch
+                _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                    status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.SWITCHING_BEFORE_DELETE,
+                    message = "Switching active identity to @${fallback.username}..."
+                )
                 switchCreatorProfile(fallback.id)
             }
+            _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.DELETING_CLOUD_DATA,
+                message = "Permanently deleting identity data..."
+            )
             repository.deleteCreatorProfileSlot(currentUserId, profileId).onSuccess {
+                _locallyHiddenProfileIds.value = _locallyHiddenProfileIds.value - profileId
+                _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                    status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.COMPLETED,
+                    message = "Creator identity permanently deleted."
+                )
                 _snackbarEvents.tryEmit("Profile deleted. Your FameGram account and subscription remain active.")
-            }.onFailure {
-                _snackbarEvents.tryEmit("Could not delete profile.")
+            }.onFailure { err ->
+                val msg = err.localizedMessage?.take(140) ?: "Could not delete profile."
+                _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                    status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.ERROR,
+                    errorMessage = msg
+                )
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }
@@ -3345,6 +3459,18 @@ class GameViewModel(
         onDeleted: () -> Unit
     ) {
         if (_isDeletingAccount.value) return
+        val guard = com.example.engine.AccountLifecycleCoordinator.canSelfDeleteAccount(
+            profile = currentProfile()
+        )
+        if (guard is com.example.engine.AccountLifecycleCoordinator.GuardResult.Blocked) {
+            _accountDeletionState.value = com.example.model.AccountDeletionUiState(
+                status = com.example.model.AccountDeletionStatus.FAILED_REQUIRES_RETRY,
+                lastError = guard.message,
+                canRetry = false
+            )
+            _snackbarEvents.tryEmit(guard.message)
+            return
+        }
         viewModelScope.launch {
             _isDeletingAccount.value = true
             try {
@@ -3780,7 +3906,7 @@ class GameViewModel(
     ) {
         val profile = currentProfile() ?: return
         if (_isLaunchingPromotion.value) return
-        val hasUnlimitedSandboxCoins = SandboxQuotaEngine.hasUnlimitedSimulatedCoins(profile)
+        val hasUnlimitedSandboxCoins = EntitlementResolver.hasActiveSandbox(profile)
         val rawCost = customCostOverride?.coerceAtLeast(1L) ?: plan.defaultCoins
         val effectiveCost = if (hasUnlimitedSandboxCoins) 0L else rawCost
         if (post.userId.isNotBlank() && post.userId != currentUserId) {
@@ -3795,8 +3921,9 @@ class GameViewModel(
             contentId = post.id,
             plan = plan,
             costCoins = effectiveCost,
-            currentCoins = if (hasUnlimitedSandboxCoins) Long.MAX_VALUE / 4L else profile.coins,
-            existingCampaigns = promotions.value
+            currentCoins = profile.coins,
+            existingCampaigns = promotions.value,
+            hasActiveSandbox = hasUnlimitedSandboxCoins
         )
         if (validationError != null) {
             _snackbarEvents.tryEmit(validationError)
@@ -3811,7 +3938,8 @@ class GameViewModel(
                     post = post,
                     plan = plan,
                     followerCount = profile.followerCount,
-                    customCost = rawCost
+                    customCost = rawCost,
+                    hasActiveSandbox = hasUnlimitedSandboxCoins
                 )
                 val idempotencyKey = PromotionAndWalletEngine.generateIdempotencyKey(
                     userId = currentUserId,
@@ -4913,9 +5041,9 @@ class GameViewModel(
     fun launchCommunityAdCampaign(community: Community, plan: PromotionPlan) {
         if (_isLaunchingPromotion.value) return
         val profile = currentProfile() ?: return
-        val hasUnlimitedSimulatedCoins = SandboxQuotaEngine.hasUnlimitedSimulatedCoins(profile)
+        val hasUnlimitedSimulatedCoins = EntitlementResolver.hasActiveSandbox(profile)
         val effectiveCost = if (hasUnlimitedSimulatedCoins) 0L else plan.defaultCoinCost
-        if (!hasUnlimitedSimulatedCoins && profile.coins < plan.defaultCoinCost) {
+        if (!EntitlementResolver.canAffordVirtualSpend(profile, plan.defaultCoinCost)) {
             _snackbarEvents.tryEmit("Need ${plan.defaultCoinCost} Creator Coins (available: ${profile.coins}).")
             return
         }

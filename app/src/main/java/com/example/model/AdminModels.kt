@@ -89,6 +89,7 @@ enum class AdminPermission(
     SUBSCRIPTIONS_VIEW("SUBSCRIPTIONS_VIEW", "View subscription status", AdminPermissionCategory.SUBSCRIPTIONS),
     SUBSCRIPTIONS_TRANSACTIONS("SUBSCRIPTIONS_TRANSACTIONS", "View transaction information", AdminPermissionCategory.SUBSCRIPTIONS),
     SUBSCRIPTIONS_SUPPORT("SUBSCRIPTIONS_SUPPORT", "Manage support cases", AdminPermissionCategory.SUBSCRIPTIONS),
+    REDEEM_CODES_MANAGE("REDEEM_CODES_MANAGE", "Manage redeem codes", AdminPermissionCategory.SUBSCRIPTIONS),
 
     // AI Management
     AI_VIEW("AI_VIEW", "View AI creator activity", AdminPermissionCategory.AI_MANAGEMENT),
@@ -98,13 +99,16 @@ enum class AdminPermission(
     // Team Management
     TEAM_VIEW("TEAM_VIEW", "View team members", AdminPermissionCategory.TEAM_MANAGEMENT),
     TEAM_INVITE("TEAM_INVITE", "Invite teammates", AdminPermissionCategory.TEAM_MANAGEMENT),
+    TEAM_EDIT_ROLES("TEAM_EDIT_ROLES", "Edit teammate roles", AdminPermissionCategory.TEAM_MANAGEMENT),
     TEAM_ASSIGN_PERMS("TEAM_ASSIGN_PERMS", "Assign permissions", AdminPermissionCategory.TEAM_MANAGEMENT),
-    TEAM_REVOKE("TEAM_REVOKE", "Revoke permissions", AdminPermissionCategory.TEAM_MANAGEMENT),
+    TEAM_REVOKE("TEAM_REVOKE", "Revoke or suspend teammates", AdminPermissionCategory.TEAM_MANAGEMENT),
 
     // System
     SYSTEM_HEALTH("SYSTEM_HEALTH", "View backend health", AdminPermissionCategory.SYSTEM),
     AUDIT_LOGS("AUDIT_LOGS", "View audit logs", AdminPermissionCategory.SYSTEM),
-    SYSTEM_SETTINGS("SYSTEM_SETTINGS", "Manage system settings", AdminPermissionCategory.SYSTEM);
+    SYSTEM_SETTINGS("SYSTEM_SETTINGS", "Manage system settings", AdminPermissionCategory.SYSTEM),
+    ANNOUNCEMENTS_SEND("ANNOUNCEMENTS_SEND", "Send announcements", AdminPermissionCategory.SYSTEM),
+    FOUNDER_RECOVERY_MANAGE("FOUNDER_RECOVERY_MANAGE", "Founder recovery center", AdminPermissionCategory.SYSTEM);
 
     companion object {
         val ALL_KEYS: Set<String> = entries.map { it.key }.toSet()
@@ -112,7 +116,12 @@ enum class AdminPermission(
         fun byCategory(): Map<AdminPermissionCategory, List<AdminPermission>> =
             entries.groupBy { it.category }
 
-        /** Maps legacy permission tags (e.g. ANALYTICS, USERS, FEATURES, TEAM_MANAGE) to canonical granular permissions. */
+        /**
+         * Maps legacy permission tags to canonical granular permissions (FameGram 7.1).
+         * - TEAM_ASSIGN_PERMS <-> TEAM_EDIT_ROLES unify cleanly for role/permission editing.
+         * - TEAM_INVITE is NEVER expanded into TEAM_EDIT_ROLES or TEAM_ASSIGN_PERMS so
+         *   invite-only admins cannot escalate privileges.
+         */
         fun expandLegacyPermissions(rawPermissions: Collection<String>): Set<String> {
             val out = mutableSetOf<String>()
             rawPermissions.forEach { raw ->
@@ -124,9 +133,13 @@ enum class AdminPermission(
                     "FEATURES" -> out.addAll(listOf(SYSTEM_SETTINGS.key, CONTENT_VIEW.key, CONTENT_MODERATE.key))
                     "PRICING", "PROMOTIONS" -> out.addAll(listOf(SUBSCRIPTIONS_VIEW.key, SYSTEM_SETTINGS.key))
                     "COMMUNITIES" -> out.addAll(listOf(COMMUNITIES_VIEW.key, COMMUNITIES_MODERATE.key, COMMUNITIES_REPORTS.key))
-                    "ANNOUNCEMENTS" -> out.addAll(listOf(CONTENT_VIEW.key, SYSTEM_SETTINGS.key))
+                    "ANNOUNCEMENTS" -> out.addAll(listOf(CONTENT_VIEW.key, ANNOUNCEMENTS_SEND.key))
                     "SUPPORT" -> out.addAll(listOf(USERS_VIEW.key, USERS_SEARCH.key, SUBSCRIPTIONS_VIEW.key, SUBSCRIPTIONS_SUPPORT.key))
-                    "TEAM_MANAGE" -> out.addAll(listOf(TEAM_VIEW.key, TEAM_INVITE.key, TEAM_ASSIGN_PERMS.key, TEAM_REVOKE.key))
+                    "SYSTEM_CONFIG" -> out.add(SYSTEM_SETTINGS.key)
+                    "AUDIT_VIEW" -> out.add(AUDIT_LOGS.key)
+                    "MODERATION_MANAGE" -> out.addAll(listOf(CONTENT_MODERATE.key, CONTENT_REMOVE.key, COMMUNITIES_MODERATE.key, USERS_REPORTS.key))
+                    "TEAM_MANAGE" -> out.addAll(listOf(TEAM_VIEW.key, TEAM_INVITE.key, TEAM_EDIT_ROLES.key, TEAM_ASSIGN_PERMS.key, TEAM_REVOKE.key))
+                    "TEAM_ASSIGN_PERMS", "TEAM_EDIT_ROLES" -> out.addAll(listOf(TEAM_EDIT_ROLES.key, TEAM_ASSIGN_PERMS.key))
                     else -> if (norm in ALL_KEYS) out.add(norm)
                 }
             }
@@ -317,6 +330,68 @@ data class AdminUserSummary(
     val reportedCount: Int = 0,
     val suspended: Boolean = false,
     val suspensionReason: String = "",
+    val suspensionExpiresAtEpochMs: Long = 0L,
     val activeProfileId: String = "primary",
     val accountDeletionStatus: String = ""
+)
+
+enum class AdminStatsTimeWindow(val id: String, val label: String) {
+    TODAY("TODAY", "Today"),
+    LAST_7_DAYS("LAST_7_DAYS", "7 Days"),
+    LAST_30_DAYS("LAST_30_DAYS", "30 Days"),
+    ALL_TIME("ALL_TIME", "All Time")
+}
+
+data class AdminSystemStatistics(
+    val window: AdminStatsTimeWindow = AdminStatsTimeWindow.ALL_TIME,
+    val lastSyncedAtEpochMs: Long = 0L,
+    // Creator metrics (real registered accounts only — excludes simulated personas)
+    val totalRegisteredUsers: Long = 0L,
+    val activeUsersInWindow: Long = 0L,
+    val newRegistrationsInWindow: Long = 0L,
+    val totalCreatorProfiles: Long = 0L,
+    val suspendedUsersCount: Long = 0L,
+    val pendingDeletionsCount: Long = 0L,
+    // Subscription metrics
+    val freeUsersCount: Long = 0L,
+    val basicSubscribersCount: Long = 0L,
+    val proSubscribersCount: Long = 0L,
+    val maxSubscribersCount: Long = 0L,
+    val activeSandboxCount: Long = 0L,
+    val activeRedeemCodesCount: Long = 0L,
+    // Team metrics
+    val activeAdminTeamCount: Long = 0L,
+    val pendingInvitationsCount: Long = 0L,
+    val suspendedAdminTeamCount: Long = 0L,
+    // Platform metrics
+    val totalCommunitiesCount: Long = 0L,
+    val openModerationReportsCount: Long = 0L,
+    val auditEventsInWindowCount: Long = 0L,
+    val notificationFailuresInWindowCount: Long = 0L,
+    val sourceLabel: String = "Backend Aggregation"
+)
+
+data class FounderSecurityStatus(
+    val configured: Boolean = false,
+    val primaryFounderUid: String = "",
+    val primaryFounderEmail: String = "",
+    val backupOwnerUid: String = "",
+    val backupOwnerEmail: String = "",
+    val activeRecoveryCodesCount: Int = 0,
+    val usedRecoveryCodesCount: Int = 0,
+    val revokedRecoveryCodesCount: Int = 0,
+    val lastCodeGeneratedAtEpochMs: Long = 0L,
+    val lastRecoveryUsedAtEpochMs: Long = 0L,
+    val isLockedOut: Boolean = false,
+    val lockedUntilEpochMs: Long = 0L
+)
+
+data class TeamInviteOutcome(
+    val uid: String,
+    val email: String,
+    val status: String,
+    val emailDeliveryStatus: String, // SENT | NOT_CONFIGURED | FAILED
+    val emailDeliveryNote: String,
+    val oneTimeActivationCode: String = "",
+    val message: String
 )

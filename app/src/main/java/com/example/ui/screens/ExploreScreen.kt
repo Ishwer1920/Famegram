@@ -614,6 +614,95 @@ fun ExploreScreen(
             }
         }
 
+        // FameGram 7.1: Emerging Creators Discovery Row (Simulated)
+        if (query.isBlank() && (searchTab == "All" || searchTab == "Creators")) {
+            item(key = "emerging_creators_discovery_row") {
+                val emergingCreators = remember(profile.category, profile.interests, profile.blockedAccountIds, profile.prioritizeNewCreators) {
+                    com.example.engine.NewCreatorDiscoveryEngine.recommendEmergingCreators(profile, limit = 6)
+                }
+                if (emergingCreators.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Emerging Creators",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Simulated Discovery",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BrandEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(emergingCreators, key = { it.id }) { rec ->
+                                Surface(
+                                    onClick = { onOpenPersonaProfile(rec.persona) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.35f)),
+                                    modifier = Modifier.width(196.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CreatorAvatar(
+                                                initials = rec.persona.name.take(2).uppercase(),
+                                                colorHex = rec.persona.avatarColorHex,
+                                                mediaKey = rec.persona.samplePostMediaKey,
+                                                size = 38.dp
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = rec.persona.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "@${rec.persona.handle}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${rec.stageBadge} • ${formatCompactCount(rec.persona.simulatedFollowers)} followers",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandAmber,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = rec.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Trending Topics Section
         if (showTrending && globalBundle.trendingTopics.isNotEmpty()) {
             item(key = "trending_topics_section") {

@@ -528,8 +528,9 @@ fun CommunityPromotionDashboardSheet(
             }
 
             // Primary Launch Button
+            val hasSandboxCoins = com.example.engine.EntitlementResolver.hasActiveSandbox(profile)
             val canAfford = selectedChannel != SmartAudienceConversionEngine.PromoChannel.AD ||
-                profile.coins >= selectedPlan.defaultCoinCost
+                com.example.engine.EntitlementResolver.canAffordVirtualSpend(profile, selectedPlan.defaultCoinCost)
             Button(
                 onClick = {
                     onDismiss()
@@ -551,8 +552,11 @@ fun CommunityPromotionDashboardSheet(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (selectedChannel == SmartAudienceConversionEngine.PromoChannel.AD) {
-                        if (canAfford) "Launch ${selectedPlan.title} Ad (${selectedPlan.defaultCoinCost} Coins)"
-                        else "Need ${selectedPlan.defaultCoinCost} Coins"
+                        when {
+                            hasSandboxCoins -> "Launch ${selectedPlan.title} Ad (Sandbox Unlimited)"
+                            canAfford -> "Launch ${selectedPlan.title} Ad (${selectedPlan.defaultCoinCost} Coins)"
+                            else -> "Need ${selectedPlan.defaultCoinCost} Coins"
+                        }
                     } else {
                         "Publish ${selectedChannel.label} with JOIN CTA"
                     },

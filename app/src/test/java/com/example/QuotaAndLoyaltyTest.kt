@@ -88,7 +88,7 @@ class QuotaAndLoyaltyTest {
         assertFalse(FollowerSimulationEngine.validateSandboxCode("premium"))
         assertFalse(FollowerSimulationEngine.validateSandboxCode("12345"))
         assertEquals(
-            AccessCodeValidationResult.UnlockedDev(AccessCodeGrant.SANDBOX_ONE_YEAR),
+            AccessCodeValidationResult.RequiresBackendValidation,
             QuotaAndLoyaltyEngine.validateAccessCode("12345", isDebugBuild = true)
         )
     }

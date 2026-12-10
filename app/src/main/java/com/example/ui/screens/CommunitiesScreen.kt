@@ -107,6 +107,7 @@ import com.example.ui.theme.FameGold
 import com.example.ui.theme.FameRose
 import com.example.ui.theme.GlassVariant
 import com.example.ui.theme.LiquidGlassCard
+import com.example.ui.navigation.CommunitiesHubPreservedState
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -167,14 +168,37 @@ fun CommunitiesHubScreen(
         coverPreset: String,
         isPrivate: Boolean,
         rules: List<String>
-    ) -> Unit
+    ) -> Unit,
+    preservedState: CommunitiesHubPreservedState = CommunitiesHubPreservedState(),
+    onPreservedStateChanged: (CommunitiesHubPreservedState) -> Unit = {}
 ) {
-    var searchInput by remember { mutableStateOf("") }
-    var debouncedQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf("FOR_YOU") }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var searchInput by remember { mutableStateOf(preservedState.searchInput) }
+    var debouncedQuery by remember { mutableStateOf(preservedState.searchInput.trim()) }
+    var selectedFilter by remember { mutableStateOf(preservedState.selectedFilter) }
+    var selectedCategory by remember { mutableStateOf(preservedState.selectedCategory) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = preservedState.firstVisibleIndex,
+        initialFirstVisibleItemScrollOffset = preservedState.firstVisibleOffset
+    )
+
+    LaunchedEffect(
+        searchInput,
+        selectedFilter,
+        selectedCategory,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset
+    ) {
+        onPreservedStateChanged(
+            CommunitiesHubPreservedState(
+                searchInput = searchInput,
+                selectedFilter = selectedFilter,
+                selectedCategory = selectedCategory,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleOffset = listState.firstVisibleItemScrollOffset
+            )
+        )
+    }
 
     LaunchedEffect(searchInput) {
         delay(220L)

@@ -105,21 +105,117 @@ object AdminSecurityEngine {
     }
 
     /**
+     * Strictly checks whether an actor may INVITE a new teammate with [targetRole].
+     * - Requires `TEAM_INVITE`.
+     * - Non-Founder admins can NEVER invite `CEO` or a role with equal/higher rank than their own.
+     * - Invite-only admins cannot attach custom escalated permissions (enforced separately).
+     */
+    fun canInviteNewTeamMember(
+        actorSession: AdminSession?,
+        targetRole: AdminRolePreset
+    ): Boolean {
+        if (actorSession == null || !actorSession.isValidAt()) return false
+        val actorIsFounder = actorSession.isFounderCeo || isAllowlistedAdminEmail(actorSession.adminEmail)
+        if (actorIsFounder) return true
+        if (targetRole == AdminRolePreset.CEO) return false
+        if (!actorSession.hasPermission(AdminPermission.TEAM_INVITE)) return false
+        val actorRank = AdminRolePreset.fromId(actorSession.role).privilegeRank
+        return targetRole.privilegeRank < actorRank
+    }
+
+    /**
+     * Strictly checks whether an actor may EDIT an existing teammate's role or custom permissions.
+     * - Requires `TEAM_EDIT_ROLES` OR `TEAM_ASSIGN_PERMS` (`TEAM_INVITE` alone is NOT sufficient!).
+     * - Non-Founder admins can NEVER modify `CEO` or promote/demote equal/higher-ranked roles.
+     * - Also verifies requested permissions do not exceed the actor's own granted permissions.
+     */
+    fun canEditTeamMemberPermissions(
+        actorSession: AdminSession?,
+        targetRole: AdminRolePreset,
+        existingTargetRole: AdminRolePreset? = null,
+        requestedPermissions: Collection<String> = emptyList()
+    ): Boolean {
+        if (actorSession == null || !actorSession.isValidAt()) return false
+        val actorIsFounder = actorSession.isFounderCeo || isAllowlistedAdminEmail(actorSession.adminEmail)
+        if (actorIsFounder) return true
+        if (targetRole == AdminRolePreset.CEO || existingTargetRole == AdminRolePreset.CEO) {
+            return false
+        }
+        val hasEditPerm = actorSession.hasPermission(AdminPermission.TEAM_EDIT_ROLES) ||
+            actorSession.hasPermission(AdminPermission.TEAM_ASSIGN_PERMS)
+        if (!hasEditPerm) return false
+        val actorRank = AdminRolePreset.fromId(actorSession.role).privilegeRank
+        if (targetRole.privilegeRank >= actorRank) return false
+        if (existingTargetRole != null && existingTargetRole.privilegeRank >= actorRank) return false
+        if (requestedPermissions.isNotEmpty()) {
+            val actorPerms = actorSession.effectivePermissions()
+            val expandedReq = AdminPermission.expandLegacyPermissions(requestedPermissions)
+            if (AdminPermission.FOUNDER_RECOVERY_MANAGE.key in expandedReq) return false
+            if (!actorPerms.containsAll(expandedReq)) return false
+        }
+        return true
+    }
+
+    /**
      * Resolves whether an actor is allowed to assign or modify a target role.
-     * Hard-blocks non-Founder admins from granting or mutating CEO access.
+     * Separates new invitations (`existingTargetRole == null`) from editing existing roles (`existingTargetRole != null`).
      */
     fun canAssignOrModifyRole(
         actorSession: AdminSession?,
         targetRole: AdminRolePreset,
         existingTargetRole: AdminRolePreset? = null
     ): Boolean {
-        if (actorSession == null || !actorSession.isValidAt()) return false
-        val actorIsFounder = actorSession.isFounderCeo || isAllowlistedAdminEmail(actorSession.adminEmail)
-        if (targetRole == AdminRolePreset.CEO || existingTargetRole == AdminRolePreset.CEO) {
-            return actorIsFounder
+        return if (existingTargetRole != null) {
+            canEditTeamMemberPermissions(actorSession, targetRole, existingTargetRole)
+        } else {
+            canInviteNewTeamMember(actorSession, targetRole) ||
+                canEditTeamMemberPermissions(actorSession, targetRole, null)
         }
-        return actorSession.hasPermission(AdminPermission.TEAM_ASSIGN_PERMS) ||
-            actorSession.hasPermission(AdminPermission.TEAM_INVITE)
+    }
+
+    /**
+     * Protects Founder CEO and equal/higher-ranked admins from suspension or revocation by lower admins.
+     */
+    fun canSuspendOrRevokeTarget(
+        actorSession: AdminSession?,
+        targetEmail: String?,
+        targetRole: AdminRolePreset?,
+        isTargetBackupOwner: Boolean = false
+    ): Boolean {
+        if (actorSession == null || !actorSession.isValidAt()) return false
+        if (isAllowlistedAdminEmail(targetEmail) || targetRole == AdminRolePreset.CEO) return false
+        val actorIsFounder = actorSession.isFounderCeo || isAllowlistedAdminEmail(actorSession.adminEmail)
+        if (isTargetBackupOwner && !actorIsFounder) return false
+        if (actorIsFounder) return true
+        if (targetRole != null) {
+            val actorRank = AdminRolePreset.fromId(actorSession.role).privilegeRank
+            if (targetRole.privilegeRank >= actorRank) return false
+        }
+        return true
+    }
+
+    /**
+     * Validates high-entropy one-time Founder recovery code syntax (e.g. `FG71-XXXX-XXXX-XXXX`).
+     */
+    fun validateFounderRecoveryCodeFormat(rawCode: String): String? {
+        val clean = rawCode.trim().uppercase().replace(" ", "")
+        if (clean.length < 12) return "Enter your complete recovery code."
+        if (!Regex("^[A-Z0-9-]{12,48}$").matches(clean)) {
+            return "Recovery code contains invalid characters."
+        }
+        return null
+    }
+
+    /**
+     * Prevents removing the final recoverable owner when no verified backup owner or recovery code remains.
+     */
+    fun canRemoveOwnerAccess(
+        hasVerifiedPrimaryOwner: Boolean,
+        hasVerifiedBackupOwner: Boolean,
+        removingPrimaryOwner: Boolean
+    ): Boolean {
+        if (removingPrimaryOwner) return hasVerifiedBackupOwner
+        return hasVerifiedPrimaryOwner
     }
 
     fun resolveEffectivePermissions(
@@ -250,7 +346,11 @@ object AdminSecurityEngine {
             return teamMember.active && teamMember.status.equals("ACTIVE", ignoreCase = true)
         }
         return session.uid.isNotBlank() && session.adminEmail.isNotBlank() &&
-            session.role.uppercase() in setOf("CEO", "SUPER_ADMIN", "ADMIN", "TEAM_ADMIN", "MODERATOR", "SUPPORT", "CUSTOM")
+            session.role.uppercase() in setOf(
+                "CEO", "FOUNDER_CEO", "SUPER_ADMIN", "ADMIN", "TEAM_ADMIN",
+                "DEVELOPER", "MODERATOR", "SUPPORT", "SUPPORT_MANAGER",
+                "ANALYTICS_MANAGER", "CUSTOM"
+            )
     }
 
     fun resolveFeatureAccess(

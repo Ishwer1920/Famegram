@@ -214,25 +214,20 @@ class WorldClockAndNotificationsTest {
     }
 
     @Test
-    fun accessCodes_validateScopedCodesAndGateReleaseBuilds() {
+    fun accessCodes_validateFormatAndAlwaysRequireServerValidation() {
         val sandboxRes = QuotaAndLoyaltyEngine.validateAccessCode("12345", isDebugBuild = true)
-        assertTrue(sandboxRes is AccessCodeValidationResult.UnlockedDev)
-        val sandboxGrant = (sandboxRes as AccessCodeValidationResult.UnlockedDev).grant
-        assertEquals(AccessCodeGrant.SANDBOX_ONE_YEAR, sandboxGrant)
-        assertEquals(null, sandboxGrant.grantedTier)
-        assertTrue(sandboxGrant.grantsSandbox && sandboxGrant.durationDays == 365L)
+        assertEquals(AccessCodeValidationResult.RequiresBackendValidation, sandboxRes)
 
         val premiumRes = QuotaAndLoyaltyEngine.validateAccessCode("1234", isDebugBuild = true)
-        assertTrue(premiumRes is AccessCodeValidationResult.UnlockedDev)
-        val premiumGrant = (premiumRes as AccessCodeValidationResult.UnlockedDev).grant
-        assertEquals(AccessCodeGrant.MAX_ONE_MONTH, premiumGrant)
-        assertTrue(premiumGrant.grantedTier != null && premiumGrant.durationDays == 30L)
-        assertFalse(premiumGrant.grantsSandbox)
+        assertEquals(AccessCodeValidationResult.RequiresBackendValidation, premiumRes)
 
-        val invalidRes = QuotaAndLoyaltyEngine.validateAccessCode("not-a-code", isDebugBuild = true)
-        assertTrue(invalidRes is AccessCodeValidationResult.Invalid)
+        val emptyRes = QuotaAndLoyaltyEngine.validateAccessCode("   ", isDebugBuild = true)
+        assertTrue(emptyRes is AccessCodeValidationResult.Invalid)
 
-        val releaseRes = QuotaAndLoyaltyEngine.validateAccessCode("1234", isDebugBuild = false)
+        val tooShortRes = QuotaAndLoyaltyEngine.validateAccessCode("ab", isDebugBuild = true)
+        assertTrue(tooShortRes is AccessCodeValidationResult.Invalid)
+
+        val releaseRes = QuotaAndLoyaltyEngine.validateAccessCode("FAME-PRO-2026", isDebugBuild = false)
         assertEquals(AccessCodeValidationResult.RequiresBackendValidation, releaseRes)
     }
 

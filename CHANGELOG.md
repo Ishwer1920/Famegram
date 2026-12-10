@@ -1,5 +1,20 @@
 # Changelog
 
+## [7.1.0] — FameGram 7.1: Core Intelligence, Administration & Stability Update (versionCode 10)
+
+### Objective 1 — Creator Intelligence, Wallet & Account Stability
+- **New Creator Discovery Engine**: Added `NewCreatorDiscoveryEngine` integrated with `FollowerSimulationEngine`, `GameViewModel`, and `ExploreScreen`, giving new creators (0–100 / 100–1K / 1K–10K followers) balanced organic simulated discovery across their first 10 eligible original posts/reels with gradual engagement progression, emerging-creator recommendations in Explore, and anti-account-churn throttling.
+- **Unlimited Sandbox Coins Repair**: Unified virtual coin spending under `EntitlementResolver`, allowing active Sandbox holders to spend virtual coins (promotions, followers, Creator Empire, community ads) even with `0` finite coins without storing `Long.MAX_VALUE`, preserving finite balances on expiration, and keeping Google Play Billing flows untouched.
+- **Server-Managed Redeem Code Engine**: Removed hardcoded client/server redeem codes, implemented `RedeemCodeEngine` and atomic Firestore `redeemCodes/{normalizedCode}` transactions (`redeemAccessCode`, `syncAndRestoreRedeemedEntitlements`, `adminUpsertRedeemCode`) enforcing active windows, usage/per-user limits, idempotency, and higher-tier preservation.
+- **Account Lifecycle Separation**: Added `AccountLifecycleCoordinator` separating Sign Out, Suspension, Single Identity Deletion, Full Account Deletion, and Authorized Backup Restore; blocked suspended/enforcement-banned accounts from self-deleting or bypassing bans via re-registration; stripped privileged fields on backup restore.
+
+### Objective 2 — Administration, Monitoring & Secure Recovery
+- **Admin Team RBAC Repair**: Unified canonical permission registry across Android, Cloud Functions, and `firestore.rules`, expanding to 8 ranked roles (`CEO`, `SUPER_ADMIN`, `ADMIN`, `DEVELOPER`, `MODERATOR`, `SUPPORT`, `ANALYTICS_MANAGER`, `CUSTOM`), strictly separating `TEAM_INVITE` from `TEAM_EDIT_ROLES`/`TEAM_ASSIGN_PERMS`, blocking privilege escalation, and adding per-member session revocation.
+- **Dedicated Admin Login & Honest Email Delivery**: Added a dedicated `Team / Admin Sign-In` entry on `AuthScreen` (Google Sign-In via Credential Manager + `activateAdminInvitation` callable, no public creator profile required, zero password-auth calls) and honest backend `emailDeliveryStatus` (`SENT`, `NOT_CONFIGURED`, `FAILED`) reporting with 72h email-bound one-time activation codes.
+- **Real Backend System Statistics**: Added `getAdminSystemStatistics` Cloud Function using Firestore `.count()` aggregations across `TODAY`, `LAST_7_DAYS`, `LAST_30_DAYS`, and `ALL_TIME` windows with sync timestamps, separating real registered accounts from simulated personas and scaling past 50 users.
+- **Authoritative User Suspension & Restoration**: Added `adminSetUserSuspension` Cloud Function updating Firebase Auth `disabled`, revoking refresh tokens, setting custom claims, writing Firestore `users/{uid}` and `enforcementBans/{emailHash}`, protecting Founder CEO and equal/higher-rank admins, plus `isNotSuspended()` Firestore rules enforcement against stale ID tokens.
+- **Emergency Founder Recovery System**: Added Founder-only Security Center (`FounderSecurityCenterSection`, UID-bound `founderSecurity/primary`, verified Backup Owner, Node `crypto.randomBytes` + `scryptSync` one-time recovery codes shown once on generation, rate-limited `executeFounderRecovery`, session kill-switch, and Firebase Console project-owner break-glass instructions).
+
 ## [7.0.0] — FameGram 7.0: Rise of the Creator Empire (versionCode 9)
 
 ### Phase 1 — Foundation, Stability & Critical Fixes

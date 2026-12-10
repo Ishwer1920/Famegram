@@ -517,7 +517,7 @@ fun CreateContentScreen(
         } else {
             // Content Studio 4.0 Quick vs Advanced Creation Mode State
             var creationMode by remember { mutableStateOf(LivingCreatorUniverseEngine.CreationMode.QUICK) }
-            var advNiche by remember { mutableStateOf(profile.niche.ifBlank { "Lifestyle" }) }
+            var advNiche by remember { mutableStateOf(profile.category.ifBlank { "Lifestyle" }) }
             var advHookStyle by remember { mutableStateOf("Curiosity Hook") }
             var advVisualStyle by remember { mutableStateOf("Cinematic") }
             var advEditingQuality by remember { mutableIntStateOf(76) }

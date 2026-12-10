@@ -253,7 +253,7 @@ object CommunityLeagueEngine {
     ): PeriodGrowthStats {
         if (period == LeaderboardPeriod.ALL_TIME) {
             val total = community.reconciledMemberCount.coerceAtLeast(0L)
-            val lost = community.totalMembersLost.coerceAtLeast(0L)
+            val lost = community.simulatedMembersLostTotal.coerceAtLeast(0L)
             return PeriodGrowthStats(
                 period = period,
                 grossJoins = total + lost,

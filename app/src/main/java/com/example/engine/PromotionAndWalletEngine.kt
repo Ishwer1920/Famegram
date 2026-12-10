@@ -54,7 +54,8 @@ data class WalletSummary(
     val earnedPromotionalCoins: Long = 0L,
     val promotionSpendTotal: Long = 0L,
     val dailyRewardTotal: Long = 0L,
-    val milestoneRewardTotal: Long = 0L
+    val milestoneRewardTotal: Long = 0L,
+    val hasUnlimitedSandbox: Boolean = false
 ) {
     val earnedCoins: Long get() = totalEarned
     val spentCoins: Long get() = totalSpent
@@ -94,6 +95,7 @@ object PromotionAndWalletEngine {
         val followerScale = (1.0 + kotlin.math.ln1p(profile.followerCount.coerceAtLeast(0L).toDouble()) * 0.14)
         val estMin = (plan.estimatedMinReach * qualityFactor * followerScale).roundToLong().coerceAtLeast(120L)
         val estMax = (plan.estimatedMaxReach * qualityFactor * followerScale).roundToLong().coerceAtLeast(estMin + 250L)
+        val canAffordWithSandbox = EntitlementResolver.canAffordVirtualSpend(profile, cost, nowMs)
         return PromotionEstimatePreview(
             plan = plan,
             coinCost = cost,
@@ -103,7 +105,7 @@ object PromotionAndWalletEngine {
             discoveryMultiplier = plan.discoveryMultiplier,
             startEpochMs = nowMs,
             endEpochMs = nowMs + plan.durationHours * ONE_HOUR_MS,
-            canAfford = profile.coins >= cost
+            canAfford = canAffordWithSandbox
         )
     }
 
@@ -112,7 +114,8 @@ object PromotionAndWalletEngine {
         plan: PromotionPlan,
         followerCount: Long,
         customCost: Long? = null,
-        currentCoins: Long = Long.MAX_VALUE,
+        currentCoins: Long = 0L,
+        hasActiveSandbox: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ): PromotionEstimatePreview {
         val cost = customCost?.coerceAtLeast(10L) ?: plan.defaultCoinCost
@@ -129,7 +132,7 @@ object PromotionAndWalletEngine {
             discoveryMultiplier = plan.discoveryMultiplier,
             startEpochMs = nowMs,
             endEpochMs = nowMs + plan.durationHours * ONE_HOUR_MS,
-            canAfford = currentCoins >= cost
+            canAfford = hasActiveSandbox || currentCoins >= cost
         )
     }
 
@@ -141,7 +144,8 @@ object PromotionAndWalletEngine {
         costCoins: Long,
         currentCoins: Long,
         existingCampaigns: List<PromotionCampaign>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        hasActiveSandbox: Boolean = false
     ): String? {
         if (ownerUserId.isBlank() || contentOwnerUserId != ownerUserId) {
             return "You can only promote your own posts or reels."
@@ -151,6 +155,9 @@ object PromotionAndWalletEngine {
         }
         if (hasActivePromotionForPost(contentId, existingCampaigns, nowMs)) {
             return "This post already has an active promotion running."
+        }
+        if (hasActiveSandbox) {
+            return null
         }
         val effectiveCost = costCoins.coerceAtLeast(1L)
         if (currentCoins < effectiveCost) {
@@ -320,7 +327,8 @@ object PromotionAndWalletEngine {
             earnedPromotionalCoins = earnedPromoBalance,
             promotionSpendTotal = promoSpend,
             dailyRewardTotal = dailyTotal,
-            milestoneRewardTotal = milestoneTotal
+            milestoneRewardTotal = milestoneTotal,
+            hasUnlimitedSandbox = EntitlementResolver.hasActiveSandbox(profile)
         )
     }
 }

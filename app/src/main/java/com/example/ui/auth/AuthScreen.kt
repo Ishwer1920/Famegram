@@ -24,16 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,9 +78,12 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.example.core.UserFacingErrorMapper
+import com.example.engine.AdminSecurityEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.google.firebase.functions.functions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -309,7 +316,8 @@ private data class WelcomeShowcaseSlide(
 fun AuthScreen(
     skipAutoSignIn: Boolean = false,
     onAuthSuccess: () -> Unit,
-    onContinueAsGuest: () -> Unit = {}
+    onContinueAsGuest: () -> Unit = {},
+    onAdminAuthSuccess: () -> Unit = onAuthSuccess
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -318,6 +326,7 @@ fun AuthScreen(
     var isAutoChecking by remember(skipAutoSignIn) { mutableStateOf(!skipAutoSignIn) }
     var isSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showDedicatedAdminDialog by remember { mutableStateOf(false) }
 
     val showcaseSlides = remember {
         listOf(
@@ -744,7 +753,30 @@ fun AuthScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+
+                TextButton(
+                    onClick = {
+                        errorMessage = null
+                        showDedicatedAdminDialog = true
+                    },
+                    enabled = !isSigningIn && !isAutoChecking,
+                    modifier = Modifier.testTag("team_admin_login_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = Color(0xFFC2BED9),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Team / Admin Sign-In",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFFC2BED9),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
 
                 Text(
                     text = "EVOKIN STUDIOS • Cloud sync, multi-profile switching & creator analytics",
@@ -755,6 +787,164 @@ fun AuthScreen(
             }
         }
     }
+
+    if (showDedicatedAdminDialog) {
+        AdminDedicatedLoginDialog(
+            onDismiss = { showDedicatedAdminDialog = false },
+            onVerifyWithGoogle = { isFounderRecovery, codeInput, onDialogError, onDialogDone ->
+                onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    forceAccountPicker = true,
+                    onAuthSuccess = {
+                        scope.launch {
+                            try {
+                                val user = Firebase.auth.currentUser
+                                    ?: throw IllegalStateException("Google authentication did not complete.")
+                                user.getIdToken(true).await()
+                                if (isFounderRecovery) {
+                                    Firebase.functions.getHttpsCallable("executeFounderRecovery")
+                                        .call(hashMapOf("recoveryCode" to codeInput.trim().uppercase()))
+                                        .await()
+                                } else {
+                                    Firebase.functions.getHttpsCallable("activateAdminInvitation")
+                                        .call(hashMapOf("activationCode" to codeInput.trim().uppercase()))
+                                        .await()
+                                }
+                                onDialogDone()
+                                showDedicatedAdminDialog = false
+                                onAdminAuthSuccess()
+                            } catch (e: Exception) {
+                                runCatching { Firebase.auth.signOut() }
+                                onDialogError(UserFacingErrorMapper.messageFor(e, "admin"))
+                            }
+                        }
+                    },
+                    onAuthError = { msg -> onDialogError(msg) },
+                    scope = scope,
+                    onAuthCancelled = { onDialogError("Google Sign-In cancelled.") }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminDedicatedLoginDialog(
+    onDismiss: () -> Unit,
+    onVerifyWithGoogle: (
+        isFounderRecovery: Boolean,
+        codeInput: String,
+        onDialogError: (String) -> Unit,
+        onDialogDone: () -> Unit
+    ) -> Unit
+) {
+    var recoveryMode by remember { mutableStateOf(false) }
+    var codeInput by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isVerifying) onDismiss() },
+        title = {
+            Text(
+                text = if (recoveryMode) "Emergency Founder Recovery" else "Team / Admin Sign-In",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !recoveryMode,
+                        onClick = {
+                            recoveryMode = false
+                            localError = null
+                        },
+                        label = { Text("Admin Login") }
+                    )
+                    FilterChip(
+                        selected = recoveryMode,
+                        onClick = {
+                            recoveryMode = true
+                            localError = null
+                        },
+                        label = { Text("Founder Recovery") }
+                    )
+                }
+                Text(
+                    text = if (recoveryMode) {
+                        "Sign in with your verified Primary Founder or Backup Owner Google account and enter a one-time recovery code (FG71-...)."
+                    } else {
+                        "Sign in directly to FameGram Admin with your invited Google email — no public creator profile required. Enter your one-time activation code if this is your first invite login."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = {
+                        codeInput = it
+                        localError = null
+                    },
+                    label = {
+                        Text(if (recoveryMode) "One-Time Recovery Code (required)" else "Invitation Code (optional for active admins)")
+                    },
+                    singleLine = true,
+                    enabled = !isVerifying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dedicated_admin_code_input")
+                )
+                if (localError != null) {
+                    Text(
+                        text = localError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandCoral
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isVerifying,
+                onClick = {
+                    if (recoveryMode) {
+                        val formatErr = AdminSecurityEngine.validateFounderRecoveryCodeFormat(codeInput)
+                        if (formatErr != null) {
+                            localError = formatErr
+                            return@Button
+                        }
+                    }
+                    isVerifying = true
+                    localError = null
+                    onVerifyWithGoogle(
+                        recoveryMode,
+                        codeInput,
+                        { err ->
+                            isVerifying = false
+                            localError = err
+                        },
+                        {
+                            isVerifying = false
+                        }
+                    )
+                },
+                modifier = Modifier.testTag("dedicated_admin_continue_btn")
+            ) {
+                if (isVerifying) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (recoveryMode) "Verify & Recover" else "Continue with Google")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isVerifying, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

@@ -8,6 +8,7 @@ import com.example.engine.AccessCodeGrant
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.ProfileIsolationEngine
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.engine.RedeemCodeEngine
 import com.example.engine.SubscriptionTier
 import com.example.model.AppNotification
 import com.example.model.BrandSponsorship
@@ -34,6 +35,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
+import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -586,30 +588,12 @@ class GameRepository(
     ): Result<Unit> {
         return try {
             val uid = requireUserId(userId)
-            val primary = snapshot.primaryProfile
+            val safeFields = com.example.engine.AccountLifecycleCoordinator
+                .buildSafeRestorableProfileFields(uid, snapshot)
+                .toMutableMap()
+            safeFields["updatedAt"] = FieldValue.serverTimestamp()
             userDoc(uid).set(
-                mapOf(
-                    "userId" to uid,
-                    "username" to primary.username,
-                    "displayName" to primary.displayName,
-                    "bio" to primary.bio,
-                    "website" to primary.website,
-                    "category" to primary.category,
-                    "avatarPreset" to primary.avatarPreset,
-                    "coverBannerPreset" to primary.coverBannerPreset,
-                    "followerCount" to primary.followerCount,
-                    "followingCount" to primary.followingCount,
-                    "coins" to primary.coins,
-                    "reputation" to primary.reputation,
-                    "activeProfileId" to snapshot.activeProfileId.ifBlank { "primary" },
-                    "bioCommunityId" to primary.bioCommunityId,
-                    "bioCommunityName" to primary.bioCommunityName,
-                    "joinedCommunityIds" to primary.joinedCommunityIds,
-                    "followingIds" to primary.followingIds,
-                    "growthHistory" to primary.growthHistory.ifEmpty { listOf(primary.followerCount) },
-                    "onboardingCompleted" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
+                safeFields,
                 com.google.firebase.firestore.SetOptions.merge()
             ).await()
 
@@ -2360,22 +2344,39 @@ class GameRepository(
                     }
                 }
                 val userSnap = tx.get(userRef)
-                val currentCoins = userSnap.getLong("coins") ?: 0L
-                val cost = campaign.coinsSpent.coerceAtLeast(1L)
-                if (currentCoins < cost) {
+                val currentCoins = (userSnap.getLong("coins") ?: 0L).coerceAtLeast(0L)
+                val nowMs = System.currentTimeMillis()
+                val sandboxFlag = userSnap.getBoolean("sandboxUnlimited") == true
+                val sandboxStatus = (userSnap.getString("sandboxSubscriptionStatus") ?: "").trim().uppercase()
+                val sandboxExpiry = userSnap.getLong("sandboxExpiresAtEpochMs") ?: 0L
+                val inactiveStatuses = setOf("EXPIRED", "ON_HOLD", "PAUSED", "REVOKED", "CANCELLED")
+                val hasActiveSandbox = sandboxFlag &&
+                    sandboxStatus !in inactiveStatuses &&
+                    (sandboxExpiry == 0L || sandboxExpiry > nowMs)
+
+                val isOrganicPromo = campaign.planId.equals("ORGANIC", ignoreCase = true)
+                val cost = when {
+                    isOrganicPromo -> 0L
+                    hasActiveSandbox -> 0L
+                    else -> campaign.coinsSpent.coerceAtLeast(1L)
+                }
+                if (!hasActiveSandbox && !isOrganicPromo && currentCoins < cost) {
                     throw IllegalStateException("Not enough Creator Coins. Need $cost, available $currentCoins.")
                 }
-                val nextCoins = (currentCoins - cost).coerceAtLeast(0L)
-                val prevSpent = userSnap.getLong("totalCoinsSpent") ?: 0L
+                // Preserve finite wallet balance completely when covered by active Sandbox
+                val nextCoins = if (hasActiveSandbox) currentCoins else (currentCoins - cost).coerceAtLeast(0L)
+                val prevSpent = (userSnap.getLong("totalCoinsSpent") ?: 0L).coerceAtLeast(0L)
 
-                tx.update(
-                    userRef,
-                    mapOf(
-                        "coins" to nextCoins,
-                        "totalCoinsSpent" to (prevSpent + cost),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                if (cost > 0L) {
+                    tx.update(
+                        userRef,
+                        mapOf(
+                            "coins" to nextCoins,
+                            "totalCoinsSpent" to (prevSpent + cost),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
                 tx.set(
                     promoRef,
                     mapOf(
@@ -2427,11 +2428,12 @@ class GameRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                val sandboxSuffix = if (hasActiveSandbox && !isOrganicPromo) " • Sandbox" else ""
                 tx.set(
                     txRef,
                     mapOf(
                         "userId" to uid,
-                        "title" to "Promote ${campaign.contentType.lowercase().replaceFirstChar { it.uppercase() }} (${campaign.planId})",
+                        "title" to "Promote ${campaign.contentType.lowercase().replaceFirstChar { it.uppercase() }} (${campaign.planId})$sandboxSuffix",
                         "category" to "PROMOTION",
                         "amount" to -cost,
                         "balanceAfter" to nextCoins,
@@ -2685,6 +2687,56 @@ class GameRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Authoritative server-managed redeem code redemption via `redeemAccessCode` Cloud Function.
+     * Validates code status, expiry, redemption limits, per-user limits, and writes entitlements atomically.
+     */
+    suspend fun redeemAccessCodeViaBackend(
+        rawCode: String
+    ): Result<RedeemCodeEngine.BackendRedemptionResult> {
+        return try {
+            val normalized = RedeemCodeEngine.normalizeCode(rawCode)
+            val formatError = RedeemCodeEngine.validateFormat(normalized)
+            if (formatError != null) {
+                return Result.failure(IllegalArgumentException(formatError))
+            }
+            val callable = Firebase.functions.getHttpsCallable("redeemAccessCode")
+            val response = callable.call(mapOf("code" to normalized)).await()
+            val data = response.getData() as? Map<*, *> ?: emptyMap<String, Any>()
+            val result = RedeemCodeEngine.BackendRedemptionResult(
+                success = true,
+                grantLabel = (data["grantType"] as? String ?: data["grant"] as? String).orEmpty().ifBlank { normalized },
+                grantedTier = (data["tier"] as? String).orEmpty(),
+                grantsSandbox = (data["grantsSandbox"] as? Boolean) == true,
+                expiresAtEpochMs = (data["expiresAtEpochMs"] as? Number)?.toLong() ?: 0L,
+                message = (data["message"] as? String).orEmpty().ifBlank { "Access code redeemed successfully." },
+                alreadyApplied = (data["alreadyRedeemed"] as? Boolean) == true
+            )
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Reconciles and restores any active redeemed entitlements for the signed-in account.
+     */
+    suspend fun syncRedeemedEntitlementsViaBackend(): Result<String> {
+        return try {
+            val callable = Firebase.functions.getHttpsCallable("syncAndRestoreRedeemedEntitlements")
+            val response = callable.call(emptyMap<String, Any>()).await()
+            val data = response.getData() as? Map<*, *> ?: emptyMap<String, Any>()
+            val message = (data["message"] as? String).orEmpty().ifBlank { "Entitlements synced." }
+            Result.success(message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

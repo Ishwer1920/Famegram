@@ -17,6 +17,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasActiveSandbox(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+             get(/databases/$(database)/documents/users/$(userId)).data.get('sandboxUnlimited', false) == true &&
+             !(get(/databases/$(database)/documents/users/$(userId)).data.get('sandboxSubscriptionStatus', '') in ['EXPIRED', 'ON_HOLD', 'PAUSED', 'REVOKED', 'CANCELLED']) &&
+             (
+               get(/databases/$(database)/documents/users/$(userId)).data.get('sandboxExpiresAtEpochMs', 0) == 0 ||
+               get(/databases/$(database)/documents/users/$(userId)).data.get('sandboxExpiresAtEpochMs', 0) > request.time.toMillis()
+             );
+    }
+
     // Zero-trust server-enforced Founder CEO & RBAC Team Admin helpers (Phases 4 & 5)
     function normalizedAuthEmail() {
       return ('email' in request.auth.token && request.auth.token.email is string)
@@ -25,7 +35,23 @@ service cloud.firestore {
     }
 
     function isFounderCeo() {
-      return isSignedIn() && normalizedAuthEmail() == 'ishwer1920@gmail.com';
+      return isSignedIn() && (
+        normalizedAuthEmail() == 'ishwer1920@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/founderSecurity/primary) &&
+          get(/databases/$(database)/documents/founderSecurity/primary).data.get('primaryFounderUid', '') == request.auth.uid
+        )
+      );
+    }
+
+    // Blocks suspended accounts from mutating data even if they hold a stale ID token
+    function isNotSuspended() {
+      return isSignedIn() &&
+             request.auth.token.get('suspended', false) != true &&
+             (
+               !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountSuspended', false) != true
+             );
     }
 
     function hasTeamRecord(uid) {
@@ -596,16 +622,18 @@ service cloud.firestore {
       allow update: if (
                        isValidId(userId) &&
                        hasAnyAdminPermission(['USERS_SUSPEND', 'USERS_RESTORE']) &&
+                       existing().get('emailLower', '') != 'ishwer1920@gmail.com' &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'accountSuspended', 'suspensionReason', 'updatedAt'
+                         'accountSuspended', 'suspensionReason', 'suspensionExpiresAtEpochMs', 'updatedAt'
                        ])
                      ) || (
                        isOwner(userId) &&
+                       isNotSuspended() &&
                        isValidId(userId) &&
                        isValidOwnerUserUpdate(userId)
                      );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if isOwner(userId) && isNotSuspended() && isValidId(userId);
 
       // --- SERVER-MANAGED ENTITLEMENTS SUBCOLLECTION (BACKEND ADMIN SDK ONLY) ---
       match /entitlements/{entitlementId} {
@@ -619,6 +647,7 @@ service cloud.firestore {
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&
+                         isNotSuspended() &&
                          isValidId(postId) &&
                          incoming().keys().hasAll([
                            'userId', 'mediaType', 'mediaKey', 'caption', 'hashtags', 'location',
@@ -659,6 +688,7 @@ service cloud.firestore {
         allow list: if isOwner(userId);
 
         allow create: if isOwner(userId) &&
+                         isNotSuspended() &&
                          isValidId(storyId) &&
                          incoming().keys().hasAll([
                            'userId', 'mediaType', 'mediaKey', 'overlayText', 'sticker', 'musicTrack',
@@ -890,6 +920,7 @@ service cloud.firestore {
         allow get, list: if isOwner(userId) || isAuthorizedAdmin();
 
         allow create: if isOwner(userId) &&
+                         isNotSuspended() &&
                          isValidId(promoId) &&
                          incoming().userId == userId &&
                          incoming().contentId is string && incoming().contentId.size() >= 1 && incoming().contentId.size() <= 120 &&
@@ -897,6 +928,7 @@ service cloud.firestore {
                          incoming().planId in ['SMALL', 'MEDIUM', 'LARGE', 'ORGANIC'] &&
                          incoming().coinsSpent is int &&
                          ((incoming().planId == 'ORGANIC' && incoming().coinsSpent == 0) ||
+                          (hasActiveSandbox(userId) && incoming().coinsSpent == 0) ||
                           (incoming().planId != 'ORGANIC' && incoming().coinsSpent >= 1 && incoming().coinsSpent <= 10000)) &&
                          incoming().durationHours is int && incoming().durationHours >= 1 && incoming().durationHours <= 168 &&
                          incoming().status == 'ACTIVE' &&
@@ -927,6 +959,12 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt);
 
         allow delete: if isOwner(userId) && isValidId(promoId);
+      }
+
+      // --- SERVER-MANAGED REDEEMED CODES LEDGER (READ-ONLY FOR OWNER/ADMIN) ---
+      match /redeemedCodes/{codeId} {
+        allow get, list: if isOwner(userId) || isAuthorizedAdmin();
+        allow create, update, delete: if false;
       }
 
       // --- FCM DEVICE TOKENS SUBCOLLECTION ---
@@ -1262,19 +1300,25 @@ service cloud.firestore {
       allow create: if hasAdminPermission('TEAM_INVITE') &&
                        isValidId(memberId) &&
                        incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
-                       incoming().rolePreset in ['CEO', 'SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                       incoming().rolePreset in [
+                         'CEO', 'FOUNDER_CEO', 'SUPER_ADMIN', 'ADMIN', 'DEVELOPER',
+                         'MODERATOR', 'SUPPORT', 'SUPPORT_MANAGER', 'ANALYTICS_MANAGER', 'CUSTOM'
+                       ] &&
                        incoming().active is bool &&
-                       (incoming().rolePreset != 'CEO' || isFounderCeo());
+                       (incoming().rolePreset != 'CEO' && incoming().rolePreset != 'FOUNDER_CEO' || isFounderCeo());
       allow update: if isValidId(memberId) &&
                        (
-                         // Admin with TEAM_ASSIGN_PERMS / TEAM_EDIT_ROLES / TEAM_REVOKE updating teammate (non-Founder can NEVER touch CEO role)
+                         // Strict RBAC: TEAM_INVITE alone CANNOT edit existing team roles/permissions
                          (
-                           hasAnyAdminPermission(['TEAM_ASSIGN_PERMS', 'TEAM_EDIT_ROLES', 'TEAM_REVOKE', 'TEAM_INVITE']) &&
+                           hasAnyAdminPermission(['TEAM_ASSIGN_PERMS', 'TEAM_EDIT_ROLES', 'TEAM_REVOKE']) &&
                            incoming().email is string && incoming().email.size() >= 5 && incoming().email.size() <= 120 &&
-                           incoming().rolePreset in ['CEO', 'SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'SUPPORT', 'CUSTOM'] &&
+                           incoming().rolePreset in [
+                             'CEO', 'FOUNDER_CEO', 'SUPER_ADMIN', 'ADMIN', 'DEVELOPER',
+                             'MODERATOR', 'SUPPORT', 'SUPPORT_MANAGER', 'ANALYTICS_MANAGER', 'CUSTOM'
+                           ] &&
                            incoming().active is bool &&
-                           (incoming().rolePreset != 'CEO' || isFounderCeo()) &&
-                           (existing().rolePreset != 'CEO' || isFounderCeo())
+                           (incoming().rolePreset != 'CEO' && incoming().rolePreset != 'FOUNDER_CEO' || isFounderCeo()) &&
+                           (existing().rolePreset != 'CEO' && existing().rolePreset != 'FOUNDER_CEO' || isFounderCeo())
                          ) ||
                          // Invited or active teammate accepting invitation / stamping own lastLoginEpochMs ONLY
                          (
@@ -1313,13 +1357,14 @@ service cloud.firestore {
       allow get: if isOwner(uid) || hasAdminPermission('SYSTEM_HEALTH');
       allow list: if hasAdminPermission('SYSTEM_HEALTH');
       allow create, update: if isOwner(uid) &&
+                               isNotSuspended() &&
                                incoming().uid == uid &&
                                incoming().status in [
                                  'REQUESTED', 'BACKUP_PENDING', 'DELETION_PENDING',
                                  'CLEANING_DATA', 'CLEANING_MEDIA', 'AUTHENTICATION_REMOVAL',
                                  'COMPLETED', 'FAILED_REQUIRES_RETRY'
                                ];
-      allow delete: if isOwner(uid) || isFounderCeo();
+      allow delete: if (isOwner(uid) && isNotSuspended()) || isFounderCeo();
     }
 
     match /purchaseTokens/{tokenHash} {
@@ -1383,6 +1428,30 @@ service cloud.firestore {
                        incoming().emailHash == emailHash &&
                        incoming().snapshotJson is string && incoming().snapshotJson.size() <= 900000;
       allow delete: if isSignedIn() && existing().firebaseUid == request.auth.uid;
+    }
+
+    // --- SERVER-MANAGED REDEEM CODE REGISTRY (FAMEGRAM 7.1) ---
+    match /redeemCodes/{codeId} {
+      allow get, list: if hasAnyAdminPermission(['REDEEM_CODES_MANAGE', 'SYSTEM_CONFIG']);
+      allow create, update, delete: if false;
+
+      match /redemptions/{uid} {
+        allow get, list: if hasAnyAdminPermission(['REDEEM_CODES_MANAGE', 'SYSTEM_CONFIG']) || isOwner(uid);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // --- SERVER-ONLY SECURITY & ENFORCEMENT REGISTRIES (FAMEGRAM 7.1) ---
+    match /founderSecurity/{docId} {
+      allow read, write: if false;
+    }
+
+    match /enforcementBans/{emailHash} {
+      allow read, write: if false;
+    }
+
+    match /adminInvitations/{codeHash} {
+      allow read, write: if false;
     }
   }
 }

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
 import com.example.engine.CommunityLeagueEngine
+import com.example.engine.EntitlementResolver
 import com.example.engine.LivingCommunityEngine
 import com.example.model.Community
 import com.example.model.CommunityPost
@@ -106,7 +107,7 @@ fun GlobalCommunityLeaguePanel(
         profile.activeProfileId,
         profile.joinedCommunityIds
     ) {
-        val sandboxIds = if (profile.isSandboxMode) {
+        val sandboxIds = if (EntitlementResolver.hasActiveSandbox(profile)) {
             communities.filter { it.ownerUid == profile.userId }.map { it.id }.toSet()
         } else {
             emptySet()
@@ -673,6 +674,10 @@ private fun formatLeaderboardPrimaryMetric(
         } else {
             formatCompactCount(entry.community.reconciledMemberCount)
         }
+    }
+    CommunityLeagueEngine.LeaderboardMode.OVERALL_PERFORMANCE -> {
+        val lvl = CommunityLeagueEngine.computeCommunityXpAndLevel(entry.community).level
+        "Lv.$lvl • ${formatCompactCount(entry.activityScore)}"
     }
 }
 

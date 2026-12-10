@@ -149,7 +149,7 @@ object CompetitiveCareerEngine {
             audienceTrust = (baseRep + liveBonus / 2).coerceIn(25, 100),
             professionalism = (baseRep + postBonus / 2).coerceIn(25, 100),
             communityReputation = (baseRep + commBonus).coerceIn(25, 100),
-            brandReputation = (baseRep + if (profile.isVerified) 10 else 3).coerceIn(25, 100),
+            brandReputation = (baseRep + if (profile.verifiedBadge) 10 else 3).coerceIn(25, 100),
             collaborationReputation = (baseRep + (posts.count { it.collaboratorHandle.isNotBlank() } * 5)).coerceIn(25, 100),
             creatorInfluence = (baseRep + influenceBonus).coerceIn(25, 100)
         )
@@ -256,7 +256,7 @@ object CompetitiveCareerEngine {
         cadence: AwardCadence = AwardCadence.SEASONAL,
         claimedAwardIds: Set<String> = emptySet()
     ): List<AwardNomination> {
-        val organicEligible = !profile.isSandboxMode
+        val organicEligible = !EntitlementResolver.hasActiveSandbox(profile)
         val postCount = posts.size
         val reelCount = posts.count { it.mediaType == "REEL" }
         val collabCount = posts.count { it.collaboratorHandle.isNotBlank() }
@@ -350,7 +350,7 @@ object CompetitiveCareerEngine {
         )
 
         return listOf(
-            ch(1, "The First Post", "Publish your first post or reel on FameGram", posts.isNotEmpty() || profile.postsCount > 0, "${posts.size.coerceAtLeast(profile.postsCount.toInt())}/1 posts", 250L),
+            ch(1, "The First Post", "Publish your first post or reel on FameGram", posts.isNotEmpty(), "${posts.size}/1 posts", 250L),
             ch(2, "Finding Your Audience", "Grow your account to 1,000 followers", profile.followerCount >= 1_000L, "${min(profile.followerCount, 1_000L)}/1K followers", 450L),
             ch(3, "First Viral Moment", "Earn 500+ likes on a single post or reach 5K total likes", maxPostLikes >= 500L || profile.totalLikes >= 5_000L, "${min(maxPostLikes, 500L)}/500 likes", 750L),
             ch(4, "Building a Community", "Create or lead an active Creator Community", ownedCommunities >= 1 || profile.joinedCommunityIds.isNotEmpty(), "${ownedCommunities.coerceAtLeast(if (profile.joinedCommunityIds.isNotEmpty()) 1 else 0)}/1 community", 900L),

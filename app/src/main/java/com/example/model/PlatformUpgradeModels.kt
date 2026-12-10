@@ -376,13 +376,15 @@ enum class AdminRolePreset(
     val id: String,
     val title: String,
     val summary: String,
-    val defaultPermissions: Set<String>
+    val defaultPermissions: Set<String>,
+    val privilegeRank: Int
 ) {
     CEO(
         id = "CEO",
-        title = "CEO",
-        summary = "Full administrative access across every module, team governance, and system administration",
-        defaultPermissions = AdminPermission.ALL_KEYS
+        title = "Founder CEO",
+        summary = "Full administrative access across every module, team governance, and Founder Security Center",
+        defaultPermissions = AdminPermission.ALL_KEYS,
+        privilegeRank = 100
     ),
     SUPER_ADMIN(
         id = "SUPER_ADMIN",
@@ -406,16 +408,20 @@ enum class AdminRolePreset(
             AdminPermission.SUBSCRIPTIONS_VIEW.key,
             AdminPermission.SUBSCRIPTIONS_TRANSACTIONS.key,
             AdminPermission.SUBSCRIPTIONS_SUPPORT.key,
+            AdminPermission.REDEEM_CODES_MANAGE.key,
             AdminPermission.AI_VIEW.key,
             AdminPermission.AI_SETTINGS.key,
             AdminPermission.AI_METRICS.key,
             AdminPermission.TEAM_VIEW.key,
             AdminPermission.TEAM_INVITE.key,
+            AdminPermission.TEAM_EDIT_ROLES.key,
             AdminPermission.TEAM_ASSIGN_PERMS.key,
             AdminPermission.TEAM_REVOKE.key,
             AdminPermission.SYSTEM_HEALTH.key,
-            AdminPermission.AUDIT_LOGS.key
-        )
+            AdminPermission.AUDIT_LOGS.key,
+            AdminPermission.ANNOUNCEMENTS_SEND.key
+        ),
+        privilegeRank = 80
     ),
     ADMIN(
         id = "ADMIN",
@@ -431,7 +437,24 @@ enum class AdminRolePreset(
             AdminPermission.COMMUNITIES_VIEW.key,
             AdminPermission.AI_VIEW.key,
             AdminPermission.AI_METRICS.key
-        )
+        ),
+        privilegeRank = 60
+    ),
+    DEVELOPER(
+        id = "DEVELOPER",
+        title = "Developer",
+        summary = "Backend health diagnostics, feature rollouts, AI simulation parameters, and audit logs",
+        defaultPermissions = setOf(
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.ANALYTICS_VIEW.key,
+            AdminPermission.AI_VIEW.key,
+            AdminPermission.AI_SETTINGS.key,
+            AdminPermission.AI_METRICS.key,
+            AdminPermission.SYSTEM_HEALTH.key,
+            AdminPermission.AUDIT_LOGS.key,
+            AdminPermission.SYSTEM_SETTINGS.key
+        ),
+        privilegeRank = 50
     ),
     MODERATOR(
         id = "MODERATOR",
@@ -449,11 +472,12 @@ enum class AdminRolePreset(
             AdminPermission.COMMUNITIES_VIEW.key,
             AdminPermission.COMMUNITIES_MODERATE.key,
             AdminPermission.COMMUNITIES_REPORTS.key
-        )
+        ),
+        privilegeRank = 40
     ),
     SUPPORT(
         id = "SUPPORT",
-        title = "Support",
+        title = "Support Manager",
         summary = "Customer support tools, user lookups, and subscription support cases only",
         defaultPermissions = setOf(
             AdminPermission.DASHBOARD_VIEW.key,
@@ -462,13 +486,28 @@ enum class AdminRolePreset(
             AdminPermission.USERS_REPORTS.key,
             AdminPermission.SUBSCRIPTIONS_VIEW.key,
             AdminPermission.SUBSCRIPTIONS_SUPPORT.key
-        )
+        ),
+        privilegeRank = 35
+    ),
+    ANALYTICS_MANAGER(
+        id = "ANALYTICS_MANAGER",
+        title = "Analytics Manager",
+        summary = "Read-only platform statistics, creator analytics, AI metrics, and subscription summaries",
+        defaultPermissions = setOf(
+            AdminPermission.DASHBOARD_VIEW.key,
+            AdminPermission.ANALYTICS_VIEW.key,
+            AdminPermission.AI_METRICS.key,
+            AdminPermission.SUBSCRIPTIONS_VIEW.key,
+            AdminPermission.SYSTEM_HEALTH.key
+        ),
+        privilegeRank = 35
     ),
     CUSTOM(
         id = "CUSTOM",
         title = "Custom Role",
         summary = "Individually selected granular permissions per category",
-        defaultPermissions = setOf(AdminPermission.DASHBOARD_VIEW.key)
+        defaultPermissions = setOf(AdminPermission.DASHBOARD_VIEW.key),
+        privilegeRank = 20
     );
 
     companion object {
@@ -478,12 +517,14 @@ enum class AdminRolePreset(
         fun fromId(raw: String?): AdminRolePreset {
             val norm = raw?.trim()?.uppercase().orEmpty()
             return when (norm) {
-                "CEO" -> CEO
+                "CEO", "FOUNDER_CEO" -> CEO
                 "SUPER_ADMIN", "CTO" -> SUPER_ADMIN
                 "ADMIN", "TEAM_ADMIN", "CONTENT_MANAGER", "MARKETING_MANAGER" -> ADMIN
+                "DEVELOPER", "ENGINEER" -> DEVELOPER
                 "MODERATOR", "COMMUNITY_MANAGER" -> MODERATOR
                 "SUPPORT", "SUPPORT_MANAGER" -> SUPPORT
-                "CUSTOM", "ANALYST" -> CUSTOM
+                "ANALYTICS_MANAGER", "ANALYST" -> ANALYTICS_MANAGER
+                "CUSTOM" -> CUSTOM
                 else -> CUSTOM
             }
         }
@@ -513,6 +554,7 @@ data class AdminTeamMember(
     val lastLoginEpochMs: Long = 0L,
     val revokedAtEpochMs: Long = 0L,
     val revokedByEmail: String = "",
+    val emailDeliveryStatus: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

@@ -19,8 +19,8 @@ import com.example.model.CommunityPost
 import com.example.model.CreatorPost
 import com.example.model.LiveStreamSession
 import com.example.model.PlayerProfile
-import com.example.ui.motion.GraphicsPerformanceSettings
 import com.example.ui.motion.GraphicsQualityMode
+import com.example.ui.motion.MotionSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -115,9 +115,12 @@ class FameGram70MasterAcceptanceTest {
             score = 88,
             tier = LivingCommunityEngine.HealthTier.THRIVING,
             loyaltyScore = 82,
-            activeRatioPct = 18,
-            warnings = emptyList(),
-            suggestedActions = emptyList()
+            engagementFactor = 85,
+            retentionFactor = 84,
+            ownerActivityFactor = 90,
+            contentConsistencyFactor = 86,
+            eventFactor = 80,
+            recommendations = emptyList()
         )
         val freshPost = CommunityPost(
             id = "post_fresh",
@@ -365,11 +368,10 @@ class FameGram70MasterAcceptanceTest {
         val veteranOrganic = PlayerProfile(
             userId = "u_vet",
             followerCount = 150_000L,
-            postsCount = 25L,
             totalLikes = 450_000L,
             reputation = 650L,
-            isVerified = true,
-            isSandboxMode = false
+            verifiedBadge = true,
+            sandboxUnlimited = false
         )
         val posts = List(10) { i ->
             CreatorPost(id = "p_$i", mediaType = if (i % 2 == 0) "REEL" else "PHOTO", likesCount = 1_500L)
@@ -386,7 +388,15 @@ class FameGram70MasterAcceptanceTest {
         val rep = CompetitiveCareerEngine.computeSixAxisReputation(veteranOrganic, posts, comms, lives)
         val organicAwards = CompetitiveCareerEngine.evaluateGlobalCreatorAwards(veteranOrganic, posts, comms, lives, rep)
         val sandboxAwards = CompetitiveCareerEngine.evaluateGlobalCreatorAwards(
-            veteranOrganic.copy(isSandboxMode = true), posts, comms, lives, rep
+            veteranOrganic.copy(
+                sandboxUnlimited = true,
+                sandboxSubscriptionStatus = "ACTIVE",
+                sandboxExpiresAtEpochMs = System.currentTimeMillis() + 86_400_000L
+            ),
+            posts,
+            comms,
+            lives,
+            rep
         )
         assertTrue(organicAwards.all { it.isEligibleForOrganicHallOfFame })
         assertTrue(sandboxAwards.none { it.isEligibleForOrganicHallOfFame })
@@ -451,9 +461,9 @@ class FameGram70MasterAcceptanceTest {
 
         // 3 Graphics performance modes
         assertEquals(3, GraphicsQualityMode.entries.size)
-        val saver = GraphicsPerformanceSettings.forMode(GraphicsQualityMode.BATTERY_SAVER)
-        assertFalse(saver.shouldAnimateBackgrounds)
-        val ultra = GraphicsPerformanceSettings.forMode(GraphicsQualityMode.ULTRA_EXPERIENCE)
-        assertTrue(ultra.shouldAnimateBackgrounds)
+        val saver = MotionSettings.forPreset(GraphicsQualityMode.BATTERY_SAVER)
+        assertFalse(saver.allowContinuousFrames)
+        val ultra = MotionSettings.forPreset(GraphicsQualityMode.ULTRA_EXPERIENCE)
+        assertTrue(ultra.allowContinuousFrames)
     }
 }

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
 import com.example.engine.CompetitiveCareerEngine
+import com.example.engine.EntitlementResolver
 import com.example.engine.LivingCreatorUniverseEngine
 import com.example.model.Community
 import com.example.model.CreatorPost
@@ -75,6 +76,7 @@ fun CompetitiveCareerTabContent(
 ) {
     var subTab by remember { mutableStateOf("STORY") } // STORY, AWARDS, UNIVERSE, COLLAB
     var selectedCadence by remember { mutableStateOf(CompetitiveCareerEngine.AwardCadence.SEASONAL) }
+    var selectedCollabFormat by remember { mutableStateOf(CompetitiveCareerEngine.CollabFormat.JOINT_REEL) }
     var claimedChapters by remember(profile.activeProfileId) { mutableStateOf(setOf<String>()) }
     var claimedAwards by remember(profile.activeProfileId) { mutableStateOf(setOf<String>()) }
     var settledCollabs by remember(profile.activeProfileId) { mutableStateOf(setOf<String>()) }
@@ -145,7 +147,7 @@ fun CompetitiveCareerTabContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (profile.isSandboxMode) {
+                            if (EntitlementResolver.hasActiveSandbox(profile)) {
                                 Surface(shape = RoundedCornerShape(50), color = BrandAmber.copy(alpha = 0.2f)) {
                                     Text(
                                         text = "Sandbox Separated",
@@ -385,7 +387,6 @@ fun CompetitiveCareerTabContent(
             }
 
             else -> {
-                var selectedFormat by remember { mutableStateOf(CompetitiveCareerEngine.CollabFormat.JOINT_REEL) }
                 item(key = "collab_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -395,8 +396,8 @@ fun CompetitiveCareerTabContent(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(CompetitiveCareerEngine.CollabFormat.entries, key = { it.id }) { fmt ->
                                 FilterChip(
-                                    selected = selectedFormat == fmt,
-                                    onClick = { selectedFormat = fmt },
+                                    selected = selectedCollabFormat == fmt,
+                                    onClick = { selectedCollabFormat = fmt },
                                     label = { Text(fmt.label, style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
@@ -404,7 +405,7 @@ fun CompetitiveCareerTabContent(
                     }
                 }
                 items(simulatedCreators.take(10), key = { it.id }) { partner ->
-                    val collabKey = "collab_${partner.id}_${selectedFormat.id}"
+                    val collabKey = "collab_${partner.id}_${selectedCollabFormat.id}"
                     val alreadyDone = collabKey in settledCollabs
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -425,10 +426,10 @@ fun CompetitiveCareerTabContent(
                                 onClick = {
                                     val result = CompetitiveCareerEngine.evaluateCollaborationProposal(
                                         collabId = collabKey,
-                                        playerNiche = profile.niche,
+                                        playerNiche = profile.category,
                                         playerFollowers = profile.followerCount,
                                         partner = partner,
-                                        format = selectedFormat,
+                                        format = selectedCollabFormat,
                                         isRealUserPartner = false,
                                         settledCollabIds = settledCollabs,
                                         worldEvents = worldEvents

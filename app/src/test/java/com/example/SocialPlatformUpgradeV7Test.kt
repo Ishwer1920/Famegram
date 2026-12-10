@@ -311,8 +311,8 @@ class SocialPlatformUpgradeV7Test {
         assertTrue(zeroToStar.size >= 6)
         assertTrue(zeroToStar.any { it.achieved })
 
-        // Admin RBAC presets cover CEO, Super Admin, Admin, Moderator, Support, Custom
-        assertEquals(6, AdminRolePreset.entries.size)
+        // Admin RBAC presets cover CEO, Super Admin, Admin, Developer, Moderator, Support, Analytics Manager, Custom
+        assertEquals(8, AdminRolePreset.entries.size)
         assertTrue(AdminRolePreset.CEO.defaultPermissions.contains(com.example.model.AdminPermission.TEAM_INVITE.key))
         assertFalse(AdminRolePreset.SUPPORT.defaultPermissions.contains(com.example.model.AdminPermission.TEAM_INVITE.key))
     }

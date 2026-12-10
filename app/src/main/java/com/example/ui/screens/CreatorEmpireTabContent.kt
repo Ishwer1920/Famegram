@@ -69,8 +69,9 @@ fun CreatorEmpireTabContent(
     var empireState by remember(profile.activeProfileId) {
         mutableStateOf(CreatorEmpireEngine.CreatorEmpireState())
     }
+    val hasSandboxCoins = remember(profile) { com.example.engine.EntitlementResolver.hasActiveSandbox(profile) }
     var virtualTreasury by remember(profile.activeProfileId, profile.coins) {
-        mutableLongStateOf(profile.coins.coerceAtLeast(25_000L))
+        mutableLongStateOf(profile.coins.coerceAtLeast(0L))
     }
     var subSection by remember { mutableStateOf("HQ") } // HQ, BUSINESS, AGENCY, MARKET, ECONOMY
     var statusFeedback by remember { mutableStateOf<String?>(null) }
@@ -133,7 +134,7 @@ fun CreatorEmpireTabContent(
                                 border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.5f))
                             ) {
                                 Text(
-                                    text = "${formatCompactCount(virtualTreasury)} Virtual Coins",
+                                    text = if (hasSandboxCoins) "Unlimited (Sandbox)" else "${formatCompactCount(virtualTreasury)} Virtual Coins",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = BrandGold,
@@ -208,11 +209,11 @@ fun CreatorEmpireTabContent(
                             if (nextTier != null) {
                                 Button(
                                     onClick = {
-                                        if (virtualTreasury >= nextTier.upgradeCost) {
+                                        if (hasSandboxCoins || virtualTreasury >= nextTier.upgradeCost) {
                                             val tx = CreatorEmpireEngine.EconomyTransaction(
                                                 id = "hq_upgrade_${nextTier.level}",
                                                 label = "HQ Upgraded: ${nextTier.title}",
-                                                amountCoins = -nextTier.upgradeCost,
+                                                amountCoins = if (hasSandboxCoins) 0L else -nextTier.upgradeCost,
                                                 category = "HQ_UPGRADE"
                                             )
                                             val settled = CreatorEmpireEngine.recordIdempotentTransaction(virtualTreasury, empireState.ledger, tx)
@@ -260,11 +261,11 @@ fun CreatorEmpireTabContent(
                             OutlinedButton(
                                 enabled = lvl < 10,
                                 onClick = {
-                                    if (virtualTreasury >= cost) {
+                                    if (hasSandboxCoins || virtualTreasury >= cost) {
                                         val tx = CreatorEmpireEngine.EconomyTransaction(
                                             id = "eq_${eqType.id}_${lvl + 1}",
                                             label = "Upgraded ${eqType.label} Lv.${lvl + 1}",
-                                            amountCoins = -cost,
+                                            amountCoins = if (hasSandboxCoins) 0L else -cost,
                                             category = "EQUIPMENT"
                                         )
                                         val settled = CreatorEmpireEngine.recordIdempotentTransaction(virtualTreasury, empireState.ledger, tx)
@@ -358,11 +359,11 @@ fun CreatorEmpireTabContent(
                                 Text(report.healthNote, style = MaterialTheme.typography.labelSmall)
                                 OutlinedButton(
                                     onClick = {
-                                        if (virtualTreasury >= upgCost) {
+                                        if (hasSandboxCoins || virtualTreasury >= upgCost) {
                                             val tx = CreatorEmpireEngine.EconomyTransaction(
                                                 id = "biz_upg_${biz.id}_${biz.level + 1}",
                                                 label = "Upgraded ${biz.name} to Lv.${biz.level + 1}",
-                                                amountCoins = -upgCost,
+                                                amountCoins = if (hasSandboxCoins) 0L else -upgCost,
                                                 category = "BUSINESS_UPGRADE"
                                             )
                                             val settled = CreatorEmpireEngine.recordIdempotentTransaction(virtualTreasury, empireState.ledger, tx)
@@ -417,12 +418,12 @@ fun CreatorEmpireTabContent(
                             Button(
                                 enabled = !alreadyOwned && empireState.businesses.size < empireState.hq.tier.maxBusinessSlots,
                                 onClick = {
-                                    if (virtualTreasury >= cat.startupCost) {
+                                    if (hasSandboxCoins || virtualTreasury >= cat.startupCost) {
                                         val bizId = "biz_${cat.id.lowercase()}"
                                         val tx = CreatorEmpireEngine.EconomyTransaction(
                                             id = "launch_$bizId",
                                             label = "Launched ${cat.label}",
-                                            amountCoins = -cat.startupCost,
+                                            amountCoins = if (hasSandboxCoins) 0L else -cat.startupCost,
                                             category = "BUSINESS_LAUNCH"
                                         )
                                         val settled = CreatorEmpireEngine.recordIdempotentTransaction(virtualTreasury, empireState.ledger, tx)
@@ -480,8 +481,10 @@ fun CreatorEmpireTabContent(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
                                         val (trained, cost) = CreatorEmpireEngine.trainStaffMember(member)
-                                        if (virtualTreasury >= cost) {
-                                            virtualTreasury = CreatorEmpireEngine.safeAddCoins(virtualTreasury, -cost)
+                                        if (hasSandboxCoins || virtualTreasury >= cost) {
+                                            if (!hasSandboxCoins) {
+                                                virtualTreasury = CreatorEmpireEngine.safeAddCoins(virtualTreasury, -cost)
+                                            }
                                             empireState = empireState.copy(staff = empireState.staff.map { if (it.id == member.id) trained else it })
                                             statusFeedback = "Trained ${member.name} (+8 skill)!"
                                         } else {
@@ -527,12 +530,12 @@ fun CreatorEmpireTabContent(
                             Button(
                                 enabled = !hired && empireState.staff.size < empireState.hq.tier.maxStaffCapacity,
                                 onClick = {
-                                    if (virtualTreasury >= role.baseHireCost) {
+                                    if (hasSandboxCoins || virtualTreasury >= role.baseHireCost) {
                                         val staffId = "staff_${role.id.lowercase()}"
                                         val tx = CreatorEmpireEngine.EconomyTransaction(
                                             id = "hire_$staffId",
                                             label = "Hired ${role.title}",
-                                            amountCoins = -role.baseHireCost,
+                                            amountCoins = if (hasSandboxCoins) 0L else -role.baseHireCost,
                                             category = "AGENCY_HIRE"
                                         )
                                         val settled = CreatorEmpireEngine.recordIdempotentTransaction(virtualTreasury, empireState.ledger, tx)

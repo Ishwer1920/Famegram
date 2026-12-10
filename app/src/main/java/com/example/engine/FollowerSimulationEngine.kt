@@ -1,6 +1,7 @@
 package com.example.engine
 
 import com.example.model.FollowerPurchaseQuote
+import com.example.model.PlayerProfile
 import com.example.model.SimulatedFollower
 import kotlin.math.max
 import kotlin.math.min
@@ -18,7 +19,10 @@ data class PostEngagementSimulation(
     val gainedFollowers: Long,
     val unfollowedCount: Long,
     val sampleComments: List<String>,
-    val coinReward: Long
+    val coinReward: Long,
+    val savesCount: Long = 0L,
+    val discoveryLabel: String = "Simulated Audience",
+    val isNewCreatorDiscoveryActive: Boolean = false
 )
 
 data class StoryEngagementSimulation(
@@ -144,6 +148,20 @@ object FollowerSimulationEngine {
             unlimitedMode = unlimitedSandbox
         )
     }
+
+    /**
+     * Authoritative profile-based follower purchase quote routed through [EntitlementResolver].
+     */
+    fun calculateFollowerPurchase(
+        profile: PlayerProfile,
+        requestedFollowers: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): FollowerPurchaseQuote = calculateFollowerPurchase(
+        currentFollowers = profile.followerCount,
+        requestedFollowers = requestedFollowers,
+        currentCoins = profile.coins.coerceAtLeast(0L),
+        unlimitedSandbox = EntitlementResolver.hasActiveSandbox(profile, nowMillis)
+    )
 
     /**
      * Generates realistic individual simulated user accounts with authentic handle patterns
@@ -296,7 +314,10 @@ object FollowerSimulationEngine {
         audioTrack: String,
         isReel: Boolean,
         knownFollowerHandles: List<String>,
-        random: Random = Random.Default
+        random: Random = Random.Default,
+        nicheCategory: String = "Digital Creator",
+        isOriginalContent: Boolean = true,
+        recentAccountCreationsInWindow: Int = 0
     ): PostEngagementSimulation {
         val quality = calculateContentQuality(caption, hashtags, location, taggedUsers, audioTrack, isReel)
         val audioBonus = MilestoneAndTaskCatalog.TRENDING_AUDIOS
@@ -307,55 +328,82 @@ object FollowerSimulationEngine {
         val reputationMultiplier = 1.0 + (reputation / 200.0)
         val qualityFactor = quality / 70.0
 
-        // Viral probability for Reels (scales with quality & trending audio)
+        // FameGram 7.1: Authoritative New Creator Discovery Engine integration
+        val discoveryAlloc = NewCreatorDiscoveryEngine.computeDiscoveryAllocation(
+            followerCount = currentFollowers,
+            existingOriginalPostsCount = existingPostsCount,
+            qualityScore = quality,
+            nicheCategory = nicheCategory,
+            caption = caption,
+            hashtags = hashtags,
+            isReel = isReel,
+            isOriginalContent = isOriginalContent,
+            recentAccountCreationsInWindow = recentAccountCreationsInWindow,
+            knownFollowerHandles = knownFollowerHandles,
+            random = random
+        )
+
+        // Viral probability for Reels & Posts (never guaranteed; small creators get balanced organic breakout chances)
         val viralChance = if (isReel) {
-            (0.14 + (quality - 60) * 0.005 + audioBonus * 0.006).coerceIn(0.10, 0.55)
+            (0.14 + (quality - 60) * 0.005 + audioBonus * 0.006).coerceIn(0.08, 0.48)
         } else {
-            (0.06 + (quality - 65) * 0.003).coerceIn(0.04, 0.25)
+            (0.06 + (quality - 65) * 0.003).coerceIn(0.04, 0.22)
         }
-        val wentViral = random.nextDouble() < viralChance
-        val viralMultiplier = if (wentViral) random.nextDouble(3.5, 9.0) else 1.0
-
-        // Effective base audience: even at 0 followers, hashtags & Explore seed initial discovery
-        val discoveryReach = if (isReel) {
-            random.nextLong(220L, 950L) + hashtags.size * 75L
-        } else {
-            random.nextLong(65L, 280L) + hashtags.size * 35L
+        val wentViral = discoveryAlloc.organicViralBreakout || (random.nextDouble() < viralChance)
+        val viralMultiplier = when {
+            discoveryAlloc.organicViralBreakout -> discoveryAlloc.viralMultiplier
+            wentViral -> random.nextDouble(2.8, 7.5)
+            else -> 1.0
         }
 
-        // Natural engagement rate drops slightly as accounts grow into millions (authentic Instagram curve)
+        // Discovery reach comes from NewCreatorDiscoveryEngine (guaranteed stage-balanced for 0..10K creators)
+        val discoveryReach = discoveryAlloc.discoveryReach + min(hashtags.size, 6) * (if (isReel) 25L else 15L)
+
+        // Natural engagement rate drops slightly as accounts grow into millions (authentic social curve)
         val naturalLikeRate = when {
-            currentFollowers < 1_000L -> random.nextDouble(0.11, 0.24)
-            currentFollowers < 10_000L -> random.nextDouble(0.075, 0.16)
+            currentFollowers < 1_000L -> random.nextDouble(0.11, 0.22)
+            currentFollowers < 10_000L -> random.nextDouble(0.075, 0.15)
             currentFollowers < 100_000L -> random.nextDouble(0.055, 0.12)
             currentFollowers < 1_000_000L -> random.nextDouble(0.04, 0.09)
             else -> random.nextDouble(0.025, 0.065)
         }
 
         val reachFromFollowers = (currentFollowers * random.nextDouble(0.28, 0.65)).roundToLong()
-        val rawViews = ((discoveryReach + reachFromFollowers) * qualityFactor * consistencyMultiplier * viralMultiplier).roundToLong()
-        val views = if (isReel) max(rawViews, 120L) else max((rawViews * 0.45).roundToLong(), 35L)
+        val combinedViews = if (discoveryAlloc.isNewCreatorBoostEligible) {
+            // Preserve the stage-balanced discovery reach band even for photo posts at 0 followers
+            val scaledFollowerPortion = (reachFromFollowers * qualityFactor * consistencyMultiplier).roundToLong()
+            discoveryReach + scaledFollowerPortion
+        } else {
+            val rawViews = ((discoveryReach + reachFromFollowers) * qualityFactor * consistencyMultiplier * viralMultiplier).roundToLong()
+            if (isReel) max(rawViews, 120L) else max((rawViews * 0.65).roundToLong(), 60L)
+        }
+        val views = max(combinedViews, if (discoveryAlloc.isNewCreatorBoostEligible) discoveryAlloc.stage.minDiscoveryReach else 35L)
 
         val followerLikes = (currentFollowers * naturalLikeRate * qualityFactor).roundToLong()
         val discoveryViews = max(0L, views - reachFromFollowers)
-        val discoveryLikes = (discoveryViews * random.nextDouble(0.05, 0.11)).roundToLong()
+        val discoveryLikes = (discoveryViews * random.nextDouble(0.06, 0.13)).roundToLong()
         val rawLikes = followerLikes + discoveryLikes
         val likes = max(8L, min(rawLikes, (views * 0.35).roundToLong().coerceAtLeast(8L)))
 
         val comments = max(1L, (likes * random.nextDouble(0.03, 0.085)).roundToLong())
         val shares = max(1L, (likes * random.nextDouble(0.02, 0.07)).roundToLong())
+        val saves = max(discoveryAlloc.contextualSavesTarget, (likes * random.nextDouble(0.04, 0.11)).roundToLong())
         val avgWatchSec = if (isReel) {
             (11 + (quality / 5) + (if (wentViral) 9 else 0) + random.nextInt(0, 7)).coerceIn(8L, 58L)
         } else {
             0L
         }
 
-        // Organic follower growth scales naturally with discovery + viral surge
-        val conversionRate = if (isReel) random.nextDouble(0.018, 0.048) else random.nextDouble(0.012, 0.032)
-        val gainedFollowers = max(
-            if (currentFollowers == 0L) random.nextLong(12L, 38L) else 4L,
-            (views * conversionRate * reputationMultiplier * 0.45).roundToLong()
-        ).coerceAtMost(max(500L, currentFollowers / 2 + 4_500L))
+        // Organic follower growth scales naturally with discovery + viral surge (anti-exploit aware)
+        val conversionRate = if (isReel) random.nextDouble(0.020, 0.052) else random.nextDouble(0.015, 0.038)
+        val gainedFollowers = if (discoveryAlloc.antiExploitThrottled) {
+            max(1L, (views * 0.008).roundToLong()).coerceAtMost(8L)
+        } else {
+            max(
+                if (currentFollowers < 100L && discoveryAlloc.isNewCreatorBoostEligible) random.nextLong(6L, 24L) else 3L,
+                (views * conversionRate * reputationMultiplier * 0.50).roundToLong()
+            ).coerceAtMost(max(500L, currentFollowers / 2 + 4_500L))
+        }
 
         // Occasional natural unfollow simulation (0% when tiny, tiny 0.1-0.4% churn on larger accounts)
         val unfollowed = if (currentFollowers >= 500L && quality < 68L && random.nextDouble() < 0.35) {
@@ -364,7 +412,11 @@ object FollowerSimulationEngine {
             0L
         }
 
-        val sampleComments = buildSampleComments(knownFollowerHandles, random, count = min(5, comments.toInt().coerceAtLeast(2)))
+        val sampleComments = if (discoveryAlloc.isNewCreatorBoostEligible && discoveryAlloc.contextualComments.isNotEmpty()) {
+            discoveryAlloc.contextualComments.take(min(5, comments.toInt().coerceAtLeast(2)))
+        } else {
+            buildSampleComments(knownFollowerHandles, random, count = min(5, comments.toInt().coerceAtLeast(2)))
+        }
 
         val coinReward = (if (isReel) 25L else 15L) +
             (if (wentViral) 60L else 0L) +
@@ -381,7 +433,10 @@ object FollowerSimulationEngine {
             gainedFollowers = gainedFollowers,
             unfollowedCount = unfollowed,
             sampleComments = sampleComments,
-            coinReward = coinReward
+            coinReward = coinReward,
+            savesCount = saves,
+            discoveryLabel = discoveryAlloc.eligibilityReason,
+            isNewCreatorDiscoveryActive = discoveryAlloc.isNewCreatorBoostEligible
         )
     }
 

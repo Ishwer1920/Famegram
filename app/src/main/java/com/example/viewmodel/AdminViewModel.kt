@@ -10,16 +10,20 @@ import com.example.model.AdminAuditLogEntry
 import com.example.model.AdminPermission
 import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
+import com.example.model.AdminStatsTimeWindow
+import com.example.model.AdminSystemStatistics
 import com.example.model.AdminTeamMember
 import com.example.model.AdminUserSummary
 import com.example.model.AnnouncementAudienceTarget
 import com.example.model.AppFeatureKey
 import com.example.model.FcmDeviceTokenRecord
 import com.example.model.FeatureAvailabilityState
+import com.example.model.FounderSecurityStatus
 import com.example.model.GlobalAdminConfig
 import com.example.model.NotificationDeliveryDiagnostic
 import com.example.model.NotificationPriorityLevel
 import com.example.model.RegisteredUserLookup
+import com.example.model.TeamInviteOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -128,6 +132,30 @@ class AdminViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _selectedStatsWindow = MutableStateFlow(AdminStatsTimeWindow.ALL_TIME)
+    val selectedStatsWindow: StateFlow<AdminStatsTimeWindow> = _selectedStatsWindow.asStateFlow()
+
+    private val _systemStats = MutableStateFlow<AdminSystemStatistics?>(null)
+    val systemStats: StateFlow<AdminSystemStatistics?> = _systemStats.asStateFlow()
+
+    private val _isLoadingStats = MutableStateFlow(false)
+    val isLoadingStats: StateFlow<Boolean> = _isLoadingStats.asStateFlow()
+
+    private val _statsError = MutableStateFlow<String?>(null)
+    val statsError: StateFlow<String?> = _statsError.asStateFlow()
+
+    private val _lastTeamInviteOutcome = MutableStateFlow<TeamInviteOutcome?>(null)
+    val lastTeamInviteOutcome: StateFlow<TeamInviteOutcome?> = _lastTeamInviteOutcome.asStateFlow()
+
+    private val _founderSecurityStatus = MutableStateFlow<FounderSecurityStatus?>(null)
+    val founderSecurityStatus: StateFlow<FounderSecurityStatus?> = _founderSecurityStatus.asStateFlow()
+
+    private val _issuedRecoveryCodes = MutableStateFlow<List<String>>(emptyList())
+    val issuedRecoveryCodes: StateFlow<List<String>> = _issuedRecoveryCodes.asStateFlow()
+
+    private val _recoveryCodesWarning = MutableStateFlow("")
+    val recoveryCodesWarning: StateFlow<String> = _recoveryCodesWarning.asStateFlow()
+
     fun currentSessionHasPermission(permission: AdminPermission): Boolean {
         val sess = adminSession.value ?: return false
         if (!AdminSecurityEngine.isSessionActive(sess, teamMember = ownTeamAssignment.value)) return false
@@ -148,7 +176,11 @@ class AdminViewModel(
                     when (outcome) {
                         is AdminVerificationOutcome.Approved -> {
                             refreshUsers()
+                            refreshSystemStatistics(_selectedStatsWindow.value)
                             refreshMyDeviceTokens()
+                            if (outcome.isFounderCeo) {
+                                loadFounderSecurityStatus()
+                            }
                             val msg = if (outcome.acceptedInvitation) {
                                 "Invitation accepted! ${outcome.resolvedRole} session active (30 min timeout)."
                             } else {
@@ -189,9 +221,39 @@ class AdminViewModel(
             repository.endAdminSession()
             _users.value = emptyList()
             _registeredUserResults.value = emptyList()
+            _systemStats.value = null
+            _founderSecurityStatus.value = null
+            _issuedRecoveryCodes.value = emptyList()
+            _lastTeamInviteOutcome.value = null
             _events.tryEmit("Admin session locked.")
             onLocked()
         }
+    }
+
+    fun refreshSystemStatistics(window: AdminStatsTimeWindow = _selectedStatsWindow.value) {
+        _selectedStatsWindow.value = window
+        if (!currentSessionHasPermission(AdminPermission.DASHBOARD_VIEW) &&
+            !currentSessionHasPermission(AdminPermission.ANALYTICS_VIEW)
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingStats.value = true
+            _statsError.value = null
+            try {
+                repository.fetchSystemStatistics(window).onSuccess { stats ->
+                    _systemStats.value = stats
+                }.onFailure { err ->
+                    _statsError.value = err.localizedMessage ?: "Failed to load real-time backend statistics."
+                }
+            } finally {
+                _isLoadingStats.value = false
+            }
+        }
+    }
+
+    fun clearTeamInviteOutcome() {
+        _lastTeamInviteOutcome.value = null
     }
 
     fun refreshUsers() {
@@ -400,10 +462,17 @@ class AdminViewModel(
         rolePreset: AdminRolePreset,
         customRoleName: String,
         permissions: List<String>,
-        sendPasswordSetupEmail: Boolean = false
+        sendPasswordSetupEmail: Boolean = false,
+        existingTargetRole: AdminRolePreset? = null
     ) {
-        if (!AdminSecurityEngine.canAssignOrModifyRole(adminSession.value, rolePreset)) {
-            _events.tryEmit("You don't have permission to assign the ${rolePreset.title} role.")
+        if (!AdminSecurityEngine.canAssignOrModifyRole(adminSession.value, rolePreset, existingTargetRole)) {
+            _events.tryEmit(
+                if (existingTargetRole != null) {
+                    "Editing existing admin roles requires TEAM_EDIT_ROLES and a higher privilege rank."
+                } else {
+                    "You don't have permission to assign the ${rolePreset.title} role."
+                }
+            )
             return
         }
         viewModelScope.launch {
@@ -419,13 +488,28 @@ class AdminViewModel(
                     permissions = permissions,
                     actorSession = adminSession.value,
                     sendPasswordSetupEmail = sendPasswordSetupEmail
-                ).onSuccess { msg ->
-                    _events.tryEmit(msg)
+                ).onSuccess { outcome ->
+                    _lastTeamInviteOutcome.value = outcome
+                    _events.tryEmit(outcome.message)
                 }.onFailure { err ->
                     _events.tryEmit(err.localizedMessage ?: "Could not save team assignment.")
                 }
             } finally {
                 _isBusy.value = false
+            }
+        }
+    }
+
+    fun revokeTeamMemberSessions(memberId: String, email: String) {
+        if (!currentSessionHasPermission(AdminPermission.TEAM_REVOKE)) {
+            _events.tryEmit("You don't have permission to revoke admin sessions.")
+            return
+        }
+        viewModelScope.launch {
+            repository.revokeTeamMemberSessions(memberId).onSuccess {
+                _events.tryEmit("Revoked active sessions & refresh tokens for $email.")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Could not revoke team member sessions.")
             }
         }
     }
@@ -459,7 +543,9 @@ class AdminViewModel(
     }
 
     fun reactivateTeamMember(memberId: String, email: String) {
-        if (!currentSessionHasPermission(AdminPermission.TEAM_ASSIGN_PERMS)) {
+        if (!currentSessionHasPermission(AdminPermission.TEAM_ASSIGN_PERMS) &&
+            !currentSessionHasPermission(AdminPermission.TEAM_EDIT_ROLES)
+        ) {
             _events.tryEmit("You don't have permission to restore team access.")
             return
         }
@@ -511,18 +597,135 @@ class AdminViewModel(
         }
     }
 
-    fun toggleUserSuspension(targetUid: String, suspend: Boolean, reason: String) {
+    fun toggleUserSuspension(
+        targetUid: String,
+        suspend: Boolean,
+        reason: String,
+        durationHours: Long = 0L
+    ) {
         val needed = if (suspend) AdminPermission.USERS_SUSPEND else AdminPermission.USERS_RESTORE
         if (!currentSessionHasPermission(needed)) {
             _events.tryEmit("You don't have permission to ${if (suspend) "suspend" else "restore"} user accounts.")
             return
         }
         viewModelScope.launch {
-            repository.setUserSuspended(targetUid, suspend, reason).onSuccess {
-                _events.tryEmit(if (suspend) "User suspended." else "User account restored.")
-                refreshUsers()
-            }.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Could not update user status.")
+            _isBusy.value = true
+            try {
+                repository.setUserSuspended(targetUid, suspend, reason, durationHours).onSuccess { msg ->
+                    _events.tryEmit(msg)
+                    refreshUsers()
+                    refreshSystemStatistics(_selectedStatsWindow.value)
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not update user status.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    // --- EMERGENCY FOUNDER SECURITY CENTER ACTIONS ---
+
+    fun loadFounderSecurityStatus() {
+        val sess = adminSession.value
+        if (sess == null || !sess.isFounderCeo) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.getFounderSecurityStatus().onSuccess { status ->
+                    _founderSecurityStatus.value = status
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not load Founder Security Center status.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun configureFounderBackupOwner(backupEmail: String, clearBackup: Boolean = false) {
+        if (adminSession.value?.isFounderCeo != true) {
+            _events.tryEmit("Only the primary Founder CEO can configure a Backup Owner.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.configureFounderBackupOwner(backupEmail, clearBackup).onSuccess { msg ->
+                    _events.tryEmit(msg)
+                    loadFounderSecurityStatus()
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not update Backup Owner.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun generateFounderRecoveryCodes() {
+        if (adminSession.value?.isFounderCeo != true) {
+            _events.tryEmit("Only the primary Founder CEO can generate recovery codes.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.generateFounderRecoveryCodes().onSuccess { (codes, warning) ->
+                    _issuedRecoveryCodes.value = codes
+                    _recoveryCodesWarning.value = warning
+                    _events.tryEmit("Generated ${codes.size} one-time recovery codes. Save them offline now.")
+                    loadFounderSecurityStatus()
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not generate recovery codes.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun clearDisplayedRecoveryCodes() {
+        _issuedRecoveryCodes.value = emptyList()
+        _recoveryCodesWarning.value = ""
+    }
+
+    fun revokeFounderRecoveryCodes() {
+        if (adminSession.value?.isFounderCeo != true) {
+            _events.tryEmit("Only the primary Founder CEO can revoke recovery codes.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.revokeFounderRecoveryCodes().onSuccess { msg ->
+                    _issuedRecoveryCodes.value = emptyList()
+                    _events.tryEmit(msg)
+                    loadFounderSecurityStatus()
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not revoke recovery codes.")
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun revokeAllOtherAdminSessions() {
+        if (adminSession.value?.isFounderCeo != true) {
+            _events.tryEmit("Only the primary Founder CEO can revoke all admin sessions.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.revokeAllAdminSessions().onSuccess { msg ->
+                    _events.tryEmit(msg)
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not revoke admin sessions.")
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }

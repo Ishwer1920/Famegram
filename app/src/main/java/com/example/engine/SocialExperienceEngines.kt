@@ -35,14 +35,85 @@ enum class FeedSectionPage(val index: Int, val label: String) {
 }
 
 /**
+ * Helper for mixed Photo + Video carousel slides inside `CreatorPost.mediaKeys` (up to 10 items).
+ * Encodes video slides as `"video:::<videoPath>|thumb:::<thumbPath>"` while photo slides stay
+ * plain file paths or preset keys, ensuring full backwards compatibility with Firestore rules.
+ */
+object MixedMediaCarouselHelper {
+    private const val VIDEO_PREFIX = "video:::"
+    private const val THUMB_SEP = "|thumb:::"
+
+    data class CarouselMediaSlide(
+        val isVideo: Boolean,
+        val mediaKey: String,
+        val videoUrl: String,
+        val thumbnailKey: String
+    )
+
+    fun encodeVideoSlide(videoPathOrUrl: String, thumbKey: String = ""): String {
+        val cleanVideo = videoPathOrUrl.trim()
+        val cleanThumb = thumbKey.trim()
+        return if (cleanThumb.isNotBlank()) {
+            "$VIDEO_PREFIX$cleanVideo$THUMB_SEP$cleanThumb"
+        } else {
+            "$VIDEO_PREFIX$cleanVideo"
+        }
+    }
+
+    fun isEncodedVideoSlide(raw: String): Boolean = raw.trim().startsWith(VIDEO_PREFIX)
+
+    fun parseSlide(raw: String, fallbackPreset: String = "preset_lifestyle"): CarouselMediaSlide {
+        val clean = raw.trim()
+        if (!clean.startsWith(VIDEO_PREFIX)) {
+            return CarouselMediaSlide(
+                isVideo = false,
+                mediaKey = clean.ifBlank { fallbackPreset },
+                videoUrl = "",
+                thumbnailKey = clean.ifBlank { fallbackPreset }
+            )
+        }
+        val body = clean.removePrefix(VIDEO_PREFIX)
+        val parts = body.split(THUMB_SEP, limit = 2)
+        val videoPart = parts.getOrNull(0)?.trim().orEmpty()
+        val thumbPart = parts.getOrNull(1)?.trim().orEmpty().ifBlank { fallbackPreset }
+        return CarouselMediaSlide(
+            isVideo = true,
+            mediaKey = thumbPart,
+            videoUrl = videoPart,
+            thumbnailKey = thumbPart
+        )
+    }
+
+    fun parseSlides(post: CreatorPost): List<CarouselMediaSlide> {
+        val rawEntries = post.mediaKeys.filter { it.isNotBlank() }
+        if (rawEntries.isNotEmpty()) {
+            return rawEntries.take(10).map { entry ->
+                parseSlide(entry, fallbackPreset = post.mediaKey.ifBlank { "preset_lifestyle" })
+            }
+        }
+        val isSingleVideo = post.mediaType == "VIDEO" || post.mediaType == "REEL" || post.videoUrl.isNotBlank()
+        return listOf(
+            CarouselMediaSlide(
+                isVideo = isSingleVideo,
+                mediaKey = post.mediaKey.ifBlank { "preset_lifestyle" },
+                videoUrl = post.videoUrl,
+                thumbnailKey = post.mediaKey.ifBlank { "preset_lifestyle" }
+            )
+        )
+    }
+}
+
+/**
  * Pure media & publishing validation helper used before Firestore writes.
  * Fixes the root cause where Photo posts submitted `mediaType = "IMAGE"` while
- * Firestore rules require `PHOTO`, `VIDEO`, or `REEL`, and prevents temporary
- * picker URIs or oversized/empty files from failing silently.
+ * Firestore rules require `PHOTO`, `VIDEO`, or `REEL`, supports mixed photo+video carousels,
+ * and validates 1-month (30-day) scheduled publish timestamps.
  */
 object MediaValidationEngine {
     const val MAX_PHOTO_BYTES: Long = 25L * 1024L * 1024L // 25 MB
     const val MAX_VIDEO_BYTES: Long = 150L * 1024L * 1024L // 150 MB
+    const val MIN_SCHEDULE_LEAD_MS: Long = 5L * 60L * 1000L // 5 minutes
+    const val MAX_SCHEDULE_WINDOW_MS: Long = 30L * 24L * 60L * 60L * 1000L // 30 days (1 month)
 
     sealed interface ValidationResult {
         data class Valid(
@@ -55,6 +126,17 @@ object MediaValidationEngine {
         data class Invalid(val reason: String, val errorCode: String) : ValidationResult
     }
 
+    fun validateScheduleEpochMs(scheduledEpochMs: Long, nowMs: Long = System.currentTimeMillis()): String? {
+        if (scheduledEpochMs <= 0L) return null
+        if (scheduledEpochMs < nowMs + MIN_SCHEDULE_LEAD_MS) {
+            return "Choose a scheduled date & time at least 5 minutes in the future."
+        }
+        if (scheduledEpochMs > nowMs + MAX_SCHEDULE_WINDOW_MS + 60_000L) {
+            return "Scheduled posts can be queued up to 30 days (1 month) ahead."
+        }
+        return null
+    }
+
     fun normalizeMediaType(rawType: String): String = when (rawType.trim().uppercase()) {
         "IMAGE", "PHOTO", "CAROUSEL", "SCHEDULE", "SCHEDULED" -> "PHOTO"
         "VIDEO" -> "VIDEO"
@@ -65,6 +147,10 @@ object MediaValidationEngine {
     fun isDurableMediaReference(ref: String): Boolean {
         val clean = ref.trim()
         if (clean.isBlank()) return false
+        if (MixedMediaCarouselHelper.isEncodedVideoSlide(clean)) {
+            val slide = MixedMediaCarouselHelper.parseSlide(clean)
+            return slide.videoUrl.isNotBlank() && isDurableMediaReference(slide.videoUrl)
+        }
         if (clean.startsWith("content://")) return false
         return clean.startsWith("file://") ||
             clean.startsWith("/") ||
@@ -92,13 +178,14 @@ object MediaValidationEngine {
         }
 
         val normalizedType = normalizeMediaType(rawMediaType)
+        val hasMixedVideoSlide = mediaKeys.any { MixedMediaCarouselHelper.isEncodedVideoSlide(it) }
         val isVideo = normalizedType == "VIDEO" || normalizedType == "REEL"
 
         if (mediaFileBytes != null) {
             if (mediaFileBytes <= 0L) {
                 return ValidationResult.Invalid("Selected media file is empty or unreadable.", "UNSUPPORTED_MEDIA")
             }
-            val limit = if (isVideo) MAX_VIDEO_BYTES else MAX_PHOTO_BYTES
+            val limit = if (isVideo || hasMixedVideoSlide) MAX_VIDEO_BYTES else MAX_PHOTO_BYTES
             if (mediaFileBytes > limit) {
                 val mb = limit / (1024L * 1024L)
                 return ValidationResult.Invalid("Selected file exceeds the ${mb}MB limit.", "FILE_TOO_LARGE")
@@ -121,13 +208,18 @@ object MediaValidationEngine {
 
         if (cleanList.any { !isDurableMediaReference(it) }) {
             return ValidationResult.Invalid(
-                "One or more selected photos could not be saved safely. Tap Retry or re-select.",
+                "One or more selected media items could not be saved safely. Tap Retry or re-select.",
                 "STORAGE_COPY_FAILED"
             )
         }
 
+        val firstSlideVideo = cleanList
+            .firstOrNull { MixedMediaCarouselHelper.isEncodedVideoSlide(it) }
+            ?.let { MixedMediaCarouselHelper.parseSlide(it).videoUrl }
+            .orEmpty()
+
         val cleanVideo = if (isVideo) {
-            val resolved = videoUrl.trim().ifBlank { ReelsCatalog.defaultVideoForPreset(cleanPrimary) }
+            val resolved = videoUrl.trim().ifBlank { firstSlideVideo }.ifBlank { ReelsCatalog.defaultVideoForPreset(cleanPrimary) }
             if (!isDurableMediaReference(resolved)) {
                 return ValidationResult.Invalid(
                     "Could not prepare the selected video for playback. Tap Retry or pick another clip.",
@@ -136,7 +228,7 @@ object MediaValidationEngine {
             }
             resolved
         } else {
-            ""
+            firstSlideVideo
         }
 
         return ValidationResult.Valid(

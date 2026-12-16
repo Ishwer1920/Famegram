@@ -96,12 +96,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.core.persistPickedImageWithValidation
 import com.example.core.persistPickedVideoWithThumbnail
 import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.DemoCommunityAccount
 import com.example.engine.LivingCreatorUniverseEngine
 import com.example.engine.MediaLibraryCatalog
+import com.example.engine.MediaValidationEngine
+import com.example.engine.MixedMediaCarouselHelper
 import com.example.viewmodel.PostPublishState
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.QuotaAction
@@ -127,6 +130,9 @@ import com.example.ui.theme.BrandLiveRed
 import com.example.ui.theme.BrandMagenta
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class PostPublishPayload(
@@ -187,11 +193,11 @@ private val PHOTO_FILTER_PRESETS = listOf("ORIGINAL", "NOIR", "WARM", "CINEMA", 
 private val ASPECT_RATIOS = listOf("4:5" to 0.85f, "1:1" to 1.0f, "16:9" to 1.45f)
 
 /**
- * Modern Creator Studio (Phases 3–10):
- * 0 = Photo Post | 1 = Video Post | 2 = Reel | 3 = 24h Story (Full-screen StoryEditorScreen) | 4 = Schedule
- * - Unmuted video preview with Play/Pause, Mute/Unmute, Volume slider, Scrubber, Replay & silent-track indicator.
- * - Curated visual presets with 8 categories & preview before apply (old unwanted presets removed).
- * - Empty hashtags by default, optional music with trending suggestions toggle, Public default + Close Friends check.
+ * Modern Creator Studio (Movie Life Sim Camera-First Composer):
+ * 0 = POST (Camera + Mixed Photo & Video Carousel up to 10) | 1 = REEL (Vertical Camera / Video) | 2 = STORY (24h Story Editor)
+ * - Live CameraX hero on open when permission is granted, or a dark-glass Enable Camera prompt.
+ * - Inline real-world Date + Time schedule drop picker (5 min up to 30 days).
+ * - Empty hashtags by default, optional music, Public default + Close Friends check.
  * - Standard @tagging for all tiers + Pro/Max gated Collaborator invitations.
  */
 @Composable
@@ -213,9 +219,10 @@ fun CreateContentScreen(
     onNavigateAfterPublish: () -> Unit,
     creatorProfiles: List<com.example.model.CreatorProfileSlot> = emptyList()
 ) {
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var mediaKey by remember { mutableStateOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
     var mediaKeys by remember { mutableStateOf(listOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY)) }
+    var selectedSlideIdx by remember { mutableIntStateOf(0) }
     var pickedVideoUri by remember { mutableStateOf("") }
     var storyMediaType by remember { mutableStateOf("PHOTO") }
 
@@ -271,9 +278,14 @@ fun CreateContentScreen(
     var saturationAdj by remember { mutableFloatStateOf(1f) }
     var trimStartSec by remember { mutableLongStateOf(0L) }
     var trimEndSec by remember { mutableLongStateOf(30L) }
-    var scheduleDelayHours by remember { mutableIntStateOf(6) }
+    var isScheduledDrop by remember { mutableStateOf(false) }
+    var scheduledEpochMs by remember { mutableLongStateOf(System.currentTimeMillis() + 6L * 3_600_000L) }
+    var showSchedulePickerDialog by remember { mutableStateOf(false) }
 
-    // Modals & Bottom Sheets
+    // Camera-First Hero & Modals
+    var showCameraHero by remember { mutableStateOf(true) }
+    var useFrontCameraHero by remember { mutableStateOf(false) }
+    var heroImageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
     var showCameraModal by remember { mutableStateOf(false) }
     var showPresetsSheet by remember { mutableStateOf(false) }
     var showCloseFriendsSheet by remember { mutableStateOf(false) }
@@ -283,6 +295,11 @@ fun CreateContentScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
     val canInviteCollaborator = remember(profile.isPremium, profile.subscriptionTier, profile.premiumExpiresAtEpochMs) {
         CollaboratorAccessEngine.canInviteCollaborators(profile)
@@ -315,30 +332,52 @@ fun CreateContentScreen(
         }
     }
 
-    // Zero-permission multi-photo picker with validation & safe compression to durable storage
-    val multiPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    // Zero-permission mixed photo+video picker (up to 10 items) with durable storage validation
+    val multiMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
     ) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch {
                 mediaProcessing = true
                 mediaValidationError = null
                 onResetPublishState()
-                val savedPaths = mutableListOf<String>()
+                val savedSlides = mutableListOf<String>()
+                var firstThumbnailKey: String? = null
+                var firstVideoUrl: String? = null
                 var firstError: String? = null
-                for (uri in uris) {
-                    val res = persistPickedImageWithValidation(context, uri)
-                    if (res.isSuccess && res.mediaUri.isNotBlank()) {
-                        savedPaths += res.mediaUri
-                    } else if (firstError == null) {
-                        firstError = res.errorMessage
+                for (uri in uris.take(10)) {
+                    val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                    if (mime.startsWith("video/")) {
+                        val res = persistPickedVideoWithThumbnail(context, uri)
+                        if (res.isSuccess && res.mediaUri.isNotBlank()) {
+                            val thumb = res.thumbnailUri.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+                            savedSlides += MixedMediaCarouselHelper.encodeVideoSlide(res.mediaUri, thumb)
+                            if (firstVideoUrl == null) firstVideoUrl = res.mediaUri
+                            if (firstThumbnailKey == null) firstThumbnailKey = thumb
+                        } else if (firstError == null) {
+                            firstError = res.errorMessage
+                        }
+                    } else {
+                        val res = persistPickedImageWithValidation(context, uri)
+                        if (res.isSuccess && res.mediaUri.isNotBlank()) {
+                            savedSlides += res.mediaUri
+                            if (firstThumbnailKey == null) firstThumbnailKey = res.mediaUri
+                        } else if (firstError == null) {
+                            firstError = res.errorMessage
+                        }
                     }
                 }
-                if (savedPaths.isNotEmpty()) {
-                    mediaKey = savedPaths.first()
-                    mediaKeys = savedPaths
+                if (savedSlides.isNotEmpty()) {
+                    mediaKeys = savedSlides.take(10)
+                    selectedSlideIdx = 0
+                    val firstParsed = MixedMediaCarouselHelper.parseSlide(savedSlides.first())
+                    mediaKey = firstThumbnailKey ?: firstParsed.mediaKey
+                    pickedVideoUri = firstVideoUrl ?: firstParsed.videoUrl
+                    showCameraHero = false
                     draftSubmissionNonce = System.currentTimeMillis()
-                    if (selectedTab == 3) storyMediaType = "PHOTO"
+                    if (selectedTab == 2) {
+                        storyMediaType = if (firstParsed.isVideo || firstVideoUrl != null) "VIDEO" else "PHOTO"
+                    }
                 }
                 if (firstError != null) {
                     mediaValidationError = firstError
@@ -348,7 +387,7 @@ fun CreateContentScreen(
         }
     }
 
-    // Zero-permission Video Picker (validates, persists bytes + extracts durable cover thumbnail)
+    // Zero-permission single Video Picker (validates, persists bytes + extracts durable cover thumbnail)
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -359,13 +398,14 @@ fun CreateContentScreen(
                 onResetPublishState()
                 val res = persistPickedVideoWithThumbnail(context, uri)
                 if (res.isSuccess && res.mediaUri.isNotBlank()) {
+                    val thumb = res.thumbnailUri.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
                     pickedVideoUri = res.mediaUri
-                    if (res.thumbnailUri.isNotBlank()) {
-                        mediaKey = res.thumbnailUri
-                        mediaKeys = listOf(res.thumbnailUri)
-                    }
+                    mediaKey = thumb
+                    mediaKeys = listOf(MixedMediaCarouselHelper.encodeVideoSlide(res.mediaUri, thumb))
+                    selectedSlideIdx = 0
+                    showCameraHero = false
                     draftSubmissionNonce = System.currentTimeMillis()
-                    if (selectedTab == 3) storyMediaType = "VIDEO"
+                    if (selectedTab == 2) storyMediaType = "VIDEO"
                 } else {
                     mediaValidationError = res.errorMessage ?: "Could not load the selected video."
                 }
@@ -377,7 +417,10 @@ fun CreateContentScreen(
     val cameraPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) showCameraModal = true
+        hasCameraPermission = granted
+        if (granted) {
+            showCameraHero = true
+        }
     }
 
     var pendingRecordedVideoFile by remember { mutableStateOf<File?>(null) }
@@ -386,15 +429,27 @@ fun CreateContentScreen(
     ) { success ->
         val file = pendingRecordedVideoFile
         if (success && file != null && file.exists() && file.length() > 0L) {
+            val encoded = MixedMediaCarouselHelper.encodeVideoSlide(file.absolutePath, MediaLibraryCatalog.DEFAULT_PRESET_KEY)
+            val cleaned = mediaKeys.filterNot { it == MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+            val updated = (cleaned + encoded).take(10)
+            mediaKeys = updated
+            selectedSlideIdx = (updated.size - 1).coerceAtLeast(0)
             pickedVideoUri = file.absolutePath
-            if (selectedTab == 3) storyMediaType = "VIDEO"
+            showCameraHero = false
+            draftSubmissionNonce = System.currentTimeMillis()
+            if (selectedTab == 2) storyMediaType = "VIDEO"
         }
     }
 
     fun launchCameraSafely() {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) showCameraModal = true else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        hasCameraPermission = granted
+        if (granted) {
+            if (selectedTab == 2) showCameraModal = true else showCameraHero = true
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     fun launchVideoRecorder() {
@@ -405,9 +460,13 @@ fun CreateContentScreen(
         recordVideoLauncher.launch(uri)
     }
 
-    val isVideoOrReelTab = selectedTab == 1 || selectedTab == 2
-    val isStoryTab = selectedTab == 3
-    val isScheduleTab = selectedTab == 4
+    val isReelTab = selectedTab == 1
+    val isStoryTab = selectedTab == 2
+    val currentSlide = remember(mediaKeys, selectedSlideIdx, mediaKey, pickedVideoUri) {
+        val raw = mediaKeys.getOrNull(selectedSlideIdx) ?: mediaKeys.firstOrNull() ?: mediaKey
+        MixedMediaCarouselHelper.parseSlide(raw, fallbackPreset = mediaKey)
+    }
+    val hasActiveVideo = isReelTab || currentSlide.isVideo || pickedVideoUri.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -438,10 +497,8 @@ fun CreateContentScreen(
                 }
                 Text(
                     text = when (selectedTab) {
-                        1 -> "New video"
-                        2 -> "New reel"
-                        3 -> "New story"
-                        4 -> "Schedule"
+                        1 -> "New reel"
+                        2 -> "New story"
                         else -> "New post"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -493,23 +550,8 @@ fun CreateContentScreen(
             }
         }
 
-        // Mode Selector Tabs
-        ScrollableTabRow(
-            selectedTabIndex = selectedTab,
-            edgePadding = 12.dp,
-            divider = {}
-        ) {
-            listOf("Photo", "Video", "Reel", "Story", "Schedule").forEachIndexed { idx, title ->
-                Tab(
-                    selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
-                    text = { Text(title, fontWeight = if (selectedTab == idx) FontWeight.ExtraBold else FontWeight.Medium) },
-                    modifier = Modifier.testTag("create_tab_${title.lowercase()}")
-                )
-            }
-        }
-
-        if (isStoryTab) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (isStoryTab) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 28.dp)
@@ -523,7 +565,7 @@ fun CreateContentScreen(
                         videoUrl = pickedVideoUri,
                         isPublishing = isPublishing,
                         onPickPhoto = {
-                            multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            multiMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
                         onPickVideo = {
                             videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -688,13 +730,39 @@ fun CreateContentScreen(
                     }
                 }
 
-                // SECTION 1: Media Selection & Live Unmuted Preview
+                // SECTION 1: Camera-First Hero, Gallery Picker & Mixed Photo/Video Carousel (up to 10)
                 item {
-                    StudioSectionCard(title = "1. Media & Preview") {
+                    StudioSectionCard(title = "1. Camera, Gallery & Carousel") {
                         val previewRatio = when {
-                            selectedTab == 2 -> 9f / 14f
-                            selectedTab == 1 -> 16f / 10f
+                            isReelTab -> 9f / 14f
+                            hasActiveVideo && currentSlide.isVideo -> 4f / 5f
                             else -> ASPECT_RATIOS[selectedAspectIdx].second
+                        }
+
+                        if (!isStoryTab) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = showCameraHero,
+                                    onClick = {
+                                        if (hasCameraPermission) showCameraHero = true
+                                        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    },
+                                    label = { Text("Live Camera", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                    leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.testTag("composer_mode_camera_chip")
+                                )
+                                FilterChip(
+                                    selected = !showCameraHero,
+                                    onClick = { showCameraHero = false },
+                                    label = { Text("Media Preview", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                    leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.testTag("composer_mode_preview_chip")
+                                )
+                            }
                         }
 
                         Box(
@@ -705,66 +773,256 @@ fun CreateContentScreen(
                                 .background(Color(0xFF0E0D16))
                                 .testTag("studio_media_preview_box")
                         ) {
-                            if (isVideoOrReelTab && pickedVideoUri.isNotBlank()) {
-                                var videoPreviewMuted by remember(pickedVideoUri, keepOriginalAudio) { mutableStateOf(!keepOriginalAudio) }
-                                var videoPreviewVolume by remember(pickedVideoUri) { mutableFloatStateOf(1f) }
-                                StudioVideoPreviewPlayer(
-                                    videoUrl = pickedVideoUri,
-                                    thumbnailMediaKey = mediaKey,
-                                    isMuted = videoPreviewMuted,
-                                    volume = videoPreviewVolume,
-                                    onToggleMute = { videoPreviewMuted = !videoPreviewMuted },
-                                    onVolumeChange = { videoPreviewVolume = it },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                MediaArtwork(
-                                    mediaKey = mediaKey,
-                                    contentDescription = "Selected media preview",
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .rotate(rotationDegrees)
-                                )
-                                if (isVideoOrReelTab && pickedVideoUri.isBlank()) {
-                                    Surface(
-                                        color = Color(0xCC11101B),
-                                        shape = RoundedCornerShape(14.dp),
+                            if (showCameraHero) {
+                                if (hasCameraPermission) {
+                                    CameraXLivePreview(
+                                        cameraEnabled = true,
+                                        useFrontCamera = useFrontCameraHero,
+                                        avatarMediaKey = profile.avatarPreset,
+                                        displayName = profile.displayName,
+                                        onImageCaptureReady = { heroImageCaptureRef = it },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    // Top flip & quick gallery overlay
+                                    Row(
                                         modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(12.dp)
+                                            .fillMaxWidth()
+                                            .align(Alignment.TopCenter)
+                                            .padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "Pick a video from gallery or record to preview with full audio",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0x990A0B12)
+                                        ) {
+                                            Text(
+                                                text = if (isReelTab) "REEL CAM" else "POST CAM",
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                        GlassCircleButton(
+                                            icon = Icons.Default.Cameraswitch,
+                                            contentDescription = "Flip camera",
+                                            onClick = { useFrontCameraHero = !useFrontCameraHero }
                                         )
+                                    }
+                                    // Bottom capture controls: Gallery (left) + Shutter (center) + Record Video (right)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .align(Alignment.BottomCenter)
+                                            .background(Color(0x8807080E))
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (isReelTab) {
+                                                    videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                                } else {
+                                                    multiMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                                            modifier = Modifier.testTag("hero_gallery_button")
+                                        ) {
+                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Gallery", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                val cap = heroImageCaptureRef ?: return@Surface
+                                                capturePhotoToAppStorage(
+                                                    context = context,
+                                                    imageCapture = cap,
+                                                    onCaptured = { uriStr ->
+                                                        val cleaned = mediaKeys.filterNot { it == MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+                                                        val updated = (cleaned + uriStr).take(10)
+                                                        mediaKeys = updated
+                                                        mediaKey = uriStr
+                                                        selectedSlideIdx = (updated.size - 1).coerceAtLeast(0)
+                                                        showCameraHero = false
+                                                        draftSubmissionNonce = System.currentTimeMillis()
+                                                    },
+                                                    onError = { msg -> mediaValidationError = msg }
+                                                )
+                                            },
+                                            shape = CircleShape,
+                                            color = Color.White,
+                                            border = BorderStroke(3.dp, BrandAmber),
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .testTag("hero_camera_shutter_button")
+                                        ) {}
+
+                                        OutlinedButton(
+                                            onClick = { launchVideoRecorder() },
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.7f)),
+                                            modifier = Modifier.testTag("hero_record_video_button")
+                                        ) {
+                                            Icon(Icons.Default.Videocam, contentDescription = null, tint = BrandCoral, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Rec", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                } else {
+                                    // Sleek Dark-Glass Camera Permission Prompt Card
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            modifier = Modifier.size(64.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CameraAlt,
+                                                    contentDescription = "Camera permission",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(30.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = "Camera-First Creator Studio",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Enable camera for live shoots, or pick up to 10 photos & videos from your gallery.",
+                                            color = Color(0xFFB5B2C8),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Spacer(Modifier.height(14.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(
+                                                onClick = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier.testTag("enable_camera_hero_button")
+                                            ) {
+                                                Text("Enable Camera", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (isReelTab) {
+                                                        videoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                                    } else {
+                                                        multiMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f))
+                                            ) {
+                                                Text("Pick Gallery", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                val slideVideoUrl = currentSlide.videoUrl.ifBlank { if (isReelTab) pickedVideoUri else "" }
+                                if ((currentSlide.isVideo || isReelTab) && slideVideoUrl.isNotBlank()) {
+                                    var videoPreviewMuted by remember(slideVideoUrl, keepOriginalAudio) { mutableStateOf(!keepOriginalAudio) }
+                                    var videoPreviewVolume by remember(slideVideoUrl) { mutableFloatStateOf(1f) }
+                                    StudioVideoPreviewPlayer(
+                                        videoUrl = slideVideoUrl,
+                                        thumbnailMediaKey = currentSlide.thumbnailKey.ifBlank { mediaKey },
+                                        isMuted = videoPreviewMuted,
+                                        volume = videoPreviewVolume,
+                                        onToggleMute = { videoPreviewMuted = !videoPreviewMuted },
+                                        onVolumeChange = { videoPreviewVolume = it },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    MediaArtwork(
+                                        mediaKey = currentSlide.mediaKey.ifBlank { mediaKey },
+                                        contentDescription = "Selected media preview",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .rotate(rotationDegrees)
+                                    )
+                                    if (isReelTab && slideVideoUrl.isBlank()) {
+                                        Surface(
+                                            color = Color(0xCC11101B),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(12.dp)
+                                        ) {
+                                            Text(
+                                                text = "Pick a video from gallery or tap Live Camera to record a Reel",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Horizontal Selected-Media Thumbnail Strip with X remove buttons
-                        if (!isVideoOrReelTab && mediaKeys.isNotEmpty()) {
+                        // Horizontal Selected-Media Thumbnail Strip with Video badges & X remove buttons (up to 10 slides)
+                        if (mediaKeys.isNotEmpty()) {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 items(mediaKeys.indices.toList(), key = { idx -> "${mediaKeys[idx]}_$idx" }) { idx ->
                                     val keyItem = mediaKeys[idx]
-                                    val isCurrent = keyItem == mediaKey
+                                    val parsedSlide = remember(keyItem) { MixedMediaCarouselHelper.parseSlide(keyItem, mediaKey) }
+                                    val isCurrent = idx == selectedSlideIdx && !showCameraHero
                                     Box(
                                         modifier = Modifier
                                             .size(72.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { mediaKey = keyItem }
+                                            .clickable {
+                                                selectedSlideIdx = idx
+                                                mediaKey = parsedSlide.mediaKey
+                                                if (parsedSlide.isVideo) pickedVideoUri = parsedSlide.videoUrl
+                                                showCameraHero = false
+                                            }
                                     ) {
                                         MediaArtwork(
-                                            mediaKey = keyItem,
+                                            mediaKey = parsedSlide.thumbnailKey.ifBlank { parsedSlide.mediaKey },
                                             contentDescription = "Selected media ${idx + 1}",
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        if (parsedSlide.isVideo) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color(0xB307080E),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                                    .size(22.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayArrow,
+                                                        contentDescription = "Video slide",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         if (isCurrent) {
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
@@ -777,21 +1035,26 @@ fun CreateContentScreen(
                                             Surface(
                                                 onClick = {
                                                     val updated = mediaKeys.toMutableList().apply { removeAt(idx) }
-                                                    mediaKeys = updated.ifEmpty { listOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
-                                                    if (mediaKey !in mediaKeys) mediaKey = mediaKeys.first()
+                                                    val nextList = updated.ifEmpty { listOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
+                                                    mediaKeys = nextList
+                                                    selectedSlideIdx = selectedSlideIdx.coerceIn(0, (nextList.size - 1).coerceAtLeast(0))
+                                                    val nextParsed = MixedMediaCarouselHelper.parseSlide(nextList[selectedSlideIdx])
+                                                    mediaKey = nextParsed.mediaKey
+                                                    if (nextParsed.isVideo) pickedVideoUri = nextParsed.videoUrl
                                                 },
                                                 shape = CircleShape,
                                                 color = Color(0xCC0F172A),
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
                                                     .padding(4.dp)
-                                                    .size(22.dp)
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(24.dp)
                                                     .testTag("remove_media_thumb_$idx")
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
                                                         imageVector = Icons.Default.Close,
-                                                        contentDescription = "Remove photo",
+                                                        contentDescription = "Remove media",
                                                         tint = Color.White,
                                                         modifier = Modifier.size(13.dp)
                                                     )
@@ -804,7 +1067,7 @@ fun CreateContentScreen(
                         }
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (isVideoOrReelTab) {
+                            if (isReelTab) {
                                 item {
                                     OutlinedButton(
                                         onClick = {
@@ -831,13 +1094,13 @@ fun CreateContentScreen(
                                 item {
                                     OutlinedButton(
                                         onClick = {
-                                            multiPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            multiMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                                         },
                                         modifier = Modifier.testTag("pick_photo_gallery_button")
                                     ) {
                                         Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(if (mediaKeys.size > 1) "Photos (${mediaKeys.size})" else "Gallery")
+                                        Text(if (mediaKeys.size > 1) "Carousel (${mediaKeys.size}/10)" else "Gallery (Photos/Videos)")
                                     }
                                 }
                                 item {
@@ -848,6 +1111,16 @@ fun CreateContentScreen(
                                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Camera")
+                                    }
+                                }
+                                item {
+                                    OutlinedButton(
+                                        onClick = { launchVideoRecorder() },
+                                        modifier = Modifier.testTag("record_video_button")
+                                    ) {
+                                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Record Clip")
                                     }
                                 }
                             }
@@ -877,7 +1150,7 @@ fun CreateContentScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (showEditControls) "Hide Edit Tools" else "Edit, Filter & Trim")
                             }
-                            if (!isVideoOrReelTab) {
+                            if (!hasActiveVideo) {
                                 IconButton(onClick = { rotationDegrees = (rotationDegrees + 90f) % 360f }) {
                                     Icon(Icons.Default.RotateRight, contentDescription = "Rotate 90 degrees")
                                 }
@@ -885,7 +1158,7 @@ fun CreateContentScreen(
                         }
 
                         if (showEditControls) {
-                            if (!isVideoOrReelTab) {
+                            if (!hasActiveVideo) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     ASPECT_RATIOS.forEachIndexed { idx, (label, _) ->
                                         FilterChip(
@@ -1021,16 +1294,75 @@ fun CreateContentScreen(
                             }
                         }
 
-                        if (isScheduleTab) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Icon(Icons.Default.Schedule, contentDescription = null, tint = BrandAmber)
-                                Text("Schedule in +${scheduleDelayHours} hours", fontWeight = FontWeight.Bold)
+                                Column {
+                                    Text("Schedule Drop", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = if (isScheduledDrop) {
+                                            SimpleDateFormat("EEE, MMM d • h:mm a", Locale.getDefault()).format(scheduledEpochMs)
+                                        } else {
+                                            "Queue up to 30 days ahead"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isScheduledDrop) BrandAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Slider(
-                                value = scheduleDelayHours.toFloat(),
-                                onValueChange = { scheduleDelayHours = it.roundToInt().coerceIn(1, 72) },
-                                valueRange = 1f..72f
+                            Switch(
+                                checked = isScheduledDrop,
+                                onCheckedChange = { checked ->
+                                    isScheduledDrop = checked
+                                    if (checked && MediaValidationEngine.validateScheduleEpochMs(scheduledEpochMs) != null) {
+                                        scheduledEpochMs = System.currentTimeMillis() + 6L * 3_600_000L
+                                    }
+                                },
+                                modifier = Modifier.testTag("schedule_drop_switch")
                             )
+                        }
+
+                        if (isScheduledDrop) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    val nowMs = System.currentTimeMillis()
+                                    val presets = listOf(
+                                        "+1h" to (nowMs + 3_600_000L),
+                                        "+6h" to (nowMs + 6L * 3_600_000L),
+                                        "+24h" to (nowMs + 24L * 3_600_000L),
+                                        "+7d" to (nowMs + 7L * 24L * 3_600_000L),
+                                        "+30d" to (nowMs + 30L * 24L * 3_600_000L)
+                                    )
+                                    items(presets, key = { it.first }) { (label, epoch) ->
+                                        FilterChip(
+                                            selected = kotlin.math.abs(scheduledEpochMs - epoch) < 120_000L,
+                                            onClick = { scheduledEpochMs = epoch },
+                                            label = { Text(label, fontSize = 11.sp) }
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { showSchedulePickerDialog = true },
+                                    modifier = Modifier.testTag("open_schedule_picker_button")
+                                ) {
+                                    Text("Date & Time", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -1038,7 +1370,7 @@ fun CreateContentScreen(
                 // SECTION 3: Audio & Optional Music Controls (Phase 7)
                 item {
                     StudioSectionCard(title = "3. Audio & Optional Music") {
-                        if (isVideoOrReelTab) {
+                        if (hasActiveVideo) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1276,10 +1608,19 @@ fun CreateContentScreen(
 
                 // SECTION 5: Publish Action (Real state-driven progress + Retry on failure)
                 item {
-                    val mediaType = when (selectedTab) {
-                        1 -> "VIDEO"
-                        2 -> "REEL"
+                    val hasSingleVideoOnly = mediaKeys.size == 1 && MixedMediaCarouselHelper.isEncodedVideoSlide(mediaKeys.first())
+                    val mediaType = when {
+                        isReelTab -> "REEL"
+                        hasSingleVideoOnly -> "VIDEO"
                         else -> "PHOTO"
+                    }
+                    val resolvedVideoUrl = when {
+                        isReelTab -> pickedVideoUri.ifBlank { currentSlide.videoUrl }
+                        hasSingleVideoOnly -> currentSlide.videoUrl.ifBlank { pickedVideoUri }
+                        else -> mediaKeys
+                            .firstOrNull { MixedMediaCarouselHelper.isEncodedVideoSlide(it) }
+                            ?.let { MixedMediaCarouselHelper.parseSlide(it).videoUrl }
+                            .orEmpty()
                     }
                     val publishError = (postPublishState as? PostPublishState.Error)?.message ?: mediaValidationError
                     val publishStage = when {
@@ -1293,6 +1634,14 @@ fun CreateContentScreen(
                             showCloseFriendsSheet = true
                             return
                         }
+                        if (isScheduledDrop) {
+                            val scheduleErr = MediaValidationEngine.validateScheduleEpochMs(scheduledEpochMs)
+                            if (scheduleErr != null) {
+                                mediaValidationError = scheduleErr
+                                showSchedulePickerDialog = true
+                                return
+                            }
+                        }
                         mediaValidationError = null
                         onPublishPostPayload(
                             PostPublishPayload(
@@ -1305,7 +1654,7 @@ fun CreateContentScreen(
                                 taggedUsers = selectedTags,
                                 audioTrack = selectedAudio,
                                 sponsoredDealId = selectedDealId,
-                                videoUrl = if (isVideoOrReelTab) pickedVideoUri else "",
+                                videoUrl = resolvedVideoUrl,
                                 altText = altText,
                                 audience = audience,
                                 filterPreset = filterPreset,
@@ -1314,7 +1663,7 @@ fun CreateContentScreen(
                                 saturationAdj = saturationAdj,
                                 trimStartSec = trimStartSec,
                                 trimEndSec = trimEndSec,
-                                scheduledForEpochMs = if (isScheduleTab) System.currentTimeMillis() + (scheduleDelayHours * 3_600_000L) else 0L,
+                                scheduledForEpochMs = if (isScheduledDrop) scheduledEpochMs else 0L,
                                 collaboratorHandle = selectedCollaborator?.handle.orEmpty(),
                                 collaboratorDisplayName = selectedCollaborator?.displayName.orEmpty(),
                                 collaboratorAvatarHex = selectedCollaborator?.avatarColorHex ?: "#DF2C83",
@@ -1397,10 +1746,11 @@ fun CreateContentScreen(
                             }
                         } else {
                             Text(
-                                text = when (selectedTab) {
-                                    1 -> "Post Video"
-                                    2 -> "Post Reel"
-                                    4 -> "Schedule Post (+${scheduleDelayHours}h)"
+                                text = when {
+                                    isScheduledDrop -> "Schedule Drop"
+                                    isReelTab -> "Post Reel"
+                                    hasSingleVideoOnly -> "Post Video"
+                                    mediaKeys.size > 1 -> "Post Carousel (${mediaKeys.size})"
                                     else -> "Post"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -1409,6 +1759,50 @@ fun CreateContentScreen(
                         }
                     }
                     Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+        }
+
+        // Bottom Scrollable 3-Mode Selector Pills: POST | REEL | STORY
+        Surface(
+            color = Color(0xEB0E1019),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            ) {
+                val modes = listOf("POST", "REEL", "STORY")
+                items(modes.indices.toList(), key = { idx -> modes[idx] }) { idx ->
+                    val label = modes[idx]
+                    val selected = selectedTab == idx
+                    Surface(
+                        onClick = { selectedTab = idx },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("create_tab_${label.lowercase()}")
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1475,7 +1869,111 @@ fun CreateContentScreen(
         )
     }
 
-    // Real CameraX Photo Capture Dialog
+    // Real-World Date & Time Schedule Drop Picker (minSdk 24 safe, up to 30 days ahead)
+    if (showSchedulePickerDialog) {
+        var draftEpochMs by remember(scheduledEpochMs) { mutableLongStateOf(scheduledEpochMs) }
+        val validationError = remember(draftEpochMs) { MediaValidationEngine.validateScheduleEpochMs(draftEpochMs) }
+        val dateText = remember(draftEpochMs) {
+            SimpleDateFormat("EEEE, MMM d, yyyy", Locale.getDefault()).format(draftEpochMs)
+        }
+        val timeText = remember(draftEpochMs) {
+            SimpleDateFormat("h:mm a", Locale.getDefault()).format(draftEpochMs)
+        }
+
+        fun shiftSchedule(field: Int, amount: Int) {
+            val cal = Calendar.getInstance().apply { timeInMillis = draftEpochMs }
+            cal.add(field, amount)
+            val minFuture = System.currentTimeMillis() + MediaValidationEngine.MIN_SCHEDULE_LEAD_MS
+            val maxFuture = System.currentTimeMillis() + MediaValidationEngine.MAX_SCHEDULE_WINDOW_MS
+            draftEpochMs = cal.timeInMillis.coerceIn(minFuture, maxFuture)
+        }
+
+        Dialog(onDismissRequest = { showSchedulePickerDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("schedule_picker_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Schedule Drop (up to 30 Days)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(dateText, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            Text(timeText, color = BrandAmber, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { shiftSchedule(Calendar.DAY_OF_YEAR, -1) },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) { Text("-1 Day", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { shiftSchedule(Calendar.DAY_OF_YEAR, 1) },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) { Text("+1 Day", fontSize = 12.sp) }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { shiftSchedule(Calendar.HOUR_OF_DAY, -1) },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) { Text("-1 Hr", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { shiftSchedule(Calendar.HOUR_OF_DAY, 1) },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) { Text("+1 Hr", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { shiftSchedule(Calendar.MINUTE, 15) },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) { Text("+15m", fontSize = 12.sp) }
+                    }
+                    if (validationError != null) {
+                        Text(validationError, color = BrandCoral, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showSchedulePickerDialog = false }) { Text("Cancel") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                scheduledEpochMs = draftEpochMs
+                                isScheduledDrop = true
+                                showSchedulePickerDialog = false
+                            },
+                            enabled = validationError == null,
+                            shape = RoundedCornerShape(50)
+                        ) { Text("Set Drop Time", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
+
+    // Real CameraX Photo Capture Dialog (used by Story editor)
     if (showCameraModal) {
         var useFront by remember { mutableStateOf(false) }
         var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
@@ -1515,8 +2013,10 @@ fun CreateContentScreen(
                             imageCapture = cap,
                             onCaptured = { uriStr ->
                                 mediaKey = uriStr
-                                mediaKeys = (listOf(uriStr) + mediaKeys.filterNot { it == MediaLibraryCatalog.DEFAULT_PRESET_KEY }).distinct().take(5)
-                                if (selectedTab == 3) storyMediaType = "PHOTO"
+                                val cleaned = mediaKeys.filterNot { it == MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+                                mediaKeys = (listOf(uriStr) + cleaned).distinct().take(10)
+                                selectedSlideIdx = 0
+                                if (selectedTab == 2) storyMediaType = "PHOTO"
                                 showCameraModal = false
                             },
                             onError = { showCameraModal = false }

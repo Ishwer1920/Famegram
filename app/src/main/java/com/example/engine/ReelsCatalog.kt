@@ -135,13 +135,81 @@ object ReelsCatalog {
             baseShares = 53_400L,
             completionRatePct = 81L,
             trendingTag = "Rising Fast"
+        ),
+        DiscoveryReelVideo(
+            id = "reel_disc_7",
+            personaId = "celeb_leomessi",
+            title = "Matchday Tunnel & Training Focus",
+            caption = "Quiet preparation before the lights come on. Grateful for every stadium night!",
+            hashtags = listOf("#football", "#messi", "#matchday", "#famegram"),
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
+            thumbnailMediaKey = "avatar_scene_01",
+            audioTrack = "Stadium Echo • Instrumental",
+            durationSec = 24L,
+            baseViews = 29_500_000L,
+            baseLikes = 4_820_000L,
+            baseComments = 148_000L,
+            baseShares = 310_000L,
+            completionRatePct = 94L,
+            trendingTag = "World #1"
+        ),
+        DiscoveryReelVideo(
+            id = "reel_disc_8",
+            personaId = "celeb_ladygaga",
+            title = "Backstage Piano & Neon Couture",
+            caption = "Vocal warmups straight into stage costume fittings. Tonight we burn down the arena!",
+            hashtags = listOf("#music", "#backstage", "#hautecouture", "#concert"),
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+            thumbnailMediaKey = "avatar_w_03",
+            audioTrack = "Chromatica Keys • Live Session",
+            durationSec = 18L,
+            baseViews = 11_400_000L,
+            baseLikes = 1_650_000L,
+            baseComments = 54_100L,
+            baseShares = 98_200L,
+            completionRatePct = 87L,
+            trendingTag = "Pop Icon"
+        ),
+        DiscoveryReelVideo(
+            id = "reel_disc_9",
+            personaId = "celeb_rdj",
+            title = "Suit Bay & Cinema Script Notes",
+            caption = "One more practical stunt rehearsal before cameras roll. Who misses the lab energy?",
+            hashtags = listOf("#marvel", "#cinema", "#bts", "#movies"),
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+            thumbnailMediaKey = "avatar_scene_04",
+            audioTrack = "Stark Synth Groove • Score",
+            durationSec = 20L,
+            baseViews = 13_800_000L,
+            baseLikes = 2_190_000L,
+            baseComments = 79_300L,
+            baseShares = 142_000L,
+            completionRatePct = 90L,
+            trendingTag = "Cinema Hit"
+        ),
+        DiscoveryReelVideo(
+            id = "reel_disc_10",
+            personaId = "celeb_billie",
+            title = "Late Night Tape Loop Cut",
+            caption = "Shot this in 10 minutes after tracking the final chorus in the dark.",
+            hashtags = listOf("#music", "#aesthetic", "#studio", "#newdrop"),
+            videoUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+            thumbnailMediaKey = "avatar_w_04",
+            audioTrack = "Neon Echoes • Acoustic Edit",
+            durationSec = 16L,
+            baseViews = 16_900_000L,
+            baseLikes = 2_760_000L,
+            baseComments = 91_400L,
+            baseShares = 176_000L,
+            completionRatePct = 91L,
+            trendingTag = "Sound #2"
         )
     )
 
     fun defaultVideoForPreset(mediaKey: String): String = when (mediaKey) {
-        "preset_travel" -> DISCOVERY_REELS[1].videoUrl
-        "preset_fashion" -> DISCOVERY_REELS[2].videoUrl
-        "preset_lifestyle" -> DISCOVERY_REELS[3].videoUrl
+        "preset_travel", "avatar_scene_01", "avatar_scene_08" -> DISCOVERY_REELS[1].videoUrl
+        "preset_fashion", "avatar_w_03", "avatar_w_04" -> DISCOVERY_REELS[2].videoUrl
+        "preset_lifestyle", "avatar_scene_03", "avatar_scene_04" -> DISCOVERY_REELS[3].videoUrl
         else -> DISCOVERY_REELS[0].videoUrl
     }
 }

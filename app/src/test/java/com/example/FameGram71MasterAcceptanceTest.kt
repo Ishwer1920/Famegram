@@ -4,9 +4,13 @@ import com.example.data.PersistentBackupManager
 import com.example.engine.AccessCodeValidationResult
 import com.example.engine.AccountLifecycleCoordinator
 import com.example.engine.AdminSecurityEngine
+import com.example.engine.CelebrityCatalog
 import com.example.engine.EntitlementResolver
 import com.example.engine.FollowerSimulationEngine
+import com.example.engine.MediaValidationEngine
+import com.example.engine.MixedMediaCarouselHelper
 import com.example.engine.NewCreatorDiscoveryEngine
+import com.example.engine.ProfileIsolationEngine
 import com.example.engine.PromotionAndWalletEngine
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.RedeemCodeEngine
@@ -16,7 +20,10 @@ import com.example.model.AdminRolePreset
 import com.example.model.AdminSession
 import com.example.model.AdminStatsTimeWindow
 import com.example.model.AdminSystemStatistics
+import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
 import com.example.model.PlayerProfile
+import com.example.model.PromotionCampaign
 import com.example.model.PromotionPlan
 import com.example.model.TeamInviteOutcome
 import org.junit.Assert.assertEquals
@@ -486,5 +493,111 @@ class FameGram71MasterAcceptanceTest {
             stats.totalRegisteredUsers,
             stats.freeUsersCount + stats.basicSubscribersCount + stats.proSubscribersCount + stats.maxSubscribersCount
         )
+    }
+
+    // =========================================================================
+    // 7. MIXED CAROUSEL, 30-DAY SCHEDULER, CROSS-PROFILE PROMO & CELEBRITIES
+    // =========================================================================
+
+    @Test
+    fun `mixed photo and video carousel helper encodes and parses up to 10 slides cleanly`() {
+        val slides = (1..10).map { i ->
+            if (i % 2 == 0) {
+                MixedMediaCarouselHelper.encodeVideoSlide("/data/clip_$i.mp4", "curated_thumb_$i")
+            } else {
+                "/data/photo_$i.jpg"
+            }
+        }
+        val post = CreatorPost(
+            id = "mix_1",
+            userId = "u1",
+            mediaType = "PHOTO",
+            mediaKey = "/data/photo_1.jpg",
+            mediaKeys = slides
+        )
+        val parsed = MixedMediaCarouselHelper.parseSlides(post)
+        assertEquals(10, parsed.size)
+        assertFalse(parsed[0].isVideo)
+        assertEquals("/data/photo_1.jpg", parsed[0].mediaKey)
+        assertTrue(parsed[1].isVideo)
+        assertEquals("/data/clip_2.mp4", parsed[1].videoUrl)
+        assertEquals("curated_thumb_2", parsed[1].thumbnailKey)
+    }
+
+    @Test
+    fun `schedule validation enforces 5-minute minimum lead and 30-day maximum window`() {
+        val nowMs = 1_750_000_000_000L
+        assertNull(MediaValidationEngine.validateScheduleEpochMs(0L, nowMs))
+        assertNotNull(MediaValidationEngine.validateScheduleEpochMs(nowMs + 60_000L, nowMs))
+        assertNull(MediaValidationEngine.validateScheduleEpochMs(nowMs + 60L * 60_000L, nowMs))
+        assertNull(MediaValidationEngine.validateScheduleEpochMs(nowMs + 30L * 24L * 3_600_000L, nowMs))
+        assertNotNull(MediaValidationEngine.validateScheduleEpochMs(nowMs + 32L * 24L * 3_600_000L, nowMs))
+    }
+
+    @Test
+    fun `cross-profile promotion preview and validation block self-promotion and allow sibling promotion`() {
+        val nowMs = 1_750_000_000_000L
+        val active = PlayerProfile(
+            userId = "u1",
+            activeProfileId = "primary",
+            followerCount = 25_000L,
+            coins = 400L
+        )
+        val sibling = CreatorProfileSlot(
+            id = "prof_alt_1",
+            userId = "u1",
+            username = "alt.cinema",
+            displayName = "Alt Cinema",
+            followerCount = 150L
+        )
+        val selfSlot = CreatorProfileSlot(id = "primary", userId = "u1", username = "main.star")
+
+        val preview = PromotionAndWalletEngine.buildProfilePromotionPreview(
+            targetSlot = sibling,
+            plan = PromotionPlan.SMALL,
+            activeProfile = active,
+            nowMs = nowMs
+        )
+        assertTrue(preview.canAfford)
+        assertTrue(preview.estimatedMaxReach > preview.estimatedMinReach)
+
+        assertNotNull(
+            PromotionAndWalletEngine.validateProfilePromotionLaunch(
+                activeProfileId = "primary",
+                targetSlot = selfSlot,
+                plan = PromotionPlan.SMALL,
+                costCoins = 150L,
+                currentCoins = 400L,
+                existingCampaigns = emptyList(),
+                nowMs = nowMs
+            )
+        )
+        assertNull(
+            PromotionAndWalletEngine.validateProfilePromotionLaunch(
+                activeProfileId = "primary",
+                targetSlot = sibling,
+                plan = PromotionPlan.SMALL,
+                costCoins = 150L,
+                currentCoins = 400L,
+                existingCampaigns = emptyList<PromotionCampaign>(),
+                nowMs = nowMs
+            )
+        )
+    }
+
+    @Test
+    fun `global celebrity catalog includes expected icons and unique handles`() {
+        val ids = CelebrityCatalog.DIRECTORY.map { it.id }
+        assertTrue("cristiano" in ids || CelebrityCatalog.DIRECTORY.any { it.handle.contains("cristiano", ignoreCase = true) })
+        assertTrue(CelebrityCatalog.DIRECTORY.any { it.handle.contains("messi", ignoreCase = true) })
+        assertTrue(CelebrityCatalog.DIRECTORY.any { it.handle.contains("gaga", ignoreCase = true) })
+        assertTrue(CelebrityCatalog.DIRECTORY.size >= 40)
+        assertEquals(ids.size, ids.distinct().size)
+    }
+
+    @Test
+    fun `profile isolation normalizes active profile ids cleanly`() {
+        assertEquals(ProfileIsolationEngine.PRIMARY_PROFILE_ID, ProfileIsolationEngine.normalizeProfileId(""))
+        assertEquals("prof_2", ProfileIsolationEngine.normalizeProfileId(" prof_2 "))
     }
 }

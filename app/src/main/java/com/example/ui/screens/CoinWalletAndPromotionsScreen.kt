@@ -118,11 +118,14 @@ fun CoinWalletAndPromotionsScreen(
     onOpenPromoteStory: (CreatorStory) -> Unit = {},
     ownedCommunities: List<com.example.model.Community> = emptyList(),
     onShareCommunityPromo: (com.example.model.Community, String) -> Unit = { _, _ -> },
-    onLaunchCommunityAd: (com.example.model.Community, PromotionPlan) -> Unit = { _, _ -> }
+    onLaunchCommunityAd: (com.example.model.Community, PromotionPlan) -> Unit = { _, _ -> },
+    globalConfig: GlobalAdminConfig = GlobalAdminConfig(),
+    onPromoteProfile: (CreatorProfileSlot, PromotionPlan, Long, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Wallet, 1 = Promotions
     var txFilter by remember { mutableStateOf("ALL") }
     var promoStatusFilter by remember { mutableStateOf("ALL") }
+    var crossPromoTargetSlot by remember { mutableStateOf<CreatorProfileSlot?>(null) }
 
     val activeProfileId = profile.activeProfileId.ifBlank { "primary" }
     val filteredPromotions = remember(promotions, promoStatusFilter) {
@@ -467,6 +470,9 @@ fun CoinWalletAndPromotionsScreen(
                         )
                         .firstOrNull()
                 }
+                val siblingSlots = remember(availableProfiles, activeProfileId) {
+                    availableProfiles.filter { it.id != activeProfileId }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -531,6 +537,77 @@ fun CoinWalletAndPromotionsScreen(
                                                 Text("@${slot.username} (${formatCompactCount(slot.followerCount)})")
                                             }
                                         )
+                                    }
+                                }
+                            }
+                        }
+                        if (siblingSlots.isNotEmpty()) {
+                            item(key = "cross_promote_sibling_profiles") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = FameAmber.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, FameAmber.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Cross-Promote Your Other Profiles",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = FameGold
+                                        )
+                                        Text(
+                                            text = "Use @${profile.username}'s coins or Sandbox balance to boost a sibling creator slot organically.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            items(siblingSlots, key = { "cross_promo_${it.id}" }) { slot ->
+                                                val hasActive = promotions.any {
+                                                    it.promoType == PromotionAndWalletEngine.PROMO_TYPE_PROFILE &&
+                                                        it.contentId == slot.id &&
+                                                        it.status == "ACTIVE"
+                                                }
+                                                Surface(
+                                                    onClick = { crossPromoTargetSlot = slot },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    border = BorderStroke(1.dp, if (hasActive) FameEmerald else FameAmber.copy(alpha = 0.45f)),
+                                                    modifier = Modifier
+                                                        .width(164.dp)
+                                                        .testTag("wallet_cross_promote_${slot.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "@${slot.username}",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${formatCompactCount(slot.followerCount)} followers • ${slot.category}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = if (hasActive) "Campaign Active" else "Boost Profile →",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (hasActive) FameEmerald else FameAmber,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -928,6 +1005,103 @@ fun CoinWalletAndPromotionsScreen(
             }
         }
     }
+
+    crossPromoTargetSlot?.let { targetSlot ->
+        var selectedPlan by remember(targetSlot.id) { mutableStateOf(PromotionPlan.SMALL) }
+        var isSubmitting by remember(targetSlot.id) { mutableStateOf(false) }
+        val hasSandbox = remember(profile) { EntitlementResolver.hasActiveSandbox(profile) }
+        val preview = remember(targetSlot.id, selectedPlan, profile.followerCount, globalConfig) {
+            PromotionAndWalletEngine.buildProfilePromotionPreview(
+                targetSlot = targetSlot,
+                plan = selectedPlan,
+                activeProfile = profile,
+                adminConfig = globalConfig
+            )
+        }
+        val canAfford = EntitlementResolver.canAffordVirtualSpend(profile, preview.coinCost)
+        ModalBottomSheet(
+            onDismissRequest = { if (!isSubmitting) crossPromoTargetSlot = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Cross-Promote @${targetSlot.username}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = if (hasSandbox) "Sandbox Unlimited Active" else "Available: ${formatCompactCount(profile.coins)} Coins",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (canAfford) FameEmerald else FameRose
+                )
+                PromotionPlan.entries.forEach { plan ->
+                    val planPreview = PromotionAndWalletEngine.buildProfilePromotionPreview(
+                        targetSlot = targetSlot,
+                        plan = plan,
+                        activeProfile = profile,
+                        adminConfig = globalConfig
+                    )
+                    val isSelected = selectedPlan == plan
+                    Surface(
+                        onClick = { selectedPlan = plan },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) FameAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (isSelected) FameAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(plan.label, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${plan.durationHours}h • Est. ${formatCompactCount(planPreview.estimatedReachMin)}–${formatCompactCount(planPreview.estimatedReachMax)} reach",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (hasSandbox) "FREE" else "${planPreview.coinCost} Coins",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = FameGold
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = preview.disclaimer,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        isSubmitting = true
+                        onPromoteProfile(targetSlot, selectedPlan, preview.coinCost) { _, _ ->
+                            isSubmitting = false
+                            crossPromoTargetSlot = null
+                        }
+                    },
+                    enabled = canAfford && !isSubmitting,
+                    colors = ButtonDefaults.buttonColors(containerColor = FameAmber, contentColor = Color.Black),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text(
+                        text = if (isSubmitting) "Launching..." else "Promote @${targetSlot.username}",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1041,13 +1215,20 @@ private fun PromotionCampaignAnalyticsCard(campaign: PromotionCampaign) {
                 barHeight = 7.dp
             )
 
-            // 8-metric organic analytics breakdown (with Community conversion metrics when applicable)
+            // 8-metric organic analytics breakdown (with Community & Cross-Profile conversion metrics)
             if (campaign.promoType == "COMMUNITY") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     PromoStatPill("Views", formatCompactCount(campaign.reach.coerceAtLeast(campaign.impressions)))
                     PromoStatPill("CTA Clicks", formatCompactCount(campaign.ctaClicks))
                     PromoStatPill("Joined", "+${formatCompactCount(campaign.membersJoined)}")
                     PromoStatPill("Conv. Rate", String.format("%.1f%%", campaign.conversionRatePct))
+                }
+            } else if (campaign.promoType == PromotionAndWalletEngine.PROMO_TYPE_PROFILE) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    PromoStatPill("Impressions", formatCompactCount(campaign.impressions))
+                    PromoStatPill("Reach", formatCompactCount(campaign.reach))
+                    PromoStatPill("Profile Visits", formatCompactCount(campaign.profileVisits))
+                    PromoStatPill("+Follows", "+${formatCompactCount(campaign.followsAttributed)}")
                 }
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -6,6 +6,7 @@ import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.engine.AccessCodeGrant
 import com.example.engine.MediaLibraryCatalog
+import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.ProfileIsolationEngine
 import com.example.engine.QuotaAndLoyaltyEngine
 import com.example.engine.RedeemCodeEngine
@@ -242,6 +243,60 @@ class GameRepository(
                 null
             }
             Result.success(profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getCreatorProfileSlot(
+        userId: String,
+        profileId: String
+    ): CreatorProfileSlot? {
+        return try {
+            val uid = requireUserId(userId)
+            val snap = userDoc(uid).collection("profiles").document(profileId).get().await()
+            if (snap.exists()) {
+                snap.toObject(CreatorProfileSlot::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun applyProfileSlotPromotionGrowthAtomic(
+        userId: String,
+        targetProfileId: String,
+        reachDelta: Long,
+        followersDelta: Long
+    ): Result<Unit> {
+        val cleanPid = targetProfileId.trim()
+        if (cleanPid.isBlank() || (reachDelta <= 0L && followersDelta <= 0L)) return Result.success(Unit)
+        return try {
+            val uid = requireUserId(userId)
+            val slotRef = userDoc(uid).collection("profiles").document(cleanPid)
+            db.runTransaction { tx ->
+                val snap = tx.get(slotRef)
+                if (!snap.exists()) return@runTransaction null
+                val curFollowers = (snap.getLong("followerCount") ?: 0L).coerceAtLeast(0L)
+                val curReach = (snap.getLong("totalReach") ?: 0L).coerceAtLeast(0L)
+                val nextFollowers = (curFollowers + followersDelta.coerceAtLeast(0L)).coerceAtMost(2_000_000_000L)
+                val nextReach = curReach + reachDelta.coerceAtLeast(0L)
+                val updates = mutableMapOf<String, Any>(
+                    "followerCount" to nextFollowers,
+                    "totalReach" to nextReach,
+                    "creatorBadgeTier" to MilestoneAndTaskCatalog.badgeTierFor(nextFollowers),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                tx.update(slotRef, updates)
+                null
+            }.await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1837,7 +1892,9 @@ class GameRepository(
         lastMessage: String,
         unreadCount: Long,
         memorySummary: String? = null,
-        profileId: String = ""
+        profileId: String = "",
+        isRequest: Boolean = false,
+        acceptRequestIfPresent: Boolean = false
     ): Result<Unit> {
         val path = "users/$userId/chats/$contactId"
         return try {
@@ -1855,6 +1912,9 @@ class GameRepository(
                 if (memorySummary != null) {
                     updates["memorySummary"] = memorySummary.take(400)
                 }
+                if (acceptRequestIfPresent) {
+                    updates["isRequest"] = false
+                }
                 ref.update(updates).await()
             } else {
                 ref.set(
@@ -1870,7 +1930,7 @@ class GameRepository(
                         "unreadCount" to unreadCount.coerceIn(0L, 999L),
                         "pinned" to false,
                         "archived" to false,
-                        "isRequest" to false,
+                        "isRequest" to isRequest,
                         "memorySummary" to (memorySummary ?: "").take(400),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1882,6 +1942,23 @@ class GameRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun declineMessageRequest(
+        userId: String,
+        contactId: String
+    ): Result<Unit> {
+        val path = "users/$userId/chats/$contactId"
+        return try {
+            val uid = requireUserId(userId)
+            userDoc(uid).collection("chats").document(contactId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -2347,6 +2424,11 @@ class GameRepository(
                     val commSnap = tx.get(db.collection("communities").document(campaign.targetCommunityId))
                     if (!commSnap.exists() || commSnap.getString("ownerUid") != uid) {
                         throw IllegalStateException("You can only run FameGram Ads for your own community.")
+                    }
+                } else if (campaign.promoType == "PROFILE" && campaign.contentType == "PROFILE") {
+                    val slotSnap = tx.get(userRef.collection("profiles").document(campaign.contentId))
+                    if (!slotSnap.exists() || slotSnap.getString("userId") != uid) {
+                        throw IllegalStateException("You can only cross-promote your own creator profiles.")
                     }
                 } else if (campaign.contentType == "STORY") {
                     val storySnap = tx.get(userRef.collection("stories").document(campaign.contentId))

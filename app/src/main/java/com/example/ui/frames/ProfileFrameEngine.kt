@@ -589,8 +589,10 @@ private fun DrawScope.drawTopFrameMotif(
 
     when (motif) {
         FrameMotif.CURIOUS_CAT -> {
-            // Animated twitching cat ears perched cleanly on the top rim
+            // Animated twitching cat ears perched cleanly on the top rim with crisp dark contour
             val twitch = sway * h * 0.12f
+            val outline = Color(0xCC06070D)
+            val outlineStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
             val leftEar = Path().apply {
                 moveTo(w * 0.14f, h * 0.96f)
                 lineTo(w * 0.22f + twitch * 0.3f, h * 0.12f + twitch)
@@ -603,6 +605,8 @@ private fun DrawScope.drawTopFrameMotif(
                 lineTo(w * 0.61f, h * 0.88f)
                 close()
             }
+            drawPath(leftEar, color = outline, style = outlineStroke)
+            drawPath(rightEar, color = outline, style = outlineStroke)
             drawPath(leftEar, color = primary)
             drawPath(rightEar, color = primary)
             // Soft pink inner ears
@@ -736,6 +740,11 @@ private fun DrawScope.drawTopFrameMotif(
             }
             drawPath(
                 path = crownPath,
+                color = Color(0xD905060C),
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            )
+            drawPath(
+                path = crownPath,
                 brush = Brush.linearGradient(
                     listOf(
                         Color(0xFFD4AF37),
@@ -745,7 +754,8 @@ private fun DrawScope.drawTopFrameMotif(
                 )
             )
             val gemColor = if (motif == FrameMotif.INFINITY_CROWN) Color(0xFFA78BFA) else Color(0xFF38BDF8)
-            drawCircle(gemColor, radius = h * 0.13f, center = Offset(w * 0.50f, h * 0.62f + floatY))
+            drawCircle(Color(0xCC05060C), radius = h * 0.15f, center = Offset(w * 0.50f, h * 0.62f + floatY))
+            drawCircle(gemColor, radius = h * 0.12f, center = Offset(w * 0.50f, h * 0.62f + floatY))
         }
         else -> Unit
     }
@@ -765,7 +775,7 @@ private fun DrawScope.drawPremiumProfileFrame(
 
     // 1. Soft restrained outer ambient illumination
     if (renderMode == FrameRenderMode.FULL) {
-        val glowAlpha = (0.20f * breathe * intensity).coerceIn(0.06f, 0.36f)
+        val glowAlpha = (0.22f * breathe * intensity).coerceIn(0.08f, 0.38f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(spec.accentGlow.copy(alpha = glowAlpha), Color.Transparent),
@@ -777,6 +787,14 @@ private fun DrawScope.drawPremiumProfileFrame(
         )
     }
 
+    // 1b. Crisp dark contrast halo behind the main ring so metallic & neon gradients stay sharp
+    drawCircle(
+        color = Color(0xBF05060B),
+        radius = radius,
+        center = center,
+        style = Stroke(width = ringPx + 2.2.dp.toPx())
+    )
+
     // 2. Primary circular ring with traveling gradient / metallic reflection
     val safePalette = if (palette.size >= 2) palette else listOf(Color(0xFFF5D08A), Color(0xFF7C3AED), Color(0xFFF5D08A))
     rotate(degrees = angleDeg, pivot = center) {
@@ -787,21 +805,38 @@ private fun DrawScope.drawPremiumProfileFrame(
             style = Stroke(width = ringPx, cap = StrokeCap.Round)
         )
 
-        // Traveling highlight reflection arc
+        // Traveling highlight reflection arc + crisp double specular edge
         if (renderMode != FrameRenderMode.STATIC) {
             val arcInset = (size.minDimension / 2f) - radius
             val arcDiameter = radius * 2f
             drawArc(
-                color = Color.White.copy(alpha = (0.58f * intensity).coerceIn(0.2f, 0.80f)),
+                color = Color.White.copy(alpha = (0.64f * intensity).coerceIn(0.24f, 0.86f)),
                 startAngle = -35f,
-                sweepAngle = if (spec.motif == FrameMotif.MYSTIC_FOX) 75f else 48f,
+                sweepAngle = if (spec.motif == FrameMotif.MYSTIC_FOX) 75f else 52f,
                 useCenter = false,
                 topLeft = Offset(arcInset, arcInset),
                 size = Size(arcDiameter, arcDiameter),
-                style = Stroke(width = ringPx * 0.44f, cap = StrokeCap.Round)
+                style = Stroke(width = ringPx * 0.42f, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = Color.White.copy(alpha = (0.36f * intensity).coerceIn(0.14f, 0.55f)),
+                startAngle = 145f,
+                sweepAngle = 32f,
+                useCenter = false,
+                topLeft = Offset(arcInset, arcInset),
+                size = Size(arcDiameter, arcDiameter),
+                style = Stroke(width = ringPx * 0.28f, cap = StrokeCap.Round)
             )
         }
     }
+
+    // 2b. Inner precision metallic bevel stroke separating ring cleanly from avatar photo
+    drawCircle(
+        color = Color.White.copy(alpha = 0.28f),
+        radius = (radius - ringPx * 0.45f).coerceAtLeast(1f),
+        center = center,
+        style = Stroke(width = 0.9.dp.toPx())
+    )
 
     // 3. Space Explorer segmented orbital arcs
     if (spec.hasCircuitSegments && renderMode != FrameRenderMode.STATIC) {

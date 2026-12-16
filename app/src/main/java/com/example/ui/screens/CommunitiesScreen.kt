@@ -89,6 +89,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
 import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
@@ -254,6 +255,21 @@ fun CommunitiesHubScreen(
         if (selectedCategory == "All") rankedAll
         else rankedAll.filter { it.community.category.equals(selectedCategory, ignoreCase = true) }
     }
+    val mostActiveList = remember(rankedAll) {
+        rankedAll.sortedByDescending {
+            maxOf(it.community.dailyActiveSimulatedCount, it.community.onlineSimulatedCount * 6L, it.community.activePollVotesCount)
+        }
+    }
+    val risingList = remember(rankedAll) {
+        rankedAll.sortedByDescending {
+            LivingCommunityEngine.computeNormalizedWarScore(it.community, LivingCommunityEngine.CompetitionCategory.FASTEST_GROWTH)
+        }
+    }
+    val categoryCounts = remember(rankedAll, categories) {
+        categories.drop(1).associateWith { cat ->
+            rankedAll.count { it.community.category.equals(cat, ignoreCase = true) }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -416,13 +432,10 @@ fun CommunitiesHubScreen(
                     }
                 }
                 "MOST_ACTIVE" -> {
-                    val byActive = rankedAll.sortedByDescending {
-                        maxOf(it.community.dailyActiveSimulatedCount, it.community.onlineSimulatedCount * 6L, it.community.activePollVotesCount)
-                    }
                     item(key = "most_active_header") {
                         Text("Most Active Communities Right Now", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     }
-                    items(byActive, key = { "act_${it.community.id}" }) { ranked ->
+                    items(mostActiveList, key = { "act_${it.community.id}" }) { ranked ->
                         CommunityHubCard(
                             ranked = ranked,
                             profile = profile,
@@ -433,13 +446,10 @@ fun CommunitiesHubScreen(
                     }
                 }
                 "RISING" -> {
-                    val rising = rankedAll.sortedByDescending {
-                        LivingCommunityEngine.computeNormalizedWarScore(it.community, LivingCommunityEngine.CompetitionCategory.FASTEST_GROWTH)
-                    }
                     item(key = "rising_header") {
                         Text("Rising Communities • Size-Normalized", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     }
-                    items(rising, key = { "ris_${it.community.id}" }) { ranked ->
+                    items(risingList, key = { "ris_${it.community.id}" }) { ranked ->
                         CommunityHubCard(
                             ranked = ranked,
                             profile = profile,
@@ -490,6 +500,78 @@ fun CommunitiesHubScreen(
                     }
                 }
                 "CATEGORIES" -> {
+                    item(key = "cat_bento_grid") {
+                        val gridCategories = categories.drop(1)
+                        val rows = remember(gridCategories) { gridCategories.chunked(2) }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows.forEach { rowPair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowPair.forEach { cat ->
+                                        val isSelected = selectedCategory == cat
+                                        val clubCount = categoryCounts[cat] ?: 0
+                                        Surface(
+                                            onClick = { selectedCategory = if (isSelected) "All" else cat },
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color(0xFF14151D),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(98.dp)
+                                                .testTag("cat_bento_$cat")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(14.dp)
+                                            ) {
+                                                Column(modifier = Modifier.align(Alignment.TopStart)) {
+                                                    Text(
+                                                        text = cat,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(Modifier.height(2.dp))
+                                                    Text(
+                                                        text = "$clubCount active clubs",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFFA8ACBE)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = Color.White.copy(alpha = if (isSelected) 0.24f else 0.10f),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .size(28.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = "↗",
+                                                            color = Color.White,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (rowPair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item(key = "cat_pills") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(categories, key = { "hub_cat_$it" }) { cat ->

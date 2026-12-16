@@ -29,6 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -79,7 +83,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.absoluteValue
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -614,9 +620,9 @@ fun OnboardingScreen(
                                 )
                             }
 
-                            // Game-Feel Creator Origin Cards (like "Choose your background" in the reference!)
+                            // Game-Feel Creator Background Cards (matching Director profile mockup)
                             Text(
-                                text = "Choose your origin",
+                                text = "Choose your background",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Black
                             )
@@ -869,6 +875,168 @@ fun OnboardingScreen(
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
+                                }
+                            }
+
+                            // 3D-Perspective Swipeable "Pick Your Vibe" Card Deck
+                            val vibePagerState = rememberPagerState(pageCount = { CONTENT_VIBE_CHOICES.size })
+                            val vibeArtworkKeys = remember {
+                                listOf(
+                                    "avatar_scene_01", "avatar_char_09", "avatar_scene_02", "avatar_scene_03",
+                                    "avatar_char_10", "avatar_scene_04", "avatar_scene_05", "avatar_scene_06",
+                                    "avatar_scene_07", "avatar_scene_08"
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Pick Your Vibe",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Black,
+                                    textAlign = TextAlign.Center
+                                )
+                                HorizontalPager(
+                                    state = vibePagerState,
+                                    contentPadding = PaddingValues(horizontal = 66.dp),
+                                    pageSpacing = 12.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(210.dp)
+                                        .testTag("onboarding_vibe_3d_deck")
+                                ) { page ->
+                                    val vibe = CONTENT_VIBE_CHOICES[page]
+                                    val isSelected = vibe.label in selectedContentPrefs
+                                    val pageOffset = ((vibePagerState.currentPage - page) + vibePagerState.currentPageOffsetFraction)
+                                        .coerceIn(-1.5f, 1.5f)
+                                    val absOffset = pageOffset.absoluteValue
+                                    val cardScale = (1f - absOffset * 0.16f).coerceIn(0.82f, 1f)
+                                    val cardAlpha = (1f - absOffset * 0.35f).coerceIn(0.55f, 1f)
+
+                                    Surface(
+                                        onClick = {
+                                            validationError = null
+                                            selectedContentPrefs = if (isSelected) {
+                                                selectedContentPrefs - vibe.label
+                                            } else {
+                                                selectedContentPrefs + vibe.label
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(24.dp),
+                                        border = BorderStroke(
+                                            width = if (isSelected) 2.2.dp else 1.dp,
+                                            color = if (isSelected) accentColor else Color.White.copy(alpha = 0.20f)
+                                        ),
+                                        shadowElevation = if (absOffset < 0.3f) 12.dp else 4.dp,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                scaleX = cardScale
+                                                scaleY = cardScale
+                                                alpha = cardAlpha
+                                                rotationY = pageOffset * 11f
+                                                cameraDistance = 12f * density
+                                            }
+                                            .testTag("vibe_deck_card_${vibe.label.lowercase()}")
+                                    ) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            MediaArtwork(
+                                                mediaKey = vibeArtworkKeys[page % vibeArtworkKeys.size],
+                                                contentDescription = vibe.label,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            0f to Color(0x3308090F),
+                                                            0.52f to Color(0x6608090F),
+                                                            1f to Color(0xEE08090F)
+                                                        )
+                                                    )
+                                            )
+                                            if (isSelected) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = accentColor,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Selected vibe",
+                                                        tint = Color(0xFF0A0912),
+                                                        modifier = Modifier
+                                                            .padding(4.dp)
+                                                            .size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(14.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = vibe.label,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = vibe.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFFD6D8E4),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            val prev = (vibePagerState.currentPage - 1).coerceAtLeast(0)
+                                            scope.launch { vibePagerState.animateScrollToPage(prev) }
+                                        },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.ChevronLeft, contentDescription = "Previous vibe", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = "< swipe >",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 1.sp
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            val next = (vibePagerState.currentPage + 1).coerceAtMost(CONTENT_VIBE_CHOICES.lastIndex)
+                                            scope.launch { vibePagerState.animateScrollToPage(next) }
+                                        },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.ChevronRight, contentDescription = "Next vibe", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                 }
                             }
 

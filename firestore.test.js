@@ -1443,7 +1443,84 @@ test("FameGram 4.0 Profile Frame Entitlements enforce Free/Basic/Pro/Max boundar
   );
 });
 
+test("Cross-profile PROFILE promotions succeed with valid stats and emailSubscriptions stay strictly server-only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const ts = new Date(Date.now() - 4000);
 
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfilePayload(ALICE_UID, ts))
+  );
 
+  // Valid owner PROFILE cross-promotion creation succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_prof_1").set({
+      userId: ALICE_UID,
+      profileId: "primary",
+      contentId: "prof_second_1",
+      contentType: "PROFILE",
+      promoType: "PROFILE",
+      planId: "SMALL",
+      coinsSpent: 150,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 0,
+      reach: 0,
+      likes: 0,
+      followsAttributed: 0,
+      membersJoined: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Disallowed contentType MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_bad_type").set({
+      userId: ALICE_UID,
+      contentId: "prof_second_1",
+      contentType: "ARBITRARY_TYPE",
+      planId: "SMALL",
+      coinsSpent: 150,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 0,
+      reach: 0,
+      likes: 0,
+      followsAttributed: 0,
+      membersJoined: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
+  // Cross-user promotion creation fails
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("promotions").doc("promo_intrude").set({
+      userId: ALICE_UID,
+      contentId: "prof_second_1",
+      contentType: "PROFILE",
+      planId: "SMALL",
+      coinsSpent: 150,
+      durationHours: 24,
+      status: "ACTIVE",
+      impressions: 0,
+      reach: 0,
+      likes: 0,
+      followsAttributed: 0,
+      membersJoined: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // emailSubscriptions collection is strictly server-only (client reads & writes denied)
+  await assertFails(aliceDb.collection("emailSubscriptions").doc("alice_at_example_com").get());
+  await assertFails(
+    aliceDb.collection("emailSubscriptions").doc("alice_at_example_com").set({
+      subscriptionTier: "MAX",
+      isPremium: true,
+    })
+  );
+  await assertFails(bobDb.collection("emailSubscriptions").doc("alice_at_example_com").get());
+});

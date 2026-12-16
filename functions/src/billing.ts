@@ -372,8 +372,14 @@ export const verifyPlaySubscription = onCall(async (request) => {
     }
   }
 
+  const verifiedEmailLower =
+    request.auth?.token?.email_verified === true && typeof request.auth?.token?.email === "string"
+      ? request.auth.token.email.trim().toLowerCase()
+      : "";
+
   await syncVerifiedSubscriptionToFirestore({
     uid: authUid,
+    userEmailLower: verifiedEmailLower,
     productId,
     purchaseToken,
     playState,

@@ -1134,6 +1134,37 @@ export const redeemAccessCode = onCall(async (request) => {
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
 
+    const verifiedEmailLower =
+      request.auth?.token?.email_verified === true && typeof request.auth?.token?.email === "string"
+        ? request.auth.token.email.trim().toLowerCase()
+        : "";
+    if (verifiedEmailLower) {
+      const emailHash = sha256Hex(verifiedEmailLower);
+      const emailSubRef = db.collection("emailSubscriptions").doc(emailHash);
+      const emailUpdates: Record<string, unknown> = {
+        emailHash,
+        lastUid: uid,
+        updatedAtEpochMs: now,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (finalTier) {
+        emailUpdates.isPremium = true;
+        emailUpdates.subscriptionTier = finalTier;
+        emailUpdates.premiumStatus = "ACTIVE";
+        emailUpdates.premiumSource = "REDEEM_CODE";
+        emailUpdates.premiumExpiresAtEpochMs = finalPremiumExpiry;
+        emailUpdates.premiumAutoRenewing = false;
+      }
+      if (grantsSandbox) {
+        emailUpdates.sandboxUnlimited = true;
+        emailUpdates.sandboxStatus = "ACTIVE";
+        emailUpdates.sandboxSource = "REDEEM_CODE";
+        emailUpdates.sandboxExpiresAtEpochMs = finalSandboxExpiry;
+        emailUpdates.sandboxAutoRenewing = false;
+      }
+      tx.set(emailSubRef, emailUpdates, { merge: true });
+    }
+
     const labelParts: string[] = [];
     if (finalTier) labelParts.push(`FameGram ${finalTier}`);
     if (grantsSandbox) labelParts.push("Unlimited Sandbox");
@@ -1154,7 +1185,9 @@ export const redeemAccessCode = onCall(async (request) => {
 });
 
 /**
- * 3A-2. Reconcile & restore active redeemed entitlements for the signed-in user.
+ * 3A-2. Reconcile & restore active redeemed and verified-Gmail monthly subscriptions
+ * for the signed-in user (restores ONLY subscription entitlements after uninstall/reinstall,
+ * never restoring cleared career progression).
  */
 export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
   const uid = request.auth?.uid;
@@ -1163,9 +1196,18 @@ export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
   }
   const now = Date.now();
   const userRef = db.collection("users").doc(uid);
-  const [userSnap, ledgerSnap] = await Promise.all([
+  const verifiedEmailLower =
+    request.auth?.token?.email_verified === true && typeof request.auth?.token?.email === "string"
+      ? request.auth.token.email.trim().toLowerCase()
+      : "";
+  const emailSubRef = verifiedEmailLower
+    ? db.collection("emailSubscriptions").doc(sha256Hex(verifiedEmailLower))
+    : null;
+
+  const [userSnap, ledgerSnap, emailSubSnap] = await Promise.all([
     userRef.get(),
     userRef.collection("redeemedCodes").where("active", "==", true).limit(50).get(),
+    emailSubRef ? emailSubRef.get() : Promise.resolve(null),
   ]);
   if (!userSnap.exists) {
     throw new HttpsError("not-found", "User profile not found.");
@@ -1176,9 +1218,13 @@ export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
     ? (TIER_RANK[bestTier] || 0)
     : 0;
   let bestPremiumExpiry = bestTierRank > 0 ? Number(userData.premiumExpiresAtEpochMs || 0) : 0;
+  let bestPremiumSource = String(userData.premiumSource || "REDEEM_CODE");
+  let bestPremiumAutoRenewing = Boolean(userData.premiumAutoRenewing);
   let bestSandboxExpiry = hasActiveSandboxOnUserDoc(userData, now)
     ? Number(userData.sandboxExpiresAtEpochMs || 0)
     : 0;
+  let bestSandboxSource = String(userData.sandboxSource || "REDEEM_CODE");
+  let bestSandboxAutoRenewing = Boolean(userData.sandboxAutoRenewing);
   let restoredAny = false;
 
   for (const docSnap of ledgerSnap.docs) {
@@ -1191,12 +1237,54 @@ export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
         bestTier = rowTier;
         bestTierRank = rank;
         bestPremiumExpiry = rowPremExp;
+        bestPremiumSource = "REDEEM_CODE";
         restoredAny = true;
       }
     }
     const rowSandboxExp = Number(row.sandboxExpiresAtEpochMs || 0);
     if (row.grantsSandbox === true && rowSandboxExp > now && rowSandboxExp > bestSandboxExpiry) {
       bestSandboxExpiry = rowSandboxExp;
+      bestSandboxSource = "REDEEM_CODE";
+      restoredAny = true;
+    }
+  }
+
+  // Verified Gmail subscription continuity across uninstall / re-created accounts
+  if (emailSubSnap && emailSubSnap.exists) {
+    const sub = emailSubSnap.data() || {};
+    const emailTier = String(sub.subscriptionTier || "").toUpperCase();
+    const emailPremExp = Number(sub.premiumExpiresAtEpochMs || 0);
+    const emailPremStatus = String(sub.premiumStatus || "ACTIVE").toUpperCase();
+    const emailPremAuto = Boolean(sub.premiumAutoRenewing);
+    const emailPremStillActive =
+      sub.isPremium === true &&
+      !INACTIVE_SUB_STATUSES.has(emailPremStatus) &&
+      (emailPremExp > now || (emailPremAuto && emailPremExp === 0));
+
+    if (emailPremStillActive && emailTier) {
+      const rank = TIER_RANK[emailTier] || 0;
+      if (rank > bestTierRank || (rank === bestTierRank && emailPremExp > bestPremiumExpiry)) {
+        bestTier = emailTier;
+        bestTierRank = rank;
+        bestPremiumExpiry = emailPremExp > 0 ? emailPremExp : now + ONE_MONTH_MS;
+        bestPremiumSource = String(sub.premiumSource || "PLAY_SUBSCRIPTION");
+        bestPremiumAutoRenewing = emailPremAuto;
+        restoredAny = true;
+      }
+    }
+
+    const emailSandboxExp = Number(sub.sandboxExpiresAtEpochMs || 0);
+    const emailSandboxStatus = String(sub.sandboxStatus || "ACTIVE").toUpperCase();
+    const emailSandboxAuto = Boolean(sub.sandboxAutoRenewing);
+    const emailSandboxActive =
+      sub.sandboxUnlimited === true &&
+      !INACTIVE_SUB_STATUSES.has(emailSandboxStatus) &&
+      (emailSandboxExp > now || (emailSandboxAuto && emailSandboxExp === 0));
+
+    if (emailSandboxActive && emailSandboxExp > bestSandboxExpiry) {
+      bestSandboxExpiry = emailSandboxExp > 0 ? emailSandboxExp : now + ONE_MONTH_MS;
+      bestSandboxSource = String(sub.sandboxSource || "PLAY_SUBSCRIPTION");
+      bestSandboxAutoRenewing = emailSandboxAuto;
       restoredAny = true;
     }
   }
@@ -1209,13 +1297,17 @@ export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
     updates.subscriptionTier = bestTier;
     updates.premiumPurchaseState = "VERIFIED";
     updates.premiumSubscriptionStatus = "ACTIVE";
+    updates.premiumSource = bestPremiumSource;
     updates.premiumExpiresAtEpochMs = bestPremiumExpiry;
+    updates.premiumAutoRenewing = bestPremiumAutoRenewing;
   }
   if (bestSandboxExpiry > now) {
     updates.sandboxUnlimited = true;
     updates.sandboxPurchaseState = "VERIFIED";
     updates.sandboxSubscriptionStatus = "ACTIVE";
+    updates.sandboxSource = bestSandboxSource;
     updates.sandboxExpiresAtEpochMs = bestSandboxExpiry;
+    updates.sandboxAutoRenewing = bestSandboxAutoRenewing;
   }
   if (restoredAny) {
     await userRef.update(updates);
@@ -1224,8 +1316,9 @@ export const syncAndRestoreRedeemedEntitlements = onCall(async (request) => {
     restored: restoredAny,
     activeTier: bestTierRank > 0 ? bestTier : "FREE",
     sandboxActive: bestSandboxExpiry > now,
+    autoRenewing: bestPremiumAutoRenewing || bestSandboxAutoRenewing,
     message: restoredAny
-      ? "Active redeemed entitlements synced and restored."
+      ? "Active Gmail subscriptions and entitlements restored."
       : "Your entitlements are already up to date.",
   };
 });

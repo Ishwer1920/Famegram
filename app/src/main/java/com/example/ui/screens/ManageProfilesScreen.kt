@@ -90,13 +90,22 @@ import com.example.ui.frames.FrameRenderMode
 import com.example.ui.theme.BrandStarGold
 import com.example.ui.theme.BrandSunsetCoral
 
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material3.Switch
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.engine.EntitlementResolver
+import com.example.engine.PromotionAndWalletEngine
+import com.example.model.GlobalAdminConfig
+import com.example.model.PromotionPlan
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageProfilesScreen(
     activeProfile: PlayerProfile,
     profiles: List<CreatorProfileSlot>,
     onBack: () -> Unit,
-    onCreateProfile: (displayName: String, username: String, bio: String, category: String) -> Unit,
+    onCreateProfile: (displayName: String, username: String, bio: String, category: String, switchImmediately: Boolean) -> Unit,
     onSwitchProfile: (profileId: String) -> Unit,
     onDeleteProfile: (profileId: String, confirmUsername: String) -> Unit,
     onOpenUpgrade: () -> Unit,
@@ -105,7 +114,9 @@ fun ManageProfilesScreen(
     onHideIdentityLocally: (String) -> Unit = {},
     onRestoreHiddenIdentity: (String) -> Unit = {},
     onClearDeletionError: () -> Unit = {},
-    onCreateCelebrityProfile: (DirectoryPersona) -> Unit = {}
+    onCreateCelebrityProfile: (DirectoryPersona) -> Unit = {},
+    globalConfig: GlobalAdminConfig = GlobalAdminConfig(),
+    onPromoteProfile: (CreatorProfileSlot, PromotionPlan, Long, (Boolean, String) -> Unit) -> Unit = { _, _, _, _ -> }
 ) {
     val activeTier = remember(activeProfile) { QuotaAndLoyaltyEngine.resolveActiveTier(activeProfile) }
     val maxProfiles = remember(activeTier) { QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier) }
@@ -142,6 +153,7 @@ fun ManageProfilesScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showCelebrityPickerDialog by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<CreatorProfileSlot?>(null) }
+    var promoteTargetSlot by remember { mutableStateOf<CreatorProfileSlot?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -518,6 +530,17 @@ fun ManageProfilesScreen(
                                     Text("Switch")
                                 }
                                 OutlinedButton(
+                                    onClick = { promoteTargetSlot = slot },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.65f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.testTag("promote_profile_${slot.id}")
+                                ) {
+                                    Icon(Icons.Default.Campaign, contentDescription = "Promote @${slot.username}", tint = BrandAmber, modifier = Modifier.size(17.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Promote", color = BrandAmber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
                                     onClick = {
                                         if (isHiddenLocally) onRestoreHiddenIdentity(slot.id)
                                         else onHideIdentityLocally(slot.id)
@@ -558,6 +581,7 @@ fun ManageProfilesScreen(
         var handle by remember { mutableStateOf("") }
         var bio by remember { mutableStateOf("") }
         var category by remember { mutableStateOf("Digital Creator") }
+        var switchImmediately by remember { mutableStateOf(true) }
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
@@ -605,6 +629,23 @@ fun ManageProfilesScreen(
                         maxLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Switch to this profile right away",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = switchImmediately,
+                            onCheckedChange = { switchImmediately = it },
+                            modifier = Modifier.testTag("create_profile_switch_toggle")
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -614,19 +655,119 @@ fun ManageProfilesScreen(
                             name.ifBlank { "Creator Persona" },
                             handle.ifBlank { "creator_${System.currentTimeMillis() % 10000}" },
                             bio.ifBlank { "New creator identity on FameGram." },
-                            category.ifBlank { "Digital Creator" }
+                            category.ifBlank { "Digital Creator" },
+                            switchImmediately
                         )
                         showCreateDialog = false
                     },
                     modifier = Modifier.testTag("confirm_create_profile_btn")
                 ) {
-                    Text("Create")
+                    Text(if (switchImmediately) "Create & Switch" else "Create")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
             }
         )
+    }
+
+    promoteTargetSlot?.let { targetSlot ->
+        var selectedPlan by remember(targetSlot.id) { mutableStateOf(PromotionPlan.SMALL) }
+        var isSubmitting by remember(targetSlot.id) { mutableStateOf(false) }
+        val hasSandbox = remember(activeProfile) { EntitlementResolver.hasActiveSandbox(activeProfile) }
+        val preview = remember(targetSlot.id, selectedPlan, activeProfile.followerCount, globalConfig) {
+            PromotionAndWalletEngine.buildProfilePromotionPreview(
+                targetSlot = targetSlot,
+                plan = selectedPlan,
+                activeProfile = activeProfile,
+                adminConfig = globalConfig
+            )
+        }
+        val canAfford = EntitlementResolver.canAffordVirtualSpend(activeProfile, preview.coinCost)
+        ModalBottomSheet(onDismissRequest = { if (!isSubmitting) promoteTargetSlot = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("promote_sibling_profile_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Cross-Promote @${targetSlot.username}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = if (hasSandbox) {
+                        "Use your @${activeProfile.username} Sandbox Coins to boost @${targetSlot.username}'s followers & profile visits."
+                    } else {
+                        "Spend coins from @${activeProfile.username} (Bal: ${formatCompactCount(activeProfile.coins)}) to grow @${targetSlot.username} organically."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                PromotionPlan.entries.forEach { plan ->
+                    val planPreview = PromotionAndWalletEngine.buildProfilePromotionPreview(
+                        targetSlot = targetSlot,
+                        plan = plan,
+                        activeProfile = activeProfile,
+                        adminConfig = globalConfig
+                    )
+                    val isSelected = selectedPlan == plan
+                    Surface(
+                        onClick = { selectedPlan = plan },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) BrandAmber.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, if (isSelected) BrandAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_promo_plan_${plan.id.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(plan.label, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${plan.durationHours}h • Est. ${formatCompactCount(planPreview.estimatedReachMin)}–${formatCompactCount(planPreview.estimatedReachMax)} reach",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (hasSandbox) "FREE (Sandbox)" else "${planPreview.coinCost} Coins",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BrandGold
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = preview.disclaimer,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        isSubmitting = true
+                        onPromoteProfile(targetSlot, selectedPlan, preview.coinCost) { _, _ ->
+                            isSubmitting = false
+                            promoteTargetSlot = null
+                        }
+                    },
+                    enabled = canAfford && !isSubmitting,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandAmber, contentColor = Color.Black),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("confirm_promote_sibling_btn")
+                ) {
+                    Text(
+                        text = if (isSubmitting) "Launching..." else if (hasSandbox) "Start ${selectedPlan.label} (Sandbox)" else "Promote @${targetSlot.username} • ${preview.coinCost} Coins",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
     }
 
     deleteCandidate?.let { target ->

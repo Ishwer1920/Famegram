@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -627,7 +628,7 @@ fun AuthScreen(
                         }
                         if (!isSigningIn && !isAutoChecking) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -676,7 +677,7 @@ fun AuthScreen(
                             )
                         }
                         Text(
-                            text = "Demo",
+                            text = "Free Mode",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFF9EA2B8),
                             fontWeight = FontWeight.SemiBold

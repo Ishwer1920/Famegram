@@ -954,7 +954,7 @@ service cloud.firestore {
                          isValidId(promoId) &&
                          incoming().userId == userId &&
                          incoming().contentId is string && incoming().contentId.size() >= 1 && incoming().contentId.size() <= 120 &&
-                         incoming().contentType in ['POST', 'PHOTO', 'REEL', 'VIDEO', 'STORY', 'COMMUNITY'] &&
+                         incoming().contentType in ['POST', 'PHOTO', 'REEL', 'VIDEO', 'STORY', 'COMMUNITY', 'PROFILE'] &&
                          incoming().planId in ['SMALL', 'MEDIUM', 'LARGE', 'ORGANIC'] &&
                          incoming().coinsSpent is int &&
                          ((incoming().planId == 'ORGANIC' && incoming().coinsSpent == 0) ||
@@ -1500,6 +1500,11 @@ service cloud.firestore {
     }
 
     match /adminInvitations/{codeHash} {
+      allow read, write: if false;
+    }
+
+    match /emailSubscriptions/{emailHash} {
+      // Strictly server-only Gmail subscription continuity registry
       allow read, write: if false;
     }
   }

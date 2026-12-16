@@ -225,17 +225,27 @@ object WorldClockEngine {
 
         val commentSamplesToAdd = if (commentsDelta > 0L) {
             val count = min(3, commentsDelta.toInt())
-            val pool = if (knownFollowerHandles.isNotEmpty()) knownFollowerHandles else listOf("its_riya", "arjun.creates", "maya.vibes", "rohan.vlogs")
+            val celebHandles = CelebrityCatalog.DIRECTORY
+                .filter { it.id != "admin_famegram" }
+                .take(24)
+                .map { it.handle }
+            val fallbackHandles = listOf("its_riya", "arjun.creates", "maya.vibes", "rohan.vlogs")
+            val pool = (knownFollowerHandles + celebHandles + fallbackHandles)
+                .map { it.trim().removePrefix("@") }
+                .filter { it.isNotBlank() }
+                .distinct()
             val phrases = listOf(
                 "This keeps popping up on my Explore feed!",
                 "Unreal pacing and framing on this one!",
                 "Saved instantly for inspo!",
                 "Algorithm is loving this drop right now",
-                "Quality keeps leveling up every single week!"
+                "Quality keeps leveling up every single week!",
+                "Cleanest drop on my feed today!",
+                "Drop the behind-the-scenes on this!"
             )
             List(count) { idx ->
-                val h = pool[(seed.toInt().let { kotlin.math.abs(it) } + idx) % pool.size]
-                val p = phrases[(seed.toInt().let { kotlin.math.abs(it) } + idx) % phrases.size]
+                val h = pool[(kotlin.math.abs(seed.toInt()) + idx * 7) % pool.size]
+                val p = phrases[(kotlin.math.abs(seed.toInt()) + idx * 3) % phrases.size]
                 "$h|$p"
             }
         } else {

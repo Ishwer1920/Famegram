@@ -91,6 +91,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -183,6 +184,9 @@ fun DirectMessagesInboxScreen(
     onAcceptCollab: (CollaborationInvite) -> Unit = {},
     onAcceptSponsorship: (BrandSponsorship) -> Unit = {},
     onNegotiateSponsorship: (BrandSponsorship) -> Unit = {},
+    onAcceptRequest: (DirectoryPersona) -> Unit = {},
+    onDeclineRequest: (String) -> Unit = {},
+    onBlockContact: (String, String) -> Unit = { _, _ -> },
     embeddedInFeed: Boolean = false,
     preservedState: DmInboxPreservedState = DmInboxPreservedState(),
     onPreservedStateChanged: (DmInboxPreservedState) -> Unit = {}
@@ -217,25 +221,44 @@ fun DirectMessagesInboxScreen(
         QuotaAndLoyaltyEngine.evaluateForProfile(QuotaAction.DIRECT_MESSAGE, profile.quotaDmTimestamps, profile)
     }
 
-    val contacts = remember(roleFilter, searchQuery, threads, profile.blockedAccountIds) {
+    val trustedRoles = remember { setOf(ContactRole.ADMIN, ContactRole.BEST_FRIEND, ContactRole.FRIEND) }
+    val blockedSet = remember(profile.blockedAccountIds) { profile.blockedAccountIds.toSet() }
+    val followedSet = remember(profile.followingIds) { profile.followingIds.toSet() }
+
+    fun isPendingRequest(p: DirectoryPersona, thread: ChatThread?): Boolean {
+        if (thread?.archived == true) return false
+        if (p.role in trustedRoles) return false
+        if (thread != null) return thread.isRequest
+        if (p.id in followedSet || p.role == ContactRole.BRAND) return false
+        return true
+    }
+
+    val pendingRequestCount = remember(threads, profile.blockedAccountIds, profile.followingIds) {
+        CelebrityCatalog.DIRECTORY.count { p ->
+            p.id !in blockedSet && isPendingRequest(p, threadsById[p.id])
+        }
+    }
+
+    val contacts = remember(roleFilter, searchQuery, threads, profile.blockedAccountIds, profile.followingIds) {
         val q = searchQuery.trim().lowercase()
         val filtered = CelebrityCatalog.DIRECTORY
-            .filter { it.id !in profile.blockedAccountIds }
+            .filter { it.id !in blockedSet }
             .filter { p ->
                 val thread = threadsById[p.id]
                 val isArchived = thread?.archived == true
+                val pendingReq = isPendingRequest(p, thread)
                 val roleMatch = when (roleFilter) {
                     "Admin AI" -> p.role == ContactRole.ADMIN && !isArchived
-                    "Pinned" -> thread?.pinned == true && !isArchived
-                    "Requests" -> (thread?.isRequest == true || p.role == ContactRole.STRANGER) && !isArchived
+                    "Pinned" -> thread?.pinned == true && !isArchived && !pendingReq
+                    "Requests" -> pendingReq && !isArchived
                     "Archived" -> isArchived
-                    "VIP & Celebs" -> (p.role == ContactRole.CELEBRITY || p.role == ContactRole.VIP) && !isArchived
-                    "Influencers" -> p.role == ContactRole.INFLUENCER && !isArchived
-                    "Rivals" -> p.role == ContactRole.RIVAL && !isArchived
+                    "VIP & Celebs" -> (p.role == ContactRole.CELEBRITY || p.role == ContactRole.VIP) && !isArchived && !pendingReq
+                    "Influencers" -> p.role == ContactRole.INFLUENCER && !isArchived && !pendingReq
+                    "Rivals" -> p.role == ContactRole.RIVAL && !isArchived && !pendingReq
                     "Brands" -> p.role == ContactRole.BRAND && !isArchived
-                    "Friends & Fans" -> (p.role == ContactRole.BEST_FRIEND || p.role == ContactRole.FRIEND || p.role == ContactRole.FAN) && !isArchived
-                    "New & Followers" -> (p.role == ContactRole.STRANGER || p.role == ContactRole.REGULAR_FOLLOWER) && !isArchived
-                    else -> !isArchived
+                    "Friends & Fans" -> (p.role == ContactRole.BEST_FRIEND || p.role == ContactRole.FRIEND || p.role == ContactRole.FAN) && !isArchived && !pendingReq
+                    "New & Followers" -> (p.role == ContactRole.STRANGER || p.role == ContactRole.REGULAR_FOLLOWER) && !isArchived && !pendingReq
+                    else -> !isArchived && !pendingReq
                 }
                 val queryMatch = q.isEmpty() ||
                     p.name.lowercase().contains(q) ||
@@ -491,15 +514,21 @@ fun DirectMessagesInboxScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(filters) { chip ->
+                val chipLabel = if (chip == "Requests" && pendingRequestCount > 0) {
+                    "Requests ($pendingRequestCount)"
+                } else {
+                    chip
+                }
                 FilterChip(
                     selected = roleFilter == chip,
                     onClick = { roleFilter = chip },
                     label = {
                         Text(
-                            chip,
+                            chipLabel,
                             fontWeight = if (roleFilter == chip) FontWeight.Bold else FontWeight.Medium
                         )
-                    }
+                    },
+                    modifier = if (chip == "Requests") Modifier.testTag("dm_filter_requests") else Modifier
                 )
             }
         }
@@ -768,11 +797,46 @@ fun DirectMessagesInboxScreen(
                         }
                     }
                     Spacer(modifier = Modifier.width(6.dp))
+                    val rowIsPendingRequest = isPendingRequest(persona, thread)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (hasUnread && thread != null) {
+                        if (rowIsPendingRequest) {
+                            Surface(
+                                onClick = { onAcceptRequest(persona) },
+                                shape = RoundedCornerShape(50),
+                                color = BrandEmerald.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dm_accept_req_${persona.id}")
+                            ) {
+                                Text(
+                                    text = "Accept",
+                                    color = BrandEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { onDeclineRequest(persona.id) },
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dm_decline_req_${persona.id}")
+                            ) {
+                                Text(
+                                    text = "Decline",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        } else if (hasUnread && thread != null) {
                             Surface(
                                 shape = CircleShape,
                                 color = ChatSentCoral
@@ -787,15 +851,38 @@ fun DirectMessagesInboxScreen(
                             }
                         }
                         Box {
-                            IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(30.dp)) {
+                            IconButton(
+                                onClick = { rowMenuOpen = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(36.dp)
+                            ) {
                                 Icon(
                                     Icons.Default.MoreVert,
                                     contentDescription = "Thread actions",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                                if (rowIsPendingRequest) {
+                                    DropdownMenuItem(
+                                        text = { Text("Accept Message Request", color = BrandEmerald) },
+                                        leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, tint = BrandEmerald) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            onAcceptRequest(persona)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Decline Request") },
+                                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                                        onClick = {
+                                            rowMenuOpen = false
+                                            onDeclineRequest(persona.id)
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(if (thread?.pinned == true) "Unpin Chat" else "Pin to Top") },
                                     leadingIcon = { Icon(Icons.Default.PushPin, contentDescription = null) },
@@ -810,6 +897,14 @@ fun DirectMessagesInboxScreen(
                                     onClick = {
                                         rowMenuOpen = false
                                         onToggleArchive(persona.id, thread?.archived != true)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Block @${persona.handle}", color = BrandLiveRed) },
+                                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, tint = BrandLiveRed) },
+                                    onClick = {
+                                        rowMenuOpen = false
+                                        onBlockContact(persona.id, persona.handle)
                                     }
                                 )
                             }
@@ -968,7 +1063,10 @@ fun DirectMessageRoomScreen(
     onStartVoiceCall: () -> Unit = {},
     onStartVideoCall: () -> Unit = {},
     onForwardMessageTo: (DirectoryPersona, String) -> Unit = { _, _ -> },
-    onSubmitModerationAppeal: (ChatThread, String) -> Unit = { _, _ -> }
+    onSubmitModerationAppeal: (ChatThread, String) -> Unit = { _, _ -> },
+    onAcceptRequest: () -> Unit = {},
+    onDeclineRequest: () -> Unit = {},
+    onBlockContact: () -> Unit = {}
 ) {
     var draft by remember { mutableStateOf("") }
     var searchMode by remember { mutableStateOf(false) }
@@ -1285,9 +1383,69 @@ fun DirectMessageRoomScreen(
                         )
                         IconButton(
                             onClick = { pinnedMessageId = null },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(32.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Unpin", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+            if (thread?.isRequest == true) {
+                LiquidGlassSurface(
+                    variant = GlassVariant.MESSAGING,
+                    shape = RoundedCornerShape(16.dp),
+                    accentColor = BrandAmber,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("chat_room_request_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "@${persona.handle} wants to message you",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "You haven't accepted this request yet. Accept to move this chat to your main inbox, or decline/block.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onAcceptRequest,
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_room_accept_request_btn")
+                            ) {
+                                Text("Accept", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = onDeclineRequest,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_room_decline_request_btn")
+                            ) {
+                                Text("Decline")
+                            }
+                            OutlinedButton(
+                                onClick = onBlockContact,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BrandLiveRed.copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("chat_room_block_request_btn")
+                            ) {
+                                Text("Block", color = BrandLiveRed)
+                            }
                         }
                     }
                 }

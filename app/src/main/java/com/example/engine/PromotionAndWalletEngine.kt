@@ -7,6 +7,7 @@ import com.example.model.GlobalAdminConfig
 import com.example.model.PlayerProfile
 import com.example.model.PromotionCampaign
 import com.example.model.PromotionPlan
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -74,6 +75,56 @@ data class WalletSummary(
 object PromotionAndWalletEngine {
 
     const val ONE_HOUR_MS = 60L * 60L * 1000L
+    const val PROMO_TYPE_PROFILE = "PROFILE"
+
+    fun buildProfilePromotionPreview(
+        targetSlot: com.example.model.CreatorProfileSlot,
+        plan: PromotionPlan,
+        activeProfile: PlayerProfile,
+        adminConfig: GlobalAdminConfig = GlobalAdminConfig(),
+        nowMs: Long = System.currentTimeMillis()
+    ): PromotionEstimatePreview {
+        val cost = coinCostFor(plan, adminConfig)
+        val crossShoutoutScale = 1.0 + ln(1.0 + activeProfile.followerCount.coerceAtLeast(0L).toDouble()) * 0.16
+        val estMin = (plan.estimatedMinReach * crossShoutoutScale * 0.95).roundToLong().coerceAtLeast(180L)
+        val estMax = (plan.estimatedMaxReach * crossShoutoutScale * 1.05).roundToLong().coerceAtLeast(estMin + 320L)
+        return PromotionEstimatePreview(
+            plan = plan,
+            coinCost = cost,
+            durationHours = plan.durationHours,
+            estimatedMinReach = estMin,
+            estimatedMaxReach = estMax,
+            discoveryMultiplier = plan.discoveryMultiplier,
+            startEpochMs = nowMs,
+            endEpochMs = nowMs + plan.durationHours * ONE_HOUR_MS,
+            canAfford = EntitlementResolver.canAffordVirtualSpend(activeProfile, cost, nowMs),
+            disclaimer = "Cross-promotes @${targetSlot.username} across your audience & Discovery feed. Followers and reach grow organically over ${plan.durationHours}h."
+        )
+    }
+
+    fun validateProfilePromotionLaunch(
+        activeProfileId: String,
+        targetSlot: com.example.model.CreatorProfileSlot,
+        plan: PromotionPlan,
+        costCoins: Long,
+        currentCoins: Long,
+        existingCampaigns: List<PromotionCampaign>,
+        nowMs: Long = System.currentTimeMillis(),
+        hasActiveSandbox: Boolean = false
+    ): String? {
+        if (targetSlot.id.isBlank() || targetSlot.id == activeProfileId) {
+            return "Switch to another profile slot to cross-promote this account."
+        }
+        if (hasActivePromotionForPost(targetSlot.id, existingCampaigns, nowMs)) {
+            return "@${targetSlot.username} already has an active cross-promotion running."
+        }
+        if (hasActiveSandbox) return null
+        val effectiveCost = costCoins.coerceAtLeast(1L)
+        if (currentCoins < effectiveCost) {
+            return "Not enough Creator Coins for ${plan.title}. Need $effectiveCost coins (available: $currentCoins)."
+        }
+        return null
+    }
 
     fun coinCostFor(plan: PromotionPlan, adminConfig: GlobalAdminConfig = GlobalAdminConfig()): Long {
         return when (plan) {

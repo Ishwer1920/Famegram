@@ -122,6 +122,8 @@ import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.ContentDiscoveryEngine
 import com.example.engine.CreatorRecommendationEngine
 import com.example.engine.FeedSectionPage
+import com.example.engine.MilestoneAndTaskCatalog
+import com.example.engine.MixedMediaCarouselHelper
 import com.example.engine.StorySequenceEngine
 import com.example.model.AiCharacter
 import com.example.model.BrandSponsorship
@@ -232,10 +234,13 @@ fun HomeFeedScreen(
     onPreservedStateChanged: (HomeFeedPreservedState) -> Unit = {},
     dmPreservedState: DmInboxPreservedState = DmInboxPreservedState(),
     onDmPreservedStateChanged: (DmInboxPreservedState) -> Unit = {},
+    onAcceptRequest: (DirectoryPersona) -> Unit = {},
+    onDeclineRequest: (String) -> Unit = {},
     onOpenPromotedProfile: (String) -> Unit = {}
 ) {
     val initialPageIndex = preservedState.selectedSegment.coerceIn(0, FeedSectionPage.PAGE_COUNT - 1)
     var feedSegment by remember { mutableIntStateOf(initialPageIndex) } // 0=For You, 1=Following, 2=Messages & Communities Hub
+    var selectedContentFilter by remember { mutableStateOf("all") } // all | clips | pics | notes
     var hubSubTab by remember { mutableIntStateOf(0) } // 0=Messages, 1=Communities
     var hubCommunityQuery by remember { mutableStateOf("") }
     var manualActiveVideoKey by remember { mutableStateOf<String?>(null) }
@@ -502,6 +507,78 @@ fun HomeFeedScreen(
                     }
                 }
             }
+
+            // Movie Life Sim Compact Career HUD + Dark-Glass Feed Type Pills (all | clips | pics | notes)
+            if (feedSegment != FeedSectionPage.MESSAGES_HUB.index) {
+                val nextGoal = remember(profile.followerCount) {
+                    MilestoneAndTaskCatalog.MILESTONES
+                        .firstOrNull { it.requiredFollowers > profile.followerCount }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val filterItems = listOf("all", "clips", "pics", "notes")
+                        items(filterItems, key = { it }) { filterKey ->
+                            val selected = selectedContentFilter == filterKey
+                            Surface(
+                                onClick = { selectedContentFilter = filterKey },
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color.White else Color.White.copy(alpha = 0.16f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("feed_type_pill_$filterKey")
+                            ) {
+                                Text(
+                                    text = filterKey,
+                                    color = if (selected) Color(0xFF0A0A10) else Color(0xFFD6D3E3),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenCoinWallet,
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xCC161824),
+                        border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .testTag("home_career_hud_pill")
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(formatCompactCount(profile.followerCount))
+                                append(" • ")
+                                append(formatCompactCount(profile.coins))
+                                append("c")
+                                if (nextGoal != null) {
+                                    append(" → ")
+                                    append(formatCompactCount(nextGoal.requiredFollowers))
+                                }
+                            },
+                            color = BrandGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Live Official EVOKIN STUDIOS / Admin Announcement Broadcast Banner
@@ -691,6 +768,9 @@ fun HomeFeedScreen(
                                 onAcceptCollab = onAcceptCollab,
                                 onAcceptSponsorship = onAcceptSponsorship,
                                 onNegotiateSponsorship = onNegotiateSponsorship,
+                                onAcceptRequest = onAcceptRequest,
+                                onDeclineRequest = onDeclineRequest,
+                                onBlockContact = onBlockAccount,
                                 embeddedInFeed = true,
                                 preservedState = dmPreservedState,
                                 onPreservedStateChanged = onDmPreservedStateChanged
@@ -834,13 +914,43 @@ fun HomeFeedScreen(
                 FeedSectionPage.FOLLOWING -> {
                     val isForYou = page == FeedSectionPage.FOR_YOU.index
                     val pageListState = rememberLazyListState()
-                    val pageAiPosts = if (isForYou) forYouAiPosts else followingAiPosts
-                    val pageDirectory = if (isForYou) forYouDirectory else followingDirectory
+                    val baseAiPosts = if (isForYou) forYouAiPosts else followingAiPosts
+                    val baseDirectory = if (isForYou) forYouDirectory else followingDirectory
 
-                    val playableVideoKeys = remember(posts, pageAiPosts) {
+                    val filteredOwnPosts = remember(posts, selectedContentFilter) {
+                        when (selectedContentFilter) {
+                            "clips" -> posts.filter { p ->
+                                p.mediaType == "REEL" || p.mediaType == "VIDEO" ||
+                                    MixedMediaCarouselHelper.parseSlides(p).any { it.isVideo }
+                            }
+                            "pics" -> posts.filter { p ->
+                                p.mediaType == "PHOTO" && MixedMediaCarouselHelper.parseSlides(p).any { !it.isVideo }
+                            }
+                            "notes" -> posts.filter { p -> p.caption.length >= 60 || p.hashtags.isNotEmpty() }
+                            else -> posts
+                        }
+                    }
+                    val pageAiPosts = remember(baseAiPosts, selectedContentFilter) {
+                        when (selectedContentFilter) {
+                            "clips" -> baseAiPosts.filter { it.format == AiCreatorPublishingEngine.AiPostFormat.REEL }
+                            "pics" -> baseAiPosts.filter { it.format == AiCreatorPublishingEngine.AiPostFormat.PHOTO }
+                            "notes" -> baseAiPosts.filter { it.format == AiCreatorPublishingEngine.AiPostFormat.TEXT }
+                            else -> baseAiPosts
+                        }
+                    }
+                    val pageDirectory = remember(baseDirectory, selectedContentFilter) {
+                        when (selectedContentFilter) {
+                            "clips", "notes" -> emptyList()
+                            else -> baseDirectory
+                        }
+                    }
+
+                    val playableVideoKeys = remember(filteredOwnPosts, pageAiPosts) {
                         buildSet {
-                            posts.forEach { p ->
-                                if ((p.mediaType == "REEL" || p.mediaType == "VIDEO") && p.videoUrl.isNotBlank()) {
+                            filteredOwnPosts.forEach { p ->
+                                val hasVideoSlide = (p.mediaType == "REEL" || p.mediaType == "VIDEO") && p.videoUrl.isNotBlank() ||
+                                    MixedMediaCarouselHelper.parseSlides(p).any { it.isVideo && it.videoUrl.isNotBlank() }
+                                if (hasVideoSlide) {
                                     add("own_${p.id}")
                                 }
                             }
@@ -1096,7 +1206,7 @@ fun HomeFeedScreen(
                             }
 
                             // Player's Own Posts & Playable Reels
-                            items(posts, key = { "own_${it.id}" }) { post ->
+                            items(filteredOwnPosts, key = { "own_${it.id}" }) { post ->
                                 val itemKey = "own_${post.id}"
                                 EditorialOwnPostCard(
                                     profile = profile,
@@ -1668,11 +1778,12 @@ private fun EditorialOwnPostCard(
     var menuExpanded by remember { mutableStateOf(false) }
     var isUserPaused by remember(post.id) { mutableStateOf(false) }
     var replayNonce by remember(post.id) { mutableIntStateOf(0) }
-    val isPlayableVideo = (post.mediaType == "REEL" || post.mediaType == "VIDEO") && post.videoUrl.isNotBlank()
-    val carouselImages = remember(post.mediaKey, post.mediaKeys) {
-        if (post.mediaKeys.size > 1) post.mediaKeys else listOf(post.mediaKey)
+    val carouselSlides = remember(post.id, post.mediaKey, post.mediaKeys, post.mediaType, post.videoUrl) {
+        MixedMediaCarouselHelper.parseSlides(post)
     }
-    val pagerState = rememberPagerState(pageCount = { carouselImages.size })
+    val pagerState = rememberPagerState(pageCount = { carouselSlides.size.coerceAtLeast(1) })
+    val activeSlide = carouselSlides.getOrNull(pagerState.currentPage)
+    val isPlayableVideo = activeSlide != null && activeSlide.isVideo && activeSlide.videoUrl.isNotBlank()
 
     LaunchedEffect(isVideoActive) {
         if (!isVideoActive) {
@@ -1696,7 +1807,7 @@ private fun EditorialOwnPostCard(
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Column {
-            // Rounded Hero Media with Frosted Author Pill + Inline ExoReelPlayer for Reels/Videos + Multi-Image Pager
+            // Rounded Hero Media with Frosted Author Pill + Inline ExoReelPlayer + Mixed Photo/Video Pager
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1723,10 +1834,102 @@ private fun EditorialOwnPostCard(
                         )
                     }
             ) {
-                if (isPlayableVideo) {
+                if (carouselSlides.size > 1) {
+                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { slideIdx ->
+                        val slide = carouselSlides[slideIdx]
+                        if (slide.isVideo && slide.videoUrl.isNotBlank()) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                ExoReelPlayer(
+                                    videoUrl = slide.videoUrl,
+                                    thumbnailMediaKey = slide.thumbnailKey,
+                                    isActive = isVideoActive && pagerState.currentPage == slideIdx,
+                                    isUserPaused = isUserPaused,
+                                    isMuted = isVideoMuted || !post.keepOriginalAudio,
+                                    replayNonce = replayNonce,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("feed_reel_player_${post.id}_$slideIdx")
+                                )
+                                if (isUserPaused || !(isVideoActive && pagerState.currentPage == slideIdx)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.56f),
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(54.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Play video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            MediaArtwork(
+                                mediaKey = slide.mediaKey,
+                                contentDescription = post.altText.ifBlank { post.caption },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    if (isPlayableVideo) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 12.dp, bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (!isVideoActive) onActivateVideo()
+                                    isUserPaused = false
+                                    replayNonce += 1
+                                },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.56f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Replay,
+                                        contentDescription = "Replay clip",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onToggleVideoMute,
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.56f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(34.dp)
+                                    .testTag("feed_reel_mute_${post.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                        contentDescription = if (isVideoMuted) "Unmute clip" else "Mute clip",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (isPlayableVideo && activeSlide != null) {
                     ExoReelPlayer(
-                        videoUrl = post.videoUrl,
-                        thumbnailMediaKey = post.mediaKey,
+                        videoUrl = activeSlide.videoUrl,
+                        thumbnailMediaKey = activeSlide.thumbnailKey,
                         isActive = isVideoActive,
                         isUserPaused = isUserPaused,
                         isMuted = isVideoMuted || !post.keepOriginalAudio,
@@ -1823,17 +2026,9 @@ private fun EditorialOwnPostCard(
                             }
                         }
                     }
-                } else if (carouselImages.size > 1) {
-                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                        MediaArtwork(
-                            mediaKey = carouselImages[page],
-                            contentDescription = post.altText.ifBlank { post.caption },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 } else {
                     MediaArtwork(
-                        mediaKey = post.mediaKey,
+                        mediaKey = activeSlide?.mediaKey ?: post.mediaKey,
                         contentDescription = post.altText.ifBlank { post.caption },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -2025,8 +2220,8 @@ private fun EditorialOwnPostCard(
                     )
                 }
 
-                // Multi-image carousel 1/N indicator badge + dots
-                if (carouselImages.size > 1) {
+                // Multi-image/video carousel 1/N indicator badge + dots
+                if (carouselSlides.size > 1) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color(0xAA0F172A),
@@ -2035,7 +2230,7 @@ private fun EditorialOwnPostCard(
                             .padding(top = 56.dp, end = 12.dp)
                     ) {
                         Text(
-                            text = "${pagerState.currentPage + 1}/${carouselImages.size}",
+                            text = "${pagerState.currentPage + 1}/${carouselSlides.size}",
                             color = Color.White,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -2048,7 +2243,7 @@ private fun EditorialOwnPostCard(
                             .padding(bottom = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        repeat(carouselImages.size) { idx ->
+                        repeat(carouselSlides.size) { idx ->
                             Box(
                                 modifier = Modifier
                                     .size(if (pagerState.currentPage == idx) 8.dp else 6.dp)

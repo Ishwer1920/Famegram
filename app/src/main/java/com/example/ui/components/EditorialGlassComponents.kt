@@ -571,7 +571,7 @@ fun StaggeredEditorialCollage(
 /**
  * Modern Creation Menu bottom sheet opened from the floating circular '+' orb.
  * Provides direct entry to all 6 creation modes:
- * Upload Image, Record Video, Create Reel, Create Story, Go Live, Schedule Post.
+ * New Post, Video Post, Create Reel, 24h Story, Go Live, Community.
  */
 enum class CreateMenuOption(
     val title: String,
@@ -580,13 +580,12 @@ enum class CreateMenuOption(
     val accent: Color,
     val testTagId: String
 ) {
-    UPLOAD_IMAGE("New Post", "Multi-photo carousel, filters & edits", Icons.Default.CameraAlt, BrandAmber, "create_menu_image"),
+    UPLOAD_IMAGE("New Post", "Camera, mixed photo & video carousel", Icons.Default.CameraAlt, BrandAmber, "create_menu_image"),
     RECORD_VIDEO("Video Post", "Trim clip, cover frame & captions", Icons.Default.Videocam, Color(0xFF2563EB), "create_menu_video"),
     CREATE_REEL("Create Reel", "Vertical short video + audio & text", Icons.Default.Movie, BrandViolet, "create_menu_reel"),
     CREATE_STORY("24h Story", "Polls, Q&A stickers, countdown & links", Icons.Default.AutoAwesome, BrandEmerald, "create_menu_story"),
     GO_LIVE("Go Live", "Real CameraX stream, live chat & guests", Icons.Default.LiveTv, BrandLiveRed, "create_menu_live"),
-    CREATE_COMMUNITY("Community", "Launch a fan hub & creator channel", Icons.Default.Groups, Color(0xFF06B6D4), "create_menu_community"),
-    SCHEDULE_POST("Schedule Post", "Queue a drop on your real-world clock", Icons.Default.Schedule, BrandCoral, "create_menu_schedule")
+    CREATE_COMMUNITY("Community", "Launch a fan hub & creator channel", Icons.Default.Groups, Color(0xFF06B6D4), "create_menu_community")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

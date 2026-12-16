@@ -1093,7 +1093,7 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenNotifications = { navigateTo(AppDestination.Notifications) },
                                                     onOpenDms = { navigateTo(AppDestination.DmInbox) },
                                                     onOpenTasks = { navigateTo(AppDestination.Tasks) },
-                                                    onOpenCreateStory = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 3)) },
+                                                    onOpenCreateStory = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2)) },
                                                     onOpenCreatePost = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0)) },
                                                     onOpenOwnStory = { navigateTo(AppDestination.OwnStoryView(it.id)) },
                                                     onOpenPersonaProfile = { navigateTo(AppDestination.PersonaProfile(it.id)) },
@@ -1199,6 +1199,14 @@ private fun AuthenticatedFameGramApp(
                                                     onPreservedStateChanged = { preservedNavStates.homeFeed = it },
                                                     dmPreservedState = preservedNavStates.dmInbox,
                                                     onDmPreservedStateChanged = { preservedNavStates.dmInbox = it },
+                                                    onAcceptRequest = { persona ->
+                                                        viewModel.acceptMessageRequest(persona.id)
+                                                        viewModel.openChat(persona)
+                                                        navigateTo(AppDestination.ChatRoom(persona.id))
+                                                    },
+                                                    onDeclineRequest = { contactId ->
+                                                        viewModel.declineMessageRequest(contactId)
+                                                    },
                                                     onOpenPromotedProfile = { promotedPid ->
                                                         viewModel.switchCreatorProfile(promotedPid)
                                                         navigateTo(AppDestination.Main(MainTab.PROFILE))
@@ -1356,7 +1364,7 @@ private fun AuthenticatedFameGramApp(
                                                             posts = posts,
                                                             likedDirectoryPosts = likedDirPosts,
                                                             savedDirectoryPosts = savedDirPosts,
-                                                            onCreateReel = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2)) },
+                                                            onCreateReel = { navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 1)) },
                                                             onLikeOwnReel = { viewModel.toggleLikeOwnPost(it) },
                                                             onSaveOwnReel = { viewModel.toggleSaveOwnPost(it) },
                                                             onShareOwnReel = { viewModel.shareOwnPost(it) },
@@ -1454,6 +1462,17 @@ private fun AuthenticatedFameGramApp(
                                             onAcceptCollab = { viewModel.acceptCollaboration(it) },
                                             onAcceptSponsorship = { viewModel.acceptSponsorship(it) },
                                             onNegotiateSponsorship = { viewModel.negotiateSponsorshipDeal(it) },
+                                            onAcceptRequest = { persona ->
+                                                viewModel.acceptMessageRequest(persona.id)
+                                                viewModel.openChat(persona)
+                                                navigateTo(AppDestination.ChatRoom(persona.id))
+                                            },
+                                            onDeclineRequest = { contactId ->
+                                                viewModel.declineMessageRequest(contactId)
+                                            },
+                                            onBlockContact = { contactId, handle ->
+                                                viewModel.toggleBlockAccount(contactId, handle)
+                                            },
                                             preservedState = preservedNavStates.dmInbox,
                                             onPreservedStateChanged = { preservedNavStates.dmInbox = it }
                                         )
@@ -1511,6 +1530,17 @@ private fun AuthenticatedFameGramApp(
                                                     },
                                                     onSubmitModerationAppeal = { blockedThread, explanation ->
                                                         viewModel.submitModerationAppeal(blockedThread, explanation)
+                                                    },
+                                                    onAcceptRequest = {
+                                                        viewModel.acceptMessageRequest(persona.id)
+                                                    },
+                                                    onDeclineRequest = {
+                                                        viewModel.declineMessageRequest(persona.id)
+                                                        navigateBack()
+                                                    },
+                                                    onBlockContact = {
+                                                        viewModel.toggleBlockAccount(persona.id, persona.handle)
+                                                        navigateBack()
                                                     }
                                                 )
                                             }
@@ -1891,8 +1921,8 @@ private fun AuthenticatedFameGramApp(
                                             activeProfile = profile,
                                             profiles = creatorProfiles,
                                             onBack = { navigateBack() },
-                                            onCreateProfile = { name, handle, bio, category ->
-                                                viewModel.createCreatorProfile(name, handle, bio, category)
+                                            onCreateProfile = { name, handle, bio, category, switchImmediately ->
+                                                viewModel.createCreatorProfile(name, handle, bio, category, switchImmediately)
                                             },
                                             onSwitchProfile = { profileId ->
                                                 viewModel.switchCreatorProfile(profileId)
@@ -1908,6 +1938,10 @@ private fun AuthenticatedFameGramApp(
                                             onClearDeletionError = { viewModel.clearIdentityDeletionError() },
                                             onCreateCelebrityProfile = { persona ->
                                                 viewModel.createCelebrityProfile(persona)
+                                            },
+                                            globalConfig = globalAdminConfig,
+                                            onPromoteProfile = { slot, plan, customCost, onDone ->
+                                                viewModel.launchProfilePromotion(slot, plan, customCost, onDone)
                                             }
                                         )
 
@@ -1958,6 +1992,10 @@ private fun AuthenticatedFameGramApp(
                                             },
                                             onLaunchCommunityAd = { comm, plan ->
                                                 viewModel.launchCommunityAdCampaign(comm, plan)
+                                            },
+                                            globalConfig = globalAdminConfig,
+                                            onPromoteProfile = { slot, plan, customCost, onDone ->
+                                                viewModel.launchProfilePromotion(slot, plan, customCost, onDone)
                                             }
                                         )
 
@@ -2312,19 +2350,18 @@ private fun AuthenticatedFameGramApp(
                         )
                     }
 
-                    // Modern 7-mode Creation Studio Menu Bottom Sheet
+                    // Modern 6-mode Creation Studio Menu Bottom Sheet
                     if (showCreateMenu) {
                         ModernCreateMenuSheet(
                             onDismiss = { showCreateMenu = false },
                             onSelectOption = { option ->
                                 when (option) {
                                     CreateMenuOption.UPLOAD_IMAGE -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
-                                    CreateMenuOption.RECORD_VIDEO -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 1))
-                                    CreateMenuOption.CREATE_REEL -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2))
-                                    CreateMenuOption.CREATE_STORY -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 3))
+                                    CreateMenuOption.RECORD_VIDEO -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
+                                    CreateMenuOption.CREATE_REEL -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 1))
+                                    CreateMenuOption.CREATE_STORY -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2))
                                     CreateMenuOption.GO_LIVE -> navigateTo(AppDestination.GoLive)
                                     CreateMenuOption.CREATE_COMMUNITY -> navigateTo(AppDestination.Communities)
-                                    CreateMenuOption.SCHEDULE_POST -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 4))
                                 }
                             }
                         )

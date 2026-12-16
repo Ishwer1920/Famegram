@@ -325,6 +325,9 @@ service cloud.firestore {
              isOptionalIntRange(data, 'targetFollowers', 0, 2000000000) &&
              isOptionalIntRange(data, 'publishedEpochMs', 0, 9999999999999) &&
              isOptionalIntRange(data, 'lastSimulatedEpochMs', 0, 9999999999999) &&
+             isOptionalString(data, 'promotedProfileId', 64) &&
+             isOptionalString(data, 'promotedProfileHandle', 40) &&
+             isOptionalString(data, 'promotedProfileDisplayName', 60) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -360,6 +363,9 @@ service cloud.firestore {
              isOptionalIntRange(data, 'targetFollowers', 0, 2000000000) &&
              isOptionalIntRange(data, 'publishedEpochMs', 0, 9999999999999) &&
              isOptionalIntRange(data, 'lastSimulatedEpochMs', 0, 9999999999999) &&
+             isOptionalString(data, 'promotedProfileId', 64) &&
+             isOptionalString(data, 'promotedProfileHandle', 40) &&
+             isOptionalString(data, 'promotedProfileDisplayName', 60) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -526,8 +532,12 @@ service cloud.firestore {
                          'quotaLikeTimestamps', 'quotaCommentTimestamps', 'savedDirectoryPostIds',
                          'blockedAccountIds', 'restrictedAccountIds', 'reportedContentIds',
                          'notInterestedIds', 'recentSearches', 'joinedCommunityIds', 'closeFriendsIds',
-                         'bioCommunityId', 'bioCommunityName', 'createdAt', 'updatedAt'
+                         'bioCommunityId', 'bioCommunityName',
+                         'isCelebrityProfile', 'celebrityPersonaId', 'celebrityTrialStartedAtEpochMs',
+                         'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().get('isCelebrityProfile', false) == false &&
+                       incoming().get('celebrityTrialStartedAtEpochMs', 0) == 0 &&
                        (!('emailLower' in incoming()) || incoming().emailLower == normalizedAuthEmail()) &&
                        isFreeDefaultEntitlements(incoming()) &&
                        incoming().get('purchasedCoins', 0) == 0 &&
@@ -568,15 +578,35 @@ service cloud.firestore {
                      'CLEANING_DATA', 'CLEANING_MEDIA', 'AUTHENTICATION_REMOVAL',
                      'COMPLETED', 'FAILED_REQUIRES_RETRY'
                    ]) &&
-                   // Blue Tick Verification is application/admin-only — ordinary clients may never self-verify
-                   data.get('verifiedBadge', false) == prev.get('verifiedBadge', false) &&
+                   // Blue Tick Verification is application/admin-only, EXCEPT when switching between the user's own stored profile slots
+                   (
+                     data.get('verifiedBadge', false) == prev.get('verifiedBadge', false) ||
+                     (
+                       data.get('activeProfileId', 'primary') != prev.get('activeProfileId', 'primary') &&
+                       exists(/databases/$(database)/documents/users/$(userId)/profiles/$(data.activeProfileId)) &&
+                       get(/databases/$(database)/documents/users/$(userId)/profiles/$(data.activeProfileId)).data.get('verifiedBadge', false) == data.get('verifiedBadge', false) &&
+                       (
+                         data.get('verifiedBadge', false) == false ||
+                         (data.get('isCelebrityProfile', false) == true && effTier in ['BASIC', 'PRO', 'MAX']) ||
+                         get(/databases/$(database)/documents/users/$(userId)/profiles/$(data.activeProfileId)).data.get('verifiedBadge', false) == true
+                       )
+                     )
+                   ) &&
+                   // Celebrity Star Mode validation & one-time Basic 48h trial immutability
+                   data.get('isCelebrityProfile', false) is bool &&
+                   data.get('celebrityPersonaId', '') is string && data.get('celebrityPersonaId', '').size() <= 80 &&
+                   data.get('celebrityTrialStartedAtEpochMs', 0) is int && data.get('celebrityTrialStartedAtEpochMs', 0) >= 0 &&
+                   (prev.get('celebrityTrialStartedAtEpochMs', 0) == 0 ||
+                    data.get('celebrityTrialStartedAtEpochMs', 0) == prev.get('celebrityTrialStartedAtEpochMs', 0)) &&
+                   (data.get('isCelebrityProfile', false) == false || effTier in ['BASIC', 'PRO', 'MAX']) &&
                    // Developer world speed controls are strictly admin-only
                    (data.get('worldSpeedMultiplier', 1.0) == prev.get('worldSpeedMultiplier', 1.0) || isAuthorizedAdmin()) &&
                    changed.hasOnly([
                      'username', 'displayName', 'bio', 'website', 'category', 'emailLower',
                      'bioCommunityId', 'bioCommunityName', 'accountDeletionStatus',
                      'avatarPreset', 'coverBannerPreset', 'coverOffsetY', 'profileTheme', 'profileLayout', 'darkMode',
-                     'privateAccount', 'creatorBadgeTier', 'highlights', 'activeProfileId',
+                     'privateAccount', 'verifiedBadge', 'creatorBadgeTier', 'highlights', 'activeProfileId',
+                     'isCelebrityProfile', 'celebrityPersonaId', 'celebrityTrialStartedAtEpochMs',
                      'onboardingCompleted', 'onboardingStep', 'dateOfBirth', 'genderOptional', 'countryRegion',
                      'interests', 'contentPreferences',
                      'discoveryCreatorPreference', 'discoveryPriorityTags',
@@ -1088,6 +1118,22 @@ service cloud.firestore {
                                  incoming().get('followerCount', 0) is int && incoming().get('followerCount', 0) >= 0 &&
                                  incoming().get('coins', 0) is int && incoming().get('coins', 0) >= 0 &&
                                  incoming().get('reputation', 0) is int && incoming().get('reputation', 0) >= 0 &&
+                                 incoming().get('isCelebrityProfile', false) is bool &&
+                                 incoming().get('celebrityPersonaId', '') is string &&
+                                 incoming().get('celebrityTrialStartedAtEpochMs', 0) is int &&
+                                 incoming().get('celebrityTrialStartedAtEpochMs', 0) >= 0 &&
+                                 (
+                                   incoming().get('verifiedBadge', false) == false ||
+                                   (existing() != null && existing().get('verifiedBadge', false) == true) ||
+                                   (incoming().get('isCelebrityProfile', false) == true &&
+                                    exists(/databases/$(database)/documents/users/$(userId)) &&
+                                    effectiveSubscriptionTier(get(/databases/$(database)/documents/users/$(userId)).data) in ['BASIC', 'PRO', 'MAX'])
+                                 ) &&
+                                 (
+                                   existing() == null ||
+                                   existing().get('celebrityTrialStartedAtEpochMs', 0) == 0 ||
+                                   incoming().get('celebrityTrialStartedAtEpochMs', 0) == existing().get('celebrityTrialStartedAtEpochMs', 0)
+                                 ) &&
                                  isValidTimestamp(incoming().updatedAt);
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
@@ -1388,7 +1434,10 @@ service cloud.firestore {
                                !('email' in incoming()) &&
                                (!('verifiedBadge' in incoming()) ||
                                  incoming().verifiedBadge == false ||
-                                 (existing() != null && existing().verifiedBadge == true)) &&
+                                 (existing() != null && existing().verifiedBadge == true) ||
+                                 (incoming().get('isCelebrityProfile', false) == true &&
+                                  exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                                  effectiveSubscriptionTier(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) in ['BASIC', 'PRO', 'MAX'])) &&
                                (
                                  incoming().get('equippedProfileFrameId', '') == '' ||
                                  (

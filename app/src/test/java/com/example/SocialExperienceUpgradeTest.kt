@@ -1,22 +1,29 @@
 package com.example
 
 import com.example.engine.AiCreatorPublishingEngine
+import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
+import com.example.engine.CelebrityStarModeEngine
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CreatorRecommendationEngine
 import com.example.engine.FeedSectionPage
 import com.example.engine.MediaValidationEngine
+import com.example.engine.ProfileIsolationEngine
 import com.example.engine.StoryDeckNavigator
 import com.example.engine.StoryDeckPosition
 import com.example.engine.StorySequenceEngine
+import com.example.engine.SubscriptionTier
 import com.example.model.AiCharacter
 import com.example.model.Community
+import com.example.model.CreatorPost
+import com.example.model.CreatorProfileSlot
 import com.example.model.CreatorStory
 import com.example.model.PlayerProfile
 import com.example.ui.components.SEARCH_LONG_PRESS_DURATION_MS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,31 +39,26 @@ import org.junit.Test
  */
 class SocialExperienceUpgradeTest {
 
-    // ── 1. Feed Navigation (4-page HorizontalPager) ──────────────────────────
+    // ── 1. Feed Navigation (3-page HorizontalPager + Messages/Communities Hub) ─
 
     @Test
     fun feedSectionOrderStartsAtForYouAndClampsSwipes() {
         assertEquals(FeedSectionPage.FOR_YOU, FeedSectionPage.INITIAL_PAGE)
-        assertEquals(4, FeedSectionPage.PAGE_COUNT)
+        assertEquals(3, FeedSectionPage.PAGE_COUNT)
         assertEquals(0, FeedSectionPage.FOR_YOU.index)
         assertEquals(1, FeedSectionPage.FOLLOWING.index)
-        assertEquals(2, FeedSectionPage.COMMUNITIES.index)
-        assertEquals(3, FeedSectionPage.MESSAGES.index)
+        assertEquals(2, FeedSectionPage.MESSAGES_HUB.index)
 
-        // Forward swipe progression: For You -> Following -> Communities -> Messages (clamped)
+        // Forward swipe progression: For You -> Following -> Messages Hub (clamped)
         var page = FeedSectionPage.INITIAL_PAGE.index
         page = FeedSectionPage.swipeLeftNext(page)
         assertEquals(FeedSectionPage.FOLLOWING.index, page)
         page = FeedSectionPage.swipeLeftNext(page)
-        assertEquals(FeedSectionPage.COMMUNITIES.index, page)
+        assertEquals(FeedSectionPage.MESSAGES_HUB.index, page)
         page = FeedSectionPage.swipeLeftNext(page)
-        assertEquals(FeedSectionPage.MESSAGES.index, page)
-        page = FeedSectionPage.swipeLeftNext(page)
-        assertEquals(FeedSectionPage.MESSAGES.index, page)
+        assertEquals(FeedSectionPage.MESSAGES_HUB.index, page)
 
-        // Reverse swipe progression: Messages -> Communities -> Following -> For You (clamped)
-        page = FeedSectionPage.swipeRightPrevious(page)
-        assertEquals(FeedSectionPage.COMMUNITIES.index, page)
+        // Reverse swipe progression: Messages Hub -> Following -> For You (clamped)
         page = FeedSectionPage.swipeRightPrevious(page)
         assertEquals(FeedSectionPage.FOLLOWING.index, page)
         page = FeedSectionPage.swipeRightPrevious(page)
@@ -421,5 +423,148 @@ class SocialExperienceUpgradeTest {
         )
         assertTrue(rankedFollowing.isNotEmpty())
         assertTrue(rankedFollowing.all { it.persona.id in profile.followingIds })
+    }
+
+    // ── 8. Scheduled AI Reels, Celebrity Expansion, Star Mode & Cross-Promo ─
+
+    @Test
+    fun aiCreatorScheduledReelsHavePlayableUrlsAndDurableThumbnails() {
+        val profile = PlayerProfile(userId = "uid_reel_test", category = "Cinema")
+        val reels = AiCreatorPublishingEngine.generateScheduledAiReels(
+            personas = CelebrityCatalog.DIRECTORY,
+            aiCharacters = emptyList(),
+            profile = profile,
+            refreshSeed = 2,
+            maxReels = 10
+        )
+        assertEquals(10, reels.size)
+        reels.forEach { reel ->
+            assertEquals(AiCreatorPublishingEngine.AiPostFormat.REEL, reel.format)
+            assertTrue(reel.videoUrl.startsWith("https://"))
+            assertTrue(MediaValidationEngine.isDurableMediaReference(reel.mediaKey))
+        }
+    }
+
+    @Test
+    fun celebrityCatalogIncludesLadyGagaAndMarvelDcStars() {
+        val gaga = CelebrityCatalog.findById("celeb_ladygaga")
+        assertNotNull(gaga)
+        assertTrue(gaga!!.simulatedFollowers > 50_000_000L)
+
+        val marvelDcStars = CelebrityCatalog.DIRECTORY.filter {
+            CelebrityCatalog.matchesCategory(it, "Marvel & DC")
+        }
+        val expectedIds = setOf(
+            "celeb_rdj",
+            "celeb_scarlett",
+            "celeb_hemsworth",
+            "celeb_tomholland",
+            "celeb_benedict",
+            "celeb_henrycavill",
+            "celeb_galgadot",
+            "celeb_margot",
+            "celeb_jasonmomoa"
+        )
+        assertTrue(expectedIds.all { id -> marvelDcStars.any { it.id == id } })
+        assertTrue(AvatarCatalog.avatarKeyForPersona(gaga).startsWith("avatar_char_"))
+    }
+
+    @Test
+    fun celebrityStarModeEnforcesTierLimitsAndSingleBasicTrial() {
+        val now = 1_800_000_000_000L
+        val futureExpiry = now + 10L * 24L * 60L * 60L * 1000L
+
+        val freeProfile = PlayerProfile(userId = "u1", subscriptionTier = "FREE")
+        val freeEval = CelebrityStarModeEngine.evaluate(freeProfile, emptyList(), now)
+        assertFalse(freeEval.allowed)
+        assertEquals(0, freeEval.maxCelebritySlots)
+
+        // Basic user with no prior trial can start 1x 48h trial
+        val basicFresh = PlayerProfile(
+            userId = "u2",
+            subscriptionTier = "BASIC",
+            isPremium = true,
+            premiumSubscriptionStatus = "ACTIVE",
+            premiumExpiresAtEpochMs = futureExpiry
+        )
+        val basicEval = CelebrityStarModeEngine.evaluate(basicFresh, emptyList(), now)
+        assertTrue(basicEval.allowed)
+        assertTrue(basicEval.isBasicTrialEligible)
+
+        // Active Basic trial slot is usable within 48h, but cannot create a 2nd slot
+        val gaga = CelebrityCatalog.findById("celeb_ladygaga")!!
+        val celebSlot = ProfileIsolationEngine.createCelebrityProfileSlot(
+            profileId = "celeb_ladygaga_1",
+            ownerUid = "u2",
+            persona = gaga,
+            trialStartedAtEpochMs = now - 3_600_000L,
+            nowMs = now
+        )
+        assertTrue(celebSlot.isCelebrityProfile)
+        assertEquals("celeb_ladygaga", celebSlot.celebrityPersonaId)
+        assertTrue(CelebrityStarModeEngine.isCelebritySlotUsable(basicFresh, celebSlot, now))
+        val basicActiveEval = CelebrityStarModeEngine.evaluate(basicFresh, listOf(celebSlot), now)
+        assertFalse(basicActiveEval.allowed)
+        assertTrue(basicActiveEval.isBasicTrialActive)
+
+        // After 48h, Basic trial expires permanently and cannot be restarted even if slot removed
+        val after48h = now + CelebrityStarModeEngine.BASIC_TRIAL_DURATION_MS + 1_000L
+        assertFalse(CelebrityStarModeEngine.isCelebritySlotUsable(basicFresh, celebSlot, after48h))
+        val basicUsedProfile = basicFresh.copy(celebrityTrialStartedAtEpochMs = celebSlot.celebrityTrialStartedAtEpochMs)
+        val basicExpiredEval = CelebrityStarModeEngine.evaluate(basicUsedProfile, emptyList(), after48h)
+        assertFalse(basicExpiredEval.allowed)
+        assertTrue(basicExpiredEval.isBasicTrialExpired)
+
+        // Pro allows 1 slot; Max allows up to 3 slots
+        val proProfile = basicFresh.copy(subscriptionTier = "PRO")
+        assertEquals(1, CelebrityStarModeEngine.evaluate(proProfile, emptyList(), now).maxCelebritySlots)
+        assertFalse(CelebrityStarModeEngine.evaluate(proProfile, listOf(celebSlot), now).allowed)
+
+        val maxProfile = basicFresh.copy(subscriptionTier = "MAX")
+        val maxEvalOneSlot = CelebrityStarModeEngine.evaluate(maxProfile, listOf(celebSlot), now)
+        assertEquals(SubscriptionTier.MAX, maxEvalOneSlot.tier)
+        assertEquals(3, maxEvalOneSlot.maxCelebritySlots)
+        assertTrue(maxEvalOneSlot.allowed)
+
+        val snap = ProfileIsolationEngine.snapshotToSlot(
+            profile = freeProfile.copy(
+                isCelebrityProfile = true,
+                celebrityPersonaId = "celeb_rdj",
+                celebrityTrialStartedAtEpochMs = now
+            ),
+            ownerUid = "u1",
+            slotId = "celeb_rdj_1",
+            isPrimary = false
+        )
+        assertTrue(snap.isCelebrityProfile)
+        assertEquals("celeb_rdj", snap.celebrityPersonaId)
+        assertEquals(now, snap.celebrityTrialStartedAtEpochMs)
+    }
+
+    @Test
+    fun crossProfilePromotionFieldsArePreservedOnPostsAndStories() {
+        val post = CreatorPost(
+            id = "p_promo",
+            profileId = "primary",
+            promotedProfileId = "slot_music",
+            promotedProfileHandle = "nova.beats",
+            promotedProfileDisplayName = "Nova Beats",
+            collaboratorHandle = "nova.beats",
+            collaboratorDisplayName = "Nova Beats"
+        )
+        assertEquals("slot_music", post.promotedProfileId)
+        assertEquals("nova.beats", post.promotedProfileHandle)
+        assertEquals("Nova Beats", post.promotedProfileDisplayName)
+        assertEquals("nova.beats", post.collaboratorHandle)
+
+        val story = CreatorStory(
+            id = "s_promo",
+            profileId = "primary",
+            promotedProfileId = "slot_music",
+            promotedProfileHandle = "nova.beats",
+            promotedProfileDisplayName = "Nova Beats"
+        )
+        assertEquals("slot_music", story.promotedProfileId)
+        assertEquals("nova.beats", story.promotedProfileHandle)
     }
 }

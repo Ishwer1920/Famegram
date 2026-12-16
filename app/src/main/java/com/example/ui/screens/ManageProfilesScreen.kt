@@ -69,10 +69,22 @@ import com.example.ui.theme.BrandCopper
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandEmerald
 import com.example.ui.theme.BrandGold
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.example.engine.AvatarCatalog
+import com.example.engine.CelebrityCatalog
+import com.example.engine.CelebrityStarModeEngine
 import com.example.engine.IdentityDeletionCoordinator
+import com.example.model.ContactRole
+import com.example.model.DirectoryPersona
 import com.example.ui.frames.AnimatedProfileAvatar
 import com.example.ui.frames.FrameRenderMode
 import com.example.ui.theme.BrandStarGold
@@ -92,7 +104,8 @@ fun ManageProfilesScreen(
     deletionState: IdentityDeletionCoordinator.IdentityDeletionUiState = IdentityDeletionCoordinator.IdentityDeletionUiState(),
     onHideIdentityLocally: (String) -> Unit = {},
     onRestoreHiddenIdentity: (String) -> Unit = {},
-    onClearDeletionError: () -> Unit = {}
+    onClearDeletionError: () -> Unit = {},
+    onCreateCelebrityProfile: (DirectoryPersona) -> Unit = {}
 ) {
     val activeTier = remember(activeProfile) { QuotaAndLoyaltyEngine.resolveActiveTier(activeProfile) }
     val maxProfiles = remember(activeTier) { QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier) }
@@ -108,7 +121,12 @@ fun ManageProfilesScreen(
                     category = activeProfile.category,
                     followerCount = activeProfile.followerCount,
                     coins = activeProfile.coins,
-                    isPrimary = true
+                    isPrimary = true,
+                    verifiedBadge = activeProfile.verifiedBadge,
+                    creatorBadgeTier = activeProfile.creatorBadgeTier,
+                    isCelebrityProfile = activeProfile.isCelebrityProfile,
+                    celebrityPersonaId = activeProfile.celebrityPersonaId,
+                    celebrityTrialStartedAtEpochMs = activeProfile.celebrityTrialStartedAtEpochMs
                 )
             )
         } else {
@@ -117,8 +135,12 @@ fun ManageProfilesScreen(
     }
     val canCreateMore = QuotaAndLoyaltyEngine.canCreateAdditionalProfile(effectiveList.size, activeTier)
     val overLimitDueToDowngrade = effectiveList.size > maxProfiles
+    val starEligibility = remember(activeProfile, effectiveList) {
+        CelebrityStarModeEngine.evaluate(activeProfile, effectiveList)
+    }
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showCelebrityPickerDialog by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<CreatorProfileSlot?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -226,6 +248,107 @@ fun ManageProfilesScreen(
                 }
             }
 
+            item(key = "celebrity_star_mode_card") {
+                val starReady = starEligibility.allowed && canCreateMore
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = BrandGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, if (starReady) BrandGold else BrandAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = BrandGold, modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = "Celebrity Star Mode",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (starReady) BrandGold else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = when (starEligibility.tier) {
+                                        SubscriptionTier.FREE -> "LOCKED"
+                                        SubscriptionTier.BASIC -> if (starEligibility.isBasicTrialActive) "48H TRIAL" else if (starEligibility.isBasicTrialExpired) "TRIAL USED" else "48H TRIAL"
+                                        SubscriptionTier.PRO -> "${starEligibility.activeCelebritySlots}/1 STAR"
+                                        SubscriptionTier.MAX -> "${starEligibility.activeCelebritySlots}/3 STARS"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (starReady) Color(0xFF1A1002) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = starEligibility.statusSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Play as Cristiano, Messi, Lady Gaga, Marvel & DC icons with full fanbases. Basic = 1x 48h trial • Pro = 1 Star • Max = 3 Stars.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (starReady) {
+                            Button(
+                                onClick = { showCelebrityPickerDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandGold),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("play_as_celebrity_star_btn")
+                            ) {
+                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFF1A1002))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (starEligibility.tier == SubscriptionTier.BASIC) "Start 48h Celebrity Star Trial" else "Play as Celebrity Star",
+                                    color = Color(0xFF1A1002),
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        } else if (starEligibility.allowed && !canCreateMore) {
+                            OutlinedButton(
+                                onClick = onOpenUpgrade,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Profile Slot Limit Reached ($maxProfiles) • Upgrade or Free a Slot", fontWeight = FontWeight.Bold)
+                            }
+                        } else if (starEligibility.tier == SubscriptionTier.FREE || starEligibility.isBasicTrialExpired || starEligibility.tier == SubscriptionTier.PRO) {
+                            OutlinedButton(
+                                onClick = onOpenUpgrade,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("celebrity_star_upgrade_btn")
+                            ) {
+                                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = BrandGold)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (starEligibility.tier == SubscriptionTier.PRO) "Upgrade to Max for 3 Celebrity Stars" else "Unlock Celebrity Star Mode",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (deletionState.status == IdentityDeletionCoordinator.IdentityActionStatus.SWITCHING_BEFORE_DELETE ||
                 deletionState.status == IdentityDeletionCoordinator.IdentityActionStatus.DELETING_CLOUD_DATA
             ) {
@@ -282,10 +405,15 @@ fun ManageProfilesScreen(
             items(effectiveList, key = { it.id }) { slot ->
                 val isActive = slot.id == activeProfile.activeProfileId.ifBlank { "primary" }
                 val isHiddenLocally = slot.id in locallyHiddenIds && !isActive
+                val isSlotUsable = CelebrityStarModeEngine.isCelebritySlotUsable(activeProfile, slot)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = if (isActive) BorderStroke(1.5.dp, BrandEmerald) else null,
+                    border = when {
+                        isActive -> BorderStroke(1.5.dp, BrandEmerald)
+                        slot.isCelebrityProfile -> BorderStroke(1.dp, BrandGold.copy(alpha = 0.55f))
+                        else -> null
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -303,9 +431,26 @@ fun ManageProfilesScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(slot.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = slot.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     if (isActive) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = BrandEmerald, modifier = Modifier.size(16.dp))
+                                    }
+                                    if (slot.isCelebrityProfile) {
+                                        Surface(shape = RoundedCornerShape(50), color = BrandGold.copy(alpha = 0.22f)) {
+                                            Text(
+                                                text = "STAR",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandGold,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                     if (isHiddenLocally) {
                                         Surface(shape = RoundedCornerShape(50), color = BrandAmber.copy(alpha = 0.16f)) {
@@ -321,10 +466,18 @@ fun ManageProfilesScreen(
                                 Text(
                                     text = "@${slot.username} • ${slot.category}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${formatCompactCount(slot.followerCount)} followers • ${formatCompactCount(slot.coins)} coins",
+                                    text = buildString {
+                                        append("${formatCompactCount(slot.followerCount)} followers • ${formatCompactCount(slot.coins)} coins")
+                                        if (slot.isCelebrityProfile && activeTier == SubscriptionTier.BASIC && slot.celebrityTrialStartedAtEpochMs > 0L) {
+                                            append(" • ")
+                                            append(CelebrityStarModeEngine.remainingTrialLabel(slot.celebrityTrialStartedAtEpochMs))
+                                        }
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = BrandAmber
                                 )
@@ -343,6 +496,16 @@ fun ManageProfilesScreen(
                                     Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                                         Text("Active Identity", color = BrandEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                                     }
+                                }
+                            } else if (!isSlotUsable) {
+                                OutlinedButton(
+                                    onClick = onOpenUpgrade,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).testTag("locked_celeb_profile_${slot.id}")
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = BrandGold, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Upgrade to Unlock", color = BrandGold, fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 Button(
@@ -509,6 +672,136 @@ fun ManageProfilesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { deleteCandidate = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showCelebrityPickerDialog) {
+        var searchQuery by remember { mutableStateOf("") }
+        var selectedFilter by remember { mutableStateOf("All") }
+        val existingCelebIds = remember(effectiveList) {
+            effectiveList.mapNotNull { it.celebrityPersonaId.takeIf(String::isNotBlank) }.toSet()
+        }
+        val celebrityPool = remember(searchQuery, selectedFilter) {
+            val allCelebs = CelebrityCatalog.DIRECTORY.filter { it.role == ContactRole.CELEBRITY }
+            val filteredCat = when (selectedFilter) {
+                "Marvel & DC" -> allCelebs.filter { CelebrityCatalog.matchesCategory(it, "Marvel & DC") }
+                "Music" -> allCelebs.filter { it.niche.contains("Music", ignoreCase = true) }
+                "Sports" -> allCelebs.filter { it.niche.contains("Sport", ignoreCase = true) || it.niche.contains("Fitness", ignoreCase = true) }
+                else -> allCelebs
+            }
+            val q = searchQuery.trim().lowercase().removePrefix("@")
+            if (q.isEmpty()) filteredCat
+            else filteredCat.filter {
+                it.name.lowercase().contains(q) || it.handle.lowercase().contains(q) || it.niche.lowercase().contains(q)
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showCelebrityPickerDialog = false },
+            title = {
+                Text(
+                    text = if (starEligibility.tier == SubscriptionTier.BASIC) {
+                        "Pick Celebrity (48h Trial)"
+                    } else {
+                        "Choose Celebrity Star"
+                    },
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it.take(40) },
+                        placeholder = { Text("Search Ronaldo, Gaga, Iron Man...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("celebrity_picker_search")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("All", "Marvel & DC", "Music", "Sports").forEach { cat ->
+                            FilterChip(
+                                selected = selectedFilter == cat,
+                                onClick = { selectedFilter = cat },
+                                label = { Text(cat, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(290.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(celebrityPool, key = { it.id }) { persona ->
+                            val alreadyCreated = persona.id in existingCelebIds
+                            Surface(
+                                onClick = {
+                                    if (!alreadyCreated) {
+                                        showCelebrityPickerDialog = false
+                                        onCreateCelebrityProfile(persona)
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (alreadyCreated) BrandEmerald.copy(alpha = 0.5f) else BrandGold.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("celebrity_star_pick_${persona.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CreatorAvatar(
+                                        initials = persona.initials,
+                                        mediaKey = AvatarCatalog.avatarKeyForPersona(persona),
+                                        colorHex = persona.avatarColorHex,
+                                        size = 44.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = persona.name,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(Icons.Default.Verified, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(14.dp))
+                                        }
+                                        Text(
+                                            text = "@${persona.handle} • ${formatCompactCount(persona.simulatedFollowers)} followers",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandAmber
+                                        )
+                                        Text(
+                                            text = persona.niche,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (alreadyCreated) {
+                                        Text("Active", style = MaterialTheme.typography.labelSmall, color = BrandEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCelebrityPickerDialog = false }) { Text("Close") }
             }
         )
     }

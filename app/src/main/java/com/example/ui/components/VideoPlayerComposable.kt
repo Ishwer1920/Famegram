@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -76,6 +77,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.R
+import com.example.engine.ReelsCatalog
 import com.example.ui.theme.BrandAmber
 import com.example.ui.theme.BrandCoral
 import com.example.ui.theme.BrandStarGold
@@ -138,15 +141,19 @@ fun ExoReelPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var isBuffering by remember(videoUrl) { mutableStateOf(true) }
-    var hasRenderedFirstFrame by remember(videoUrl) { mutableStateOf(false) }
-    var errorMessage by remember(videoUrl) { mutableStateOf<String?>(null) }
+    var effectiveVideoUrl by remember(videoUrl) {
+        mutableStateOf(videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(thumbnailMediaKey) })
+    }
+    var usedFallbackUrl by remember(videoUrl) { mutableStateOf(false) }
+    var isBuffering by remember(effectiveVideoUrl) { mutableStateOf(true) }
+    var hasRenderedFirstFrame by remember(effectiveVideoUrl) { mutableStateOf(false) }
+    var errorMessage by remember(effectiveVideoUrl) { mutableStateOf<String?>(null) }
     var retryNonce by remember { mutableIntStateOf(0) }
-    var watchedAccumulatedMs by remember(videoUrl) { mutableLongStateOf(0L) }
-    var reportedWatchSample by remember(videoUrl) { mutableStateOf(false) }
-    val playerInitStartMs = remember(videoUrl, retryNonce) { android.os.SystemClock.elapsedRealtime() }
+    var watchedAccumulatedMs by remember(effectiveVideoUrl) { mutableLongStateOf(0L) }
+    var reportedWatchSample by remember(effectiveVideoUrl) { mutableStateOf(false) }
+    val playerInitStartMs = remember(effectiveVideoUrl, retryNonce) { android.os.SystemClock.elapsedRealtime() }
 
-    val exoPlayer = remember(videoUrl, retryNonce) {
+    val exoPlayer = remember(effectiveVideoUrl, retryNonce) {
         val mediaAudioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -157,7 +164,7 @@ fun ExoReelPlayer(
             .apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 this.volume = if (isMuted) 0f else volume.coerceIn(0f, 1f)
-                setMediaItem(MediaItem.fromUri(resolveMediaUri(videoUrl)))
+                setMediaItem(MediaItem.fromUri(resolveMediaUri(effectiveVideoUrl)))
                 prepare()
             }
     }
@@ -194,8 +201,17 @@ fun ExoReelPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                isBuffering = false
-                errorMessage = "Video playback unavailable. Check the file format or connection and retry."
+                val fallbackUrl = ReelsCatalog.defaultVideoForPreset(thumbnailMediaKey)
+                if (!usedFallbackUrl && fallbackUrl.isNotBlank() && fallbackUrl != effectiveVideoUrl) {
+                    usedFallbackUrl = true
+                    effectiveVideoUrl = fallbackUrl
+                    isBuffering = true
+                    hasRenderedFirstFrame = false
+                    retryNonce++
+                } else {
+                    isBuffering = false
+                    errorMessage = "Video playback unavailable. Check your connection and tap retry."
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -281,7 +297,7 @@ fun ExoReelPlayer(
     Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.exo_texture_player_view, null, false) as PlayerView).apply {
                     player = exoPlayer
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM

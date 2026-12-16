@@ -11,24 +11,23 @@ import kotlin.math.ln1p
 import kotlin.math.min
 
 /**
- * Canonical 4-page horizontal feed navigation model for FameGram.
- * Order is strictly: For You (0) -> Following (1) -> Communities (2) -> Messages (3).
+ * Canonical 3-page horizontal feed navigation model for FameGram:
+ * For You (0) -> Following (1) -> Messages & Communities Hub (2).
  */
 enum class FeedSectionPage(val index: Int, val label: String) {
     FOR_YOU(0, "For You"),
     FOLLOWING(1, "Following"),
-    COMMUNITIES(2, "Communities"),
-    MESSAGES(3, "Messages");
+    MESSAGES_HUB(2, "Messages");
 
     companion object {
-        const val PAGE_COUNT = 4
+        const val PAGE_COUNT = 3
         val INITIAL_PAGE = FOR_YOU
 
         fun fromIndex(index: Int): FeedSectionPage =
             entries.firstOrNull { it.index == index.coerceIn(0, PAGE_COUNT - 1) } ?: FOR_YOU
 
         fun swipeLeftNext(currentIndex: Int): Int =
-            (currentIndex + 1).coerceAtMost(MESSAGES.index)
+            (currentIndex + 1).coerceAtMost(MESSAGES_HUB.index)
 
         fun swipeRightPrevious(currentIndex: Int): Int =
             (currentIndex - 1).coerceAtLeast(FOR_YOU.index)
@@ -71,6 +70,7 @@ object MediaValidationEngine {
             clean.startsWith("/") ||
             clean.startsWith("https://") ||
             clean.startsWith("http://") ||
+            clean.startsWith("avatar_") ||
             clean.startsWith("curated_") ||
             clean.startsWith("preset_")
     }
@@ -621,13 +621,7 @@ object AiCreatorPublishingEngine {
         val hashtags: List<String>
     )
 
-    private val VERIFIED_PHOTO_KEYS = listOf(
-        "curated_cinematic_alpine_lake",
-        "curated_arch_minimal_gallery",
-        "curated_street_rain",
-        "curated_interior_linen",
-        "curated_sunset_dunes"
-    )
+    private val VERIFIED_PHOTO_KEYS = AvatarCatalog.SCENE_AVATARS.map { it.key }
 
     /**
      * Generates a scheduled batch of varied, duplicate-checked AI creator posts across
@@ -639,13 +633,23 @@ object AiCreatorPublishingEngine {
         profile: PlayerProfile,
         refreshSeed: Int,
         alreadyPublishedFingerprints: Set<String> = emptySet(),
-        maxPosts: Int = 18
+        maxPosts: Int = 24
     ): List<AiPublishedFeedPost> {
         val blocked = profile.blockedAccountIds.toSet()
         val notInterested = profile.notInterestedIds.toSet()
-        val allCreators = (aiCharacters.filter { it.status == "ACTIVE" }.map { it.toDirectoryPersona() } + personas)
+        val followedIds = profile.followingIds.toSet()
+        val rawCreators = (aiCharacters.filter { it.status == "ACTIVE" }.map { it.toDirectoryPersona() } + personas)
             .distinctBy { it.id }
             .filter { it.id !in blocked && it.id !in notInterested }
+        val followedCreators = rawCreators.filter { it.id in followedIds }
+        val otherCreators = rawCreators.filter { it.id !in followedIds }
+        val rotatedOther = if (otherCreators.isNotEmpty()) {
+            val offset = abs(refreshSeed * 5) % otherCreators.size
+            if (offset == 0) otherCreators else otherCreators.drop(offset) + otherCreators.take(offset)
+        } else {
+            emptyList()
+        }
+        val allCreators = followedCreators + rotatedOther
 
         val usedFingerprints = alreadyPublishedFingerprints.toMutableSet()
         val results = mutableListOf<AiPublishedFeedPost>()
@@ -711,6 +715,74 @@ object AiCreatorPublishingEngine {
             )
         }
 
+        return results
+    }
+
+    /**
+     * Generates dedicated AI bot & creator Reels backed by verified streamable MP4 URLs
+     * so the Reels tab stays lively with active AI creators alongside curated directory reels.
+     */
+    fun generateScheduledAiReels(
+        personas: List<DirectoryPersona>,
+        aiCharacters: List<AiCharacter>,
+        profile: PlayerProfile,
+        refreshSeed: Int,
+        maxReels: Int = 12
+    ): List<AiPublishedFeedPost> {
+        val blocked = profile.blockedAccountIds.toSet()
+        val notInterested = profile.notInterestedIds.toSet()
+        val rawCreators = (aiCharacters.filter { it.status == "ACTIVE" }.map { it.toDirectoryPersona() } + personas)
+            .distinctBy { it.id }
+            .filter { it.id !in blocked && it.id !in notInterested }
+        val reelPool = ReelsCatalog.DISCOVERY_REELS
+        if (rawCreators.isEmpty() || reelPool.isEmpty()) return emptyList()
+
+        val offset = abs(refreshSeed * 3) % rawCreators.size
+        val rotated = rawCreators.drop(offset) + rawCreators.take(offset)
+        val results = mutableListOf<AiPublishedFeedPost>()
+
+        rotated.forEachIndexed { idx, persona ->
+            if (results.size >= maxReels) return@forEachIndexed
+            val seed = abs(persona.id.hashCode() + refreshSeed * 11 + idx * 5)
+            val reelTemplate = templatesForNiche(persona, reelPool, seed)
+                .firstOrNull { it.format == AiPostFormat.REEL }
+                ?: return@forEachIndexed
+            val resolvedVideoUrl = reelTemplate.videoUrl.ifBlank {
+                reelPool[seed % reelPool.size].videoUrl
+            }
+            if (resolvedVideoUrl.isBlank()) return@forEachIndexed
+
+            val baseLikes = when {
+                persona.samplePostLikes > 0L -> (persona.samplePostLikes / 10L).coerceIn(220L, 520_000L)
+                persona.simulatedFollowers > 0L -> (persona.simulatedFollowers / 16L).coerceIn(140L, 280_000L)
+                else -> (240L + (seed % 980)).toLong()
+            }
+            val caption = reelTemplate.captionBuilder(persona)
+            val mediaKey = reelTemplate.mediaKey.takeIf { MediaValidationEngine.isDurableMediaReference(it) }
+                ?: VERIFIED_PHOTO_KEYS[seed % VERIFIED_PHOTO_KEYS.size]
+
+            results.add(
+                AiPublishedFeedPost(
+                    id = "ai_reel_${persona.id}_${seed % 97}",
+                    persona = persona,
+                    format = AiPostFormat.REEL,
+                    mediaKey = mediaKey,
+                    videoUrl = resolvedVideoUrl,
+                    caption = caption,
+                    hashtags = reelTemplate.hashtags,
+                    topicKey = reelTemplate.topicKey,
+                    likesCount = baseLikes,
+                    commentsCount = (baseLikes / 24L).coerceIn(12L, 5_400L),
+                    publishedAgeHours = (seed % 10) + 1,
+                    isAiSimulated = true,
+                    recommendationReason = if (persona.id in profile.followingIds) {
+                        "Reel from @${persona.handle} you follow"
+                    } else {
+                        "AI Creator Reel • ${persona.niche}"
+                    }
+                )
+            )
+        }
         return results
     }
 

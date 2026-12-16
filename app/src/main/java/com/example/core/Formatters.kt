@@ -249,17 +249,30 @@ fun currentDayKey(): String {
 }
 
 fun resolvePresetDrawable(mediaKey: String): Int? {
+    com.example.engine.AvatarCatalog.resolveDrawable(mediaKey)?.let { return it }
     return when (mediaKey) {
-        "curated_cinematic_alpine_lake" -> R.drawable.img_preset_cinematic_landscape
-        "curated_arch_minimal_gallery" -> R.drawable.img_preset_minimal_architecture
-        "curated_street_rain" -> R.drawable.img_preset_urban_dusk
-        "curated_interior_linen" -> R.drawable.img_preset_modern_interior
-        "curated_sunset_dunes" -> R.drawable.img_preset_sunset_atmosphere
-        // Legacy fallback resolution for previously saved posts/profiles
-        "preset_lifestyle" -> R.drawable.img_preset_modern_interior
-        "preset_travel" -> R.drawable.img_preset_sunset_atmosphere
-        "preset_fashion" -> R.drawable.img_preset_urban_dusk
-        "preset_studio" -> R.drawable.img_preset_minimal_architecture
+        // High-res curated media scene keys
+        "curated_cinematic_alpine_lake", "curated_nature_alpine" -> R.drawable.img_avatar_scene_06
+        "curated_arch_minimal_gallery", "curated_arch_brutalist", "curated_arch_glass_pavilion" -> R.drawable.img_avatar_scene_16
+        "curated_street_rain", "curated_street_metro" -> R.drawable.img_avatar_scene_03
+        "curated_interior_linen", "curated_fitness_studio" -> R.drawable.img_avatar_scene_13
+        "curated_sunset_dunes", "curated_travel_desert" -> R.drawable.img_avatar_scene_04
+        "curated_nature_mist" -> R.drawable.img_avatar_scene_02
+        "curated_lifestyle_books" -> R.drawable.img_avatar_scene_15
+        "curated_fashion_linen" -> R.drawable.img_avatar_scene_10
+        "curated_art_gallery", "curated_art_canvas" -> R.drawable.img_avatar_scene_01
+        "curated_tech_synth" -> R.drawable.img_avatar_scene_12
+        "curated_arch_courtyard" -> R.drawable.img_avatar_scene_07
+        // Legacy fallback resolution remapped to fresh high-res assets (old basic images removed)
+        "preset_lifestyle" -> R.drawable.img_avatar_scene_13
+        "preset_travel", "sunset_rooftop" -> R.drawable.img_avatar_scene_10
+        "preset_fashion" -> R.drawable.img_avatar_scene_03
+        "preset_studio" -> R.drawable.img_avatar_char_01
+        "preset_neon" -> R.drawable.img_avatar_scene_09
+        "preset_sunset" -> R.drawable.img_avatar_scene_01
+        "preset_music" -> R.drawable.img_avatar_scene_14
+        "preset_fitness" -> R.drawable.img_avatar_scene_05
+        "preset_gaming" -> R.drawable.img_avatar_scene_09
         else -> null
     }
 }
@@ -271,10 +284,11 @@ data class MediaPreset(
     val drawableRes: Int
 )
 
-val CURATED_MEDIA_PRESETS = listOf(
-    MediaPreset("curated_cinematic_alpine_lake", "Alpine Twilight Lake", "Cinematic Landscapes", R.drawable.img_preset_cinematic_landscape),
-    MediaPreset("curated_arch_minimal_gallery", "Sunlit Concrete Courtyard", "Minimal Architecture", R.drawable.img_preset_minimal_architecture),
-    MediaPreset("curated_street_rain", "After-Rain Boulevard", "Urban Photography", R.drawable.img_preset_urban_dusk),
-    MediaPreset("curated_interior_linen", "Sunlit Linen Sanctuary", "Modern Interiors", R.drawable.img_preset_modern_interior),
-    MediaPreset("curated_sunset_dunes", "Coastal Dune Twilight", "Sunset & Atmosphere", R.drawable.img_preset_sunset_atmosphere)
-)
+val CURATED_MEDIA_PRESETS = com.example.engine.AvatarCatalog.ALL_AVATARS.map { asset ->
+    MediaPreset(
+        key = asset.key,
+        label = asset.label,
+        niche = asset.subTag,
+        drawableRes = asset.drawableRes
+    )
+}

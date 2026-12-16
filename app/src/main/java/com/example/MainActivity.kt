@@ -357,85 +357,93 @@ private fun AppRoot(
     }
 
     key(restartNonce) {
-        if (showBrandIntro) {
-            FameGramTheme(themeMode = selectedThemeMode) {
-                AnimatedBrandIntroScreen(
-                    onFinished = { showBrandIntro = false }
-                )
-            }
-        } else if (currentUser == null && guestSession.active) {
-            FameGramTheme(themeMode = selectedThemeMode) {
-                GuestModeFameGramApp(
-                    guestSession = guestSession,
-                    guestManager = guestManager,
-                    onRequestLinkGoogleAccount = {
-                        // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
-                        guestManager.deactivateKeepingData()
-                        skipAutoSignIn = true
-                    },
-                    onExitGuestToSignIn = {
-                        guestManager.deactivateKeepingData()
-                        skipAutoSignIn = true
-                    }
-                )
-            }
-        } else if (currentUser == null) {
-            FameGramTheme(themeMode = selectedThemeMode) {
-                AuthScreen(
-                    skipAutoSignIn = skipAutoSignIn,
-                    onAuthSuccess = {
-                        skipAutoSignIn = false
-                        currentUser = Firebase.auth.currentUser
-                    },
-                    onContinueAsGuest = {
-                        guestManager.startOrResumeGuestSession()
-                    },
-                    onAdminAuthSuccess = {
-                        skipAutoSignIn = false
-                        openAdminOnLaunch = true
-                        currentUser = Firebase.auth.currentUser
-                    }
-                )
-            }
-        } else {
-            val user = currentUser!!
-            val uid = user.uid
-            val pendingGuestMigration = if (guestSession.guestId.isNotBlank()) guestSession else null
-            // Key composition and ViewModel by uid + restartNonce so surrender / account switch cleanly resets everything
-            key(uid, restartNonce) {
-                ProvideFameGramMotion(settings = motionSettings) {
-                    AuthenticatedFameGramApp(
-                        currentUserId = uid,
-                        userDisplayName = user.displayName ?: "New Creator",
-                        userEmail = user.email ?: "creator@famegram.app",
-                        selectedThemeMode = selectedThemeMode,
-                        onSelectThemeMode = { mode ->
-                            rootScope.launch { themePrefs.setThemeMode(mode) }
-                        },
-                        motionSettings = motionSettings,
-                        onUpdateMotionSettings = { next ->
-                            rootScope.launch { motionPrefs.saveSettings(next) }
-                        },
-                        pendingDeepLinkFlow = pendingDeepLinkFlow,
-                        pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
-                        onDeepLinkConsumed = onDeepLinkConsumed,
-                        pendingGuestSession = pendingGuestMigration,
-                        onClearGuestSession = { guestManager.clearGuestSession() },
-                        initialDedicatedAdminMode = openAdminOnLaunch,
-                        onConsumeDedicatedAdminMode = { openAdminOnLaunch = false },
-                        onSignedOutOrSwitchedAccount = {
-                            openAdminOnLaunch = false
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (currentUser == null && guestSession.active) {
+                FameGramTheme(themeMode = selectedThemeMode) {
+                    GuestModeFameGramApp(
+                        guestSession = guestSession,
+                        guestManager = guestManager,
+                        onRequestLinkGoogleAccount = {
+                            // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
+                            guestManager.deactivateKeepingData()
                             skipAutoSignIn = true
-                            currentUser = null
                         },
-                        onRestartGameAfterSurrender = {
-                            openAdminOnLaunch = false
-                            guestManager.clearGuestSession()
+                        onExitGuestToSignIn = {
+                            guestManager.deactivateKeepingData()
                             skipAutoSignIn = true
-                            currentUser = null
-                            showBrandIntro = true
-                            restartNonce += 1
                         }
+                    )
+                }
+            } else if (currentUser == null) {
+                FameGramTheme(themeMode = selectedThemeMode) {
+                    AuthScreen(
+                        skipAutoSignIn = skipAutoSignIn,
+                        onAuthSuccess = {
+                            skipAutoSignIn = false
+                            currentUser = Firebase.auth.currentUser
+                        },
+                        onContinueAsGuest = {
+                            guestManager.startOrResumeGuestSession()
+                        },
+                        onAdminAuthSuccess = {
+                            skipAutoSignIn = false
+                            openAdminOnLaunch = true
+                            currentUser = Firebase.auth.currentUser
+                        }
+                    )
+                }
+            } else {
+                val user = currentUser!!
+                val uid = user.uid
+                val pendingGuestMigration = if (guestSession.guestId.isNotBlank()) guestSession else null
+                // Key composition and ViewModel by uid + restartNonce so surrender / account switch cleanly resets everything
+                key(uid, restartNonce) {
+                    ProvideFameGramMotion(settings = motionSettings) {
+                        AuthenticatedFameGramApp(
+                            currentUserId = uid,
+                            userDisplayName = user.displayName ?: "New Creator",
+                            userEmail = user.email ?: "creator@famegram.app",
+                            selectedThemeMode = selectedThemeMode,
+                            onSelectThemeMode = { mode ->
+                                rootScope.launch { themePrefs.setThemeMode(mode) }
+                            },
+                            motionSettings = motionSettings,
+                            onUpdateMotionSettings = { next ->
+                                rootScope.launch { motionPrefs.saveSettings(next) }
+                            },
+                            pendingDeepLinkFlow = pendingDeepLinkFlow,
+                            pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
+                            onDeepLinkConsumed = onDeepLinkConsumed,
+                            pendingGuestSession = pendingGuestMigration,
+                            onClearGuestSession = { guestManager.clearGuestSession() },
+                            initialDedicatedAdminMode = openAdminOnLaunch,
+                            onConsumeDedicatedAdminMode = { openAdminOnLaunch = false },
+                            onSignedOutOrSwitchedAccount = {
+                                openAdminOnLaunch = false
+                                skipAutoSignIn = true
+                                currentUser = null
+                            },
+                            onRestartGameAfterSurrender = {
+                                openAdminOnLaunch = false
+                                guestManager.clearGuestSession()
+                                skipAutoSignIn = true
+                                currentUser = null
+                                showBrandIntro = true
+                                restartNonce += 1
+                            }
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showBrandIntro,
+                enter = fadeIn(androidx.compose.animation.core.tween(120)),
+                exit = fadeOut(androidx.compose.animation.core.tween(240))
+            ) {
+                FameGramTheme(themeMode = selectedThemeMode) {
+                    AnimatedBrandIntroScreen(
+                        onFinished = { showBrandIntro = false }
                     )
                 }
             }
@@ -1190,7 +1198,11 @@ private fun AuthenticatedFameGramApp(
                                                     preservedState = preservedNavStates.homeFeed,
                                                     onPreservedStateChanged = { preservedNavStates.homeFeed = it },
                                                     dmPreservedState = preservedNavStates.dmInbox,
-                                                    onDmPreservedStateChanged = { preservedNavStates.dmInbox = it }
+                                                    onDmPreservedStateChanged = { preservedNavStates.dmInbox = it },
+                                                    onOpenPromotedProfile = { promotedPid ->
+                                                        viewModel.switchCreatorProfile(promotedPid)
+                                                        navigateTo(AppDestination.Main(MainTab.PROFILE))
+                                                    }
                                                 )
 
                                                 MainTab.EXPLORE -> ExploreScreen(
@@ -1282,6 +1294,9 @@ private fun AuthenticatedFameGramApp(
                                                             collaboratorDisplayName = payload.collaboratorDisplayName,
                                                             collaboratorAvatarHex = payload.collaboratorAvatarHex,
                                                             keepOriginalAudio = payload.keepOriginalAudio,
+                                                            promotedProfileId = payload.promotedProfileId,
+                                                            promotedProfileHandle = payload.promotedProfileHandle,
+                                                            promotedProfileDisplayName = payload.promotedProfileDisplayName,
                                                             submissionNonce = payload.submissionNonce
                                                         )
                                                     },
@@ -1304,7 +1319,10 @@ private fun AuthenticatedFameGramApp(
                                                             linkUrl = payload.linkUrl,
                                                             audience = payload.audience,
                                                             keepOriginalAudio = payload.keepOriginalAudio,
-                                                            canvasElementsJson = payload.canvasElementsJson
+                                                            canvasElementsJson = payload.canvasElementsJson,
+                                                            promotedProfileId = payload.promotedProfileId,
+                                                            promotedProfileHandle = payload.promotedProfileHandle,
+                                                            promotedProfileDisplayName = payload.promotedProfileDisplayName
                                                         )
                                                     },
                                                     onUpdateCloseFriends = { ids -> viewModel.updateCloseFriends(ids) },
@@ -1317,7 +1335,8 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenAccountSwitcher = { showAccountSwitcher = true },
                                                     onNavigateAfterPublish = {
                                                         navigateTo(AppDestination.Main(MainTab.HOME))
-                                                    }
+                                                    },
+                                                    creatorProfiles = creatorProfiles
                                                 )
 
                                                 MainTab.REELS -> {
@@ -1353,7 +1372,8 @@ private fun AuthenticatedFameGramApp(
                                                             onOpenOwnProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
                                                             onPromoteOwnReel = { promoteTargetPost = it },
                                                             onNotInterested = { viewModel.markContentNotInterested(it) },
-                                                            activePromotedPostIds = promotions.filter { it.status == "ACTIVE" }.map { it.contentId }.toSet()
+                                                            activePromotedPostIds = promotions.filter { it.status == "ACTIVE" }.map { it.contentId }.toSet(),
+                                                            aiCharacters = aiCharacters
                                                         )
                                                     }
                                                 }
@@ -1885,7 +1905,10 @@ private fun AuthenticatedFameGramApp(
                                             deletionState = identityDeletionState,
                                             onHideIdentityLocally = { viewModel.hideIdentityLocally(it) },
                                             onRestoreHiddenIdentity = { viewModel.restoreHiddenIdentity(it) },
-                                            onClearDeletionError = { viewModel.clearIdentityDeletionError() }
+                                            onClearDeletionError = { viewModel.clearIdentityDeletionError() },
+                                            onCreateCelebrityProfile = { persona ->
+                                                viewModel.createCelebrityProfile(persona)
+                                            }
                                         )
 
                                         AppDestination.AdminDashboard -> AdminDashboardDestinationHost(

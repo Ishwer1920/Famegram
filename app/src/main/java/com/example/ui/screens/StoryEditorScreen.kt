@@ -154,7 +154,8 @@ fun StoryEditorScreen(
     onSelectCuratedMedia: (String) -> Unit,
     onUpdateCloseFriends: (List<String>) -> Unit,
     onPublishStoryPayload: (StoryPublishPayload) -> Unit,
-    onNavigateAfterPublish: () -> Unit
+    onNavigateAfterPublish: () -> Unit,
+    creatorProfiles: List<com.example.model.CreatorProfileSlot> = emptyList()
 ) {
     // Story elements — ALL optional & empty by default
     var textItems by remember { mutableStateOf<List<StoryTextOverlayItem>>(emptyList()) }
@@ -186,6 +187,13 @@ fun StoryEditorScreen(
 
     // Audience — Public default, Close Friends check
     var audience by remember { mutableStateOf("PUBLIC") }
+    var promotedSiblingSlot by remember { mutableStateOf<com.example.model.CreatorProfileSlot?>(null) }
+    val activePid = remember(profile.activeProfileId) {
+        com.example.engine.ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+    }
+    val siblingProfiles = remember(creatorProfiles, activePid) {
+        creatorProfiles.filter { it.id != activePid && it.username.isNotBlank() }
+    }
 
     // Sheets & Modals
     var activeSheet by remember { mutableStateOf(StoryToolSheet.NONE) }
@@ -229,7 +237,10 @@ fun StoryEditorScreen(
             linkUrl = "",
             audience = audience,
             keepOriginalAudio = keepOriginalAudio,
-            canvasElementsJson = StoryCanvasCodec.encode(canvasLayout)
+            canvasElementsJson = StoryCanvasCodec.encode(canvasLayout),
+            promotedProfileId = promotedSiblingSlot?.id.orEmpty(),
+            promotedProfileHandle = promotedSiblingSlot?.username.orEmpty(),
+            promotedProfileDisplayName = promotedSiblingSlot?.displayName.orEmpty()
         )
     }
 
@@ -815,6 +826,26 @@ fun StoryEditorScreen(
                         modifier = Modifier.testTag("story_manage_close_friends_cta")
                     ) {
                         Text("Manage", color = BrandEmerald, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (siblingProfiles.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Promote One of Your Profiles (optional)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(siblingProfiles, key = { "story_promo_slot_${it.id}" }) { slot ->
+                        val chosen = promotedSiblingSlot?.id == slot.id
+                        FilterChip(
+                            selected = chosen,
+                            onClick = { promotedSiblingSlot = if (chosen) null else slot },
+                            label = { Text("@${slot.username}", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        )
                     }
                 }
             }

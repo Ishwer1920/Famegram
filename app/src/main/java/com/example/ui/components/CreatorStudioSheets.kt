@@ -525,10 +525,11 @@ fun AccountSearchPickerSheet(
     selectedHandles: Set<String>,
     singleSelect: Boolean,
     onSelectAccount: (DemoCommunityAccount) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    extraAccounts: List<DemoCommunityAccount> = emptyList()
 ) {
     var query by remember { mutableStateOf("") }
-    val results = remember(followers, query) {
+    val results = remember(followers, extraAccounts, query) {
         val followerItems = followers
             .filter { !DemoCommunityAccounts.isBlockedCelebrityIdentity(it.username, it.displayName) }
             .map {
@@ -542,7 +543,7 @@ fun AccountSearchPickerSheet(
                     isDemoAccount = false
                 )
             }
-        val combined = (followerItems + DemoCommunityAccounts.ACCOUNTS)
+        val combined = (extraAccounts + followerItems + DemoCommunityAccounts.ACCOUNTS)
             .distinctBy { it.handle.lowercase() }
         val q = query.trim().lowercase().removePrefix("@")
         if (q.isEmpty()) combined

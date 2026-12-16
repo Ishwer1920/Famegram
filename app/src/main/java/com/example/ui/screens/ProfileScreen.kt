@@ -85,8 +85,10 @@ import androidx.compose.material.icons.filled.SwitchAccount
 import com.example.core.formatCompactCount
 import com.example.core.formatRelativeTime
 import com.example.engine.CelebrityCatalog
+import com.example.engine.CelebrityStarModeEngine
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.QuotaAndLoyaltyEngine
+import com.example.engine.SubscriptionTier
 import com.example.engine.ViralGameplayEngine
 import com.example.model.Community
 import com.example.model.CreatorPost
@@ -186,164 +188,123 @@ fun ProfileScreen(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 104.dp)
     ) {
-        // Editorial Cover Banner + Bottom-Left Rounded-Square Avatar + Clean Identity (NO bulky stat cards)
+        // Instagram-Style Top Navigation Bar + Avatar-Left / Stats-Right Header
         item(key = "profile_cover_header") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.Start
+            val hasActiveStory = stories.any { it.expiresAtEpochMs > System.currentTimeMillis() }
+            val effectiveFrameId = remember(
+                profile.equippedProfileFrameId,
+                profile.subscriptionTier,
+                profile.isPremium,
+                profile.premiumSubscriptionStatus,
+                profile.premiumExpiresAtEpochMs
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(194.dp)
+                ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+            }
+            val profileInitials = remember(profile.displayName, profile.username) {
+                profile.displayName
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.first().uppercaseChar().toString() }
+                    .ifBlank { profile.username.take(2).uppercase() }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Top Bar: @username switcher left | Creator Hub & Settings right
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Full-Width Cover Banner
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(148.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showAccountSwitcherSheet = true }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .testTag("profile_account_switcher_pill")
                     ) {
-                        if (profile.coverBannerPreset.isNotBlank()) {
-                            MediaArtwork(
-                                mediaKey = profile.coverBannerPreset,
-                                contentDescription = "Profile cover banner",
-                                alignment = androidx.compose.ui.BiasAlignment(0f, ((profile.coverOffsetY.toFloat() * 2f) - 1f).coerceIn(-1f, 1f)),
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(profileThemeGradient(profile.profileTheme))
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to Color(0x550B0A0D),
-                                        0.6f to Color(0x180B0A0D),
-                                        1f to MaterialTheme.colorScheme.background
-                                    )
-                                )
+                        Text(
+                            text = profile.username.ifBlank { "creator" },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-
-                        // Floating Top Bar Controls on Cover: @username pill left, Creator's Hub + Settings top-right
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        if (profile.verifiedBadge) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 18.dp)
+                        }
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Switch Profile or Account",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (creatorProfiles.size > 1) {
+                            Spacer(modifier = Modifier.width(4.dp))
                             Surface(
-                                onClick = { showAccountSwitcherSheet = true },
-                                shape = RoundedCornerShape(50),
-                                color = Color(0x9912111D),
-                                border = BorderStroke(1.dp, Color(0x42FFFFFF)),
-                                modifier = Modifier.testTag("profile_account_switcher_pill")
+                                shape = CircleShape,
+                                color = BrandApertureMagenta
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "@${profile.username}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    if (profile.verifiedBadge) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 15.dp)
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Switch Profile or Account",
-                                        tint = BrandStarGold,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    if (creatorProfiles.size > 1) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = BrandApertureMagenta
-                                        ) {
-                                            Text(
-                                                text = "${creatorProfiles.size}",
-                                                color = Color.White,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Black,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = onOpenDashboard,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99121522))
-                                        .testTag("profile_dashboard_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Insights,
-                                        contentDescription = "Creator's Hub",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(23.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onOpenSettings,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99121522))
-                                        .testTag("profile_settings_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Settings,
-                                        contentDescription = "Settings",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(23.dp)
-                                    )
-                                }
+                                Text(
+                                    text = "${creatorProfiles.size}",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
                             }
                         }
                     }
 
-                    // Perfectly Circular Overlapping Avatar with Pro/Max Animated Frame Ring (FameGram 4.0)
-                    val hasActiveStory = stories.any { it.expiresAtEpochMs > System.currentTimeMillis() }
-                    val effectiveFrameId = remember(
-                        profile.equippedProfileFrameId,
-                        profile.subscriptionTier,
-                        profile.isPremium,
-                        profile.premiumSubscriptionStatus,
-                        profile.premiumExpiresAtEpochMs
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
+                        IconButton(
+                            onClick = onOpenDashboard,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("profile_dashboard_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Insights,
+                                contentDescription = "Creator Center",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("profile_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
-                    val profileInitials = remember(profile.displayName, profile.username) {
-                        profile.displayName
-                            .split(" ")
-                            .filter { it.isNotBlank() }
-                            .take(2)
-                            .joinToString("") { it.first().uppercaseChar().toString() }
-                            .ifBlank { profile.username.take(2).uppercase() }
-                    }
+                }
+
+                // Instagram Core Header Row: Circular Avatar on Left + Posts / Followers / Following on Right
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 12.dp)
                             .clickable {
                                 val activeStory = stories.firstOrNull { it.expiresAtEpochMs > System.currentTimeMillis() }
                                 if (activeStory != null) onOpenStory(activeStory)
@@ -353,8 +314,8 @@ fun ProfileScreen(
                     ) {
                         AnimatedProfileAvatar(
                             initials = profileInitials,
-                            mediaKey = profile.avatarPreset.ifBlank { "preset_studio" },
-                            size = 90.dp,
+                            mediaKey = profile.avatarPreset.ifBlank { com.example.engine.AvatarCatalog.DEFAULT_AVATAR_KEY },
+                            size = 86.dp,
                             frameId = effectiveFrameId,
                             customTintHex = profile.profileFrameColor,
                             animationSpeed = profile.profileFrameAnimationSpeed,
@@ -370,7 +331,7 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .offset(x = (-2).dp, y = (-2).dp)
-                                    .size(24.dp)
+                                    .size(22.dp)
                                     .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -378,122 +339,97 @@ fun ProfileScreen(
                                         Icons.Default.AutoAwesome,
                                         contentDescription = "Premium Member",
                                         tint = Color(0xFF1A1002),
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                             }
                         }
+                    }
+
+                    // Instagram 3-Column Stats Block directly beside Avatar
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        InstagramStatColumn(
+                            count = posts.size.toLong(),
+                            label = "posts",
+                            tag = "profile_posts_stat",
+                            onClick = { selectedGridTab = 0 }
+                        )
+                        InstagramStatColumn(
+                            count = profile.followerCount,
+                            label = "followers",
+                            tag = "profile_followers_stat",
+                            onClick = { onOpenFollowers(0) }
+                        )
+                        InstagramStatColumn(
+                            count = profile.followingCount,
+                            label = "following",
+                            tag = "profile_following_stat",
+                            onClick = { onOpenFollowers(1) }
+                        )
                     }
                 }
 
-                // Editorial Left-Aligned Identity Block
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "@${profile.username}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = profile.displayName,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            if (profile.verifiedBadge) {
-                                AnimatedVerificationBadge(size = 20.dp)
-                            }
-                            if (profile.sandboxUnlimited) {
-                                Surface(color = BrandEmerald.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
-                                    Text(
-                                        text = "SANDBOX",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandEmerald,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = "${profile.category.ifBlank { "Creator" }} • ${profile.countryRegion.ifBlank { "Global" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    // Colorful Pastel / Tinted Clickable Category Pills
-                    val pillPalette = listOf(
-                        Color(0xFF10B981),
-                        Color(0xFF2563EB),
-                        Color(0xFF7C3AED),
-                        Color(0xFFF97316),
-                        Color(0xFF06B6D4)
-                    )
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                // Identity, Category, Bio & Links directly below Avatar + Stats
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(categoryTags.indices.toList(), key = { "cat_tag_${categoryTags[it]}" }) { idx ->
-                            val tag = categoryTags[idx]
-                            val tint = pillPalette[idx % pillPalette.size]
+                        Text(
+                            text = profile.displayName.ifBlank { profile.username },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (profile.verifiedBadge) {
+                            AnimatedVerificationBadge(size = 16.dp)
+                        }
+                        if (profile.isCelebrityProfile) {
+                            val activeTier = remember(profile) { QuotaAndLoyaltyEngine.resolveActiveTier(profile) }
+                            val starLabel = if (activeTier == SubscriptionTier.BASIC && profile.celebrityTrialStartedAtEpochMs > 0L) {
+                                "STAR • ${CelebrityStarModeEngine.remainingTrialLabel(profile.celebrityTrialStartedAtEpochMs)}"
+                            } else {
+                                "CELEBRITY STAR"
+                            }
                             Surface(
-                                onClick = { onOpenCategoryTag(tag) },
+                                color = BrandGold.copy(alpha = 0.22f),
                                 shape = RoundedCornerShape(50),
-                                color = tint.copy(alpha = 0.13f),
-                                border = BorderStroke(1.dp, tint.copy(alpha = 0.32f)),
-                                modifier = Modifier.testTag("profile_category_pill_${tag.lowercase()}")
+                                modifier = Modifier.testTag("profile_celebrity_star_badge")
                             ) {
                                 Text(
-                                    text = tag,
-                                    color = tint,
+                                    text = starLabel,
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = BrandGold,
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.5.sp,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (profile.sandboxUnlimited) {
+                            Surface(color = BrandEmerald.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
+                                Text(
+                                    text = "SANDBOX",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandEmerald,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
-
-                    // Clean Inline Stats (NO bulky stat cards!)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        InlineProfileCount(
-                            count = profile.followingCount,
-                            label = "Following",
-                            tag = "profile_following_stat",
-                            onClick = { onOpenFollowers(1) }
-                        )
-                        Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        InlineProfileCount(
-                            count = profile.followerCount,
-                            label = "Followers",
-                            tag = "profile_followers_stat",
-                            onClick = { onOpenFollowers(0) }
-                        )
-                        Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        InlineProfileCount(
-                            count = posts.size.toLong(),
-                            label = "Posts",
-                            tag = "profile_posts_stat",
-                            onClick = { selectedGridTab = 0 }
+                    if (profile.category.isNotBlank()) {
+                        Text(
+                            text = profile.category,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
                         )
                     }
-
-                    // Bio & Clickable Link (Flex Milestone Badges moved to Creator Center -> Milestones)
                     if (profile.bio.isNotBlank()) {
                         Text(
                             text = profile.bio,
@@ -504,13 +440,13 @@ fun ProfileScreen(
                     if (profile.website.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 Icons.Default.Link,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = profile.website,
@@ -520,169 +456,177 @@ fun ProfileScreen(
                             )
                         }
                     }
+                }
 
-                    // Full-Width Pill CTA Row: Edit Profile + Public Preview + Join Community
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // Sleek Instagram Action Bar: Edit profile | Frames | Preview/Share
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { onOpenEditProfile(false) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("profile_edit_button")
                     ) {
-                        Button(
-                            onClick = { onOpenEditProfile(false) },
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.onSurface,
-                                contentColor = MaterialTheme.colorScheme.surface
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .testTag("profile_edit_button")
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Edit Profile", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Edit profile",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                        OutlinedButton(
-                            onClick = onOpenFrameStudio,
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("profile_frame_studio_button")
+                    }
+                    Surface(
+                        onClick = onOpenFrameStudio,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("profile_frame_studio_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 Icons.Default.AutoAwesome,
-                                contentDescription = "Profile Frame Studio",
-                                modifier = Modifier.size(16.dp)
+                                contentDescription = "Profile Frames",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Frames", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Frames",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { onOpenEditProfile(true) },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("profile_preview_button")
-                        ) {
+                    }
+                    Surface(
+                        onClick = { onOpenEditProfile(true) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .height(38.dp)
+                            .width(42.dp)
+                            .testTag("profile_preview_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Default.Visibility,
                                 contentDescription = "Public Profile Preview",
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                }
 
-                    if (profile.bioCommunityId.isNotBlank()) {
-                        val linkedComm = remember(communities, profile.bioCommunityId) {
-                            communities.firstOrNull { it.id == profile.bioCommunityId }
-                        }
-                        val bioCommName = linkedComm?.name?.ifBlank { profile.bioCommunityName }
-                            ?: profile.bioCommunityName.ifBlank { "Creator Community" }
-                        val bioMembersLabel = linkedComm?.let {
-                            "${formatCompactCount(it.reconciledMemberCount)} members • ${it.category}"
-                        } ?: "Tap to view community"
+                // Linked Community Pill (compact Instagram link banner style)
+                if (profile.bioCommunityId.isNotBlank()) {
+                    val linkedComm = remember(communities, profile.bioCommunityId) {
+                        communities.firstOrNull { it.id == profile.bioCommunityId }
+                    }
+                    val bioCommName = linkedComm?.name?.ifBlank { profile.bioCommunityName }
+                        ?: profile.bioCommunityName.ifBlank { "Creator Community" }
+                    val bioMembersLabel = linkedComm?.let {
+                        "${formatCompactCount(it.reconciledMemberCount)} members • ${it.category}"
+                    } ?: "Tap to view community"
 
-                        Surface(
-                            onClick = { onOpenCommunity(profile.bioCommunityId) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    Surface(
+                        onClick = { onOpenCommunity(profile.bioCommunityId) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_join_community_cta")
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("profile_join_community_cta")
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (linkedComm != null && linkedComm.coverPreset.isNotBlank()) {
-                                        MediaArtwork(
-                                            mediaKey = linkedComm.coverPreset,
-                                            contentDescription = bioCommName,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Groups,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "JOIN MY COMMUNITY",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.ExtraBold
+                                if (linkedComm != null && linkedComm.coverPreset.isNotBlank()) {
+                                    MediaArtwork(
+                                        mediaKey = linkedComm.coverPreset,
+                                        contentDescription = bioCommName,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                    Text(
-                                        text = bioCommName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = bioMembersLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.primary
-                                ) {
-                                    Text(
-                                        text = "Join Now",
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Groups,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bioCommName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = bioMembersLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "View",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Story Highlights Row
+        // Story Highlights Row (Instagram circular rings)
         if (highlightedStories.isNotEmpty()) {
             item(key = "profile_highlights") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(highlightedStories, key = { it.id }) { story ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(68.dp)
+                                .width(66.dp)
                                 .clickable { onOpenStory(story) }
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(58.dp)
                                     .clip(CircleShape)
-                                    .border(1.5.dp, BrandAmber.copy(alpha = 0.7f), CircleShape)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                     .padding(3.dp)
                                     .clip(CircleShape)
                             ) {
@@ -703,38 +647,44 @@ fun ProfileScreen(
                     }
                 }
             }
-        } else {
-            item(key = "spacer_no_hl") { Spacer(modifier = Modifier.height(12.dp)) }
         }
 
-        // Clean Editorial Underlined Tabs: Posts | Reels | Communities | Saved
+        // Instagram Icon-Based Media Tabs: Grid | Reels | Communities | Saved
         item(key = "profile_tabs") {
             TabRow(
                 selectedTabIndex = selectedGridTab,
                 containerColor = Color.Transparent,
+                divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) },
                 indicator = { tabPositions ->
                     if (selectedGridTab < tabPositions.size) {
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[selectedGridTab]),
-                            color = MaterialTheme.colorScheme.primary
+                            height = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             ) {
-                listOf("Posts", "Reels", "Communities", "Saved").forEachIndexed { idx, label ->
+                val tabItems = listOf(
+                    Triple("posts", "Posts", Icons.Default.GridView),
+                    Triple("reels", "Reels", Icons.Default.Movie),
+                    Triple("communities", "Communities", Icons.Default.Groups),
+                    Triple("saved", "Saved", Icons.Default.Bookmark)
+                )
+                tabItems.forEachIndexed { idx, (tagKey, desc, icon) ->
+                    val isSelected = selectedGridTab == idx
                     Tab(
-                        selected = selectedGridTab == idx,
+                        selected = isSelected,
                         onClick = { selectedGridTab = idx },
-                        text = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selectedGridTab == idx) FontWeight.ExtraBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        icon = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = desc,
+                                tint = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         },
-                        modifier = Modifier.testTag("profile_tab_${label.lowercase()}")
+                        modifier = Modifier.testTag("profile_tab_$tagKey")
                     )
                 }
             }
@@ -1027,6 +977,28 @@ fun ProfileScreen(
                     PostMiniMetric("Saves", formatCompactCount(post.savesCount))
                     PostMiniMetric("Views", formatCompactCount(post.viewsCount))
                 }
+                if (post.promotedProfileHandle.isNotBlank() && post.promotedProfileId.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            detailPost = null
+                            onSwitchProfile(post.promotedProfileId)
+                        },
+                        color = BrandApertureMagenta.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BrandApertureMagenta.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_detail_promoted_profile_btn")
+                    ) {
+                        Text(
+                            text = "Promoting Profile: @${post.promotedProfileHandle} • Tap to Switch",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = BrandApertureMagenta,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                }
                 if (post.userId.isBlank() || post.userId == profile.userId) {
                     Button(
                         onClick = {
@@ -1071,7 +1043,10 @@ fun ProfileScreen(
                         avatarPreset = profile.avatarPreset,
                         followerCount = profile.followerCount,
                         coins = profile.coins,
-                        isPrimary = true
+                        isPrimary = true,
+                        isCelebrityProfile = profile.isCelebrityProfile,
+                        celebrityPersonaId = profile.celebrityPersonaId,
+                        celebrityTrialStartedAtEpochMs = profile.celebrityTrialStartedAtEpochMs
                     )
                 )
             } else {
@@ -1124,16 +1099,21 @@ fun ProfileScreen(
 
                 effectiveSlots.forEach { slot ->
                     val isActive = slot.id == profile.activeProfileId.ifBlank { "primary" }
+                    val isUsable = CelebrityStarModeEngine.isCelebritySlotUsable(profile, slot)
                     Surface(
                         onClick = {
                             showAccountSwitcherSheet = false
-                            if (!isActive) onSwitchProfile(slot.id)
+                            if (!isUsable) {
+                                onOpenPremium()
+                            } else if (!isActive) {
+                                onSwitchProfile(slot.id)
+                            }
                         },
                         shape = RoundedCornerShape(18.dp),
                         color = if (isActive) BrandApertureMagenta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             width = if (isActive) 1.5.dp else 1.dp,
-                            color = if (isActive) BrandSunsetCoral else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            color = if (isActive) BrandSunsetCoral else if (slot.isCelebrityProfile) BrandGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1154,13 +1134,27 @@ fun ProfileScreen(
                                 renderMode = com.example.ui.frames.FrameRenderMode.STATIC
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = slot.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = slot.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (slot.isCelebrityProfile) {
+                                        Surface(shape = RoundedCornerShape(50), color = BrandGold.copy(alpha = 0.22f)) {
+                                            Text(
+                                                text = "STAR",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrandGold,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 9.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "@${slot.username} • ${formatCompactCount(slot.followerCount)} followers",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1169,15 +1163,20 @@ fun ProfileScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (isActive) {
-                                Icon(
+                            when {
+                                isActive -> Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Active Profile",
                                     tint = BrandEmerald,
                                     modifier = Modifier.size(22.dp)
                                 )
-                            } else {
-                                Text(
+                                !isUsable -> Text(
+                                    text = "Upgrade",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = BrandGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                else -> Text(
                                     text = "Switch",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = BrandSunsetCoral,
@@ -1302,3 +1301,35 @@ private fun InlineProfileCount(
         )
     }
 }
+
+@Composable
+private fun InstagramStatColumn(
+    count: Long,
+    label: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag(tag)
+    ) {
+        LiveRollingNumberCounter(
+            value = count,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+

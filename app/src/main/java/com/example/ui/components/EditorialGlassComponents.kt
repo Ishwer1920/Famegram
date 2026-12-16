@@ -29,12 +29,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.os.Build
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.ManageAccounts
@@ -74,9 +77,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -589,135 +595,200 @@ fun ModernCreateMenuSheet(
     onDismiss: () -> Unit,
     onSelectOption: (CreateMenuOption) -> Unit
 ) {
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        dragHandle = null,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        com.example.ui.theme.LiquidGlassSurface(
-            variant = com.example.ui.theme.GlassVariant.BOTTOM_SHEET,
-            shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp)
+                .fillMaxSize()
+                .background(Color(0xBC07080E))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
         ) {
-            Column(
+            // Soft blurred ambient light orbs behind the frosted popup for a true liquid-glass feel
+            val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(54.dp)
+            } else {
+                Modifier
+            }
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .then(blurModifier)
             ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(42.dp)
-                        .height(4.dp)
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-30).dp, y = (-60).dp)
+                        .size(240.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                        .background(BrandViolet.copy(alpha = 0.28f))
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Create Studio",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Choose how you want to share with your audience",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    com.example.ui.theme.LiquidGlassPill(
-                        variant = com.example.ui.theme.GlassVariant.FLOATING_ACTION,
-                        onClick = onDismiss
-                    ) {
-                        Text(
-                            text = "Close",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 40.dp, y = (-120).dp)
+                        .size(220.dp)
+                        .clip(CircleShape)
+                        .background(BrandCoral.copy(alpha = 0.24f))
+                )
+            }
 
-                // 2-column Liquid Glass grid preserving all 7 existing creation options
-                val rows = CreateMenuOption.entries.chunked(2)
-                rows.forEach { pair ->
+            // Floating Frosted Glass Create Popup
+            Surface(
+                shape = RoundedCornerShape(32.dp),
+                color = Color(0xD9151722),
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.08f),
+                            BrandViolet.copy(alpha = 0.32f)
+                        )
+                    )
+                ),
+                shadowElevation = 24.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 18.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("create_glass_blur_popup")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        pair.forEach { option ->
-                            com.example.ui.theme.LiquidGlassCard(
-                                variant = if (option == CreateMenuOption.GO_LIVE) {
-                                    com.example.ui.theme.GlassVariant.PREMIUM
-                                } else {
-                                    com.example.ui.theme.GlassVariant.CARD
-                                },
-                                accentColor = option.accent,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
-                                onClick = {
-                                    onDismiss()
-                                    onSelectOption(option)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag(option.testTagId)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "CREATE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFB5A9FF),
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.6.sp
+                            )
+                            Text(
+                                text = "Share something new",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                        }
+                        Surface(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close Create Menu",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 2-column frosted glass grid preserving all 7 creation options & testTags
+                    val rows = CreateMenuOption.entries.chunked(2)
+                    rows.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { option ->
+                                Surface(
+                                    onClick = {
+                                        onDismiss()
+                                        onSelectOption(option)
+                                    },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = if (option == CreateMenuOption.GO_LIVE) {
+                                        option.accent.copy(alpha = 0.18f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.07f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (option == CreateMenuOption.GO_LIVE) {
+                                            option.accent.copy(alpha = 0.52f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.13f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag(option.testTagId)
                                 ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = option.accent.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, option.accent.copy(alpha = 0.32f)),
-                                        modifier = Modifier.size(38.dp)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = option.icon,
-                                                contentDescription = option.title,
-                                                tint = option.accent,
-                                                modifier = Modifier.size(19.dp)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = option.accent.copy(alpha = 0.22f),
+                                            border = BorderStroke(1.dp, option.accent.copy(alpha = 0.42f)),
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = option.icon,
+                                                    contentDescription = option.title,
+                                                    tint = option.accent,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = option.title,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = option.subtitle,
+                                                color = Color(0xFFB4B6C7),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = option.title,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = option.subtitle,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                 }
                             }
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }

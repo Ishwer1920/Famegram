@@ -1,6 +1,7 @@
 package com.example.engine
 
 import com.example.model.CreatorProfileSlot
+import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
 
 /**
@@ -98,6 +99,72 @@ object ProfileIsolationEngine {
     }
 
     /**
+     * Creates a Celebrity Star Mode [CreatorProfileSlot] linked to a catalog celebrity persona.
+     */
+    fun createCelebrityProfileSlot(
+        profileId: String,
+        ownerUid: String,
+        persona: DirectoryPersona,
+        trialStartedAtEpochMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis()
+    ): CreatorProfileSlot {
+        val cleanHandle = persona.handle.trim().lowercase().replace(Regex("[^a-z0-9._]"), "").take(30)
+            .ifBlank { "star_${nowMs % 10000}" }
+        val followers = persona.simulatedFollowers.coerceAtLeast(100_000L)
+        val following = persona.simulatedFollowing.coerceAtLeast(10L)
+        return CreatorProfileSlot(
+            id = profileId.ifBlank { "celeb_${persona.id}_$nowMs" },
+            userId = ownerUid,
+            username = cleanHandle,
+            displayName = persona.name.trim().take(50),
+            bio = persona.bio.trim().take(200),
+            category = persona.niche.trim().take(40).ifBlank { "Celebrity" },
+            avatarPreset = AvatarCatalog.avatarKeyForPersona(persona),
+            coverBannerPreset = persona.samplePostMediaKey.ifBlank { "preset_studio" },
+            profileTheme = "GOLD",
+            profileLayout = "GRID",
+            privateAccount = false,
+            interests = listOf(persona.niche.ifBlank { "Entertainment" }, "Celebrity"),
+            contentPreferences = listOf("Photos", "Reels"),
+            followerCount = followers,
+            followingCount = following,
+            coins = 25_000L,
+            reputation = 950L,
+            totalLikes = 0L,
+            totalComments = 0L,
+            totalShares = 0L,
+            totalReach = 0L,
+            verifiedBadge = true,
+            creatorBadgeTier = "GLOBAL_ICON",
+            isPrimary = false,
+            purchasedFollowers = 0L,
+            totalReelViews = 0L,
+            totalStoryViews = 0L,
+            totalCoinsEarned = 25_000L,
+            totalCoinsSpent = 0L,
+            dailyLoginStreak = 1L,
+            lastLoginDayKey = "",
+            followingIds = emptyList(),
+            closeFriendsIds = emptyList(),
+            savedDirectoryPostIds = emptyList(),
+            blockedAccountIds = emptyList(),
+            restrictedAccountIds = emptyList(),
+            reportedContentIds = emptyList(),
+            notInterestedIds = emptyList(),
+            completedTaskIds = emptyList(),
+            unlockedMilestoneIds = emptyList(),
+            highlights = emptyList(),
+            growthHistory = listOf(followers),
+            joinedCommunityIds = emptyList(),
+            recentSearches = emptyList(),
+            isCelebrityProfile = true,
+            celebrityPersonaId = persona.id,
+            celebrityTrialStartedAtEpochMs = trialStartedAtEpochMs.coerceAtLeast(0L),
+            createdAtEpochMs = nowMs
+        )
+    }
+
+    /**
      * Snapshots the full per-profile state from [PlayerProfile] into its [CreatorProfileSlot]
      * before switching accounts, so no social data is lost or leaked.
      */
@@ -159,7 +226,10 @@ object ProfileIsolationEngine {
         profileFrameColor = profile.profileFrameColor,
         profileFrameAnimationSpeed = profile.profileFrameAnimationSpeed,
         profileFrameAnimationIntensity = profile.profileFrameAnimationIntensity,
-        profileFrameUpdatedAt = profile.profileFrameUpdatedAt
+        profileFrameUpdatedAt = profile.profileFrameUpdatedAt,
+        isCelebrityProfile = profile.isCelebrityProfile,
+        celebrityPersonaId = profile.celebrityPersonaId,
+        celebrityTrialStartedAtEpochMs = profile.celebrityTrialStartedAtEpochMs
     )
 
     data class LegacyRecordInput(

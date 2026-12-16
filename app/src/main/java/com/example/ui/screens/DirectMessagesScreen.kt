@@ -120,6 +120,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.core.copyPickedMediaToAppStorage
 import com.example.core.formatClockTime
 import com.example.core.formatRelativeTime
+import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
 import com.example.engine.ModerationEngine
 import com.example.engine.QuotaAction
@@ -349,7 +350,7 @@ fun DirectMessagesInboxScreen(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search all 10 AI roles, VIPs, rivals...") },
+            placeholder = { Text("Search") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
@@ -359,10 +360,12 @@ fun DirectMessagesInboxScreen(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(50),
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                unfocusedBorderColor = Color.Transparent,
+                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -370,23 +373,135 @@ fun DirectMessagesInboxScreen(
                 .testTag("dm_search_input")
         )
 
+        // Instagram-Style "Active Now & Notes" Horizontal Circular Avatar Strip
+        if (searchQuery.isBlank() && roleFilter != "Archived") {
+            val activeCreators = remember(profile.blockedAccountIds) {
+                CelebrityCatalog.DIRECTORY
+                    .filter { it.id !in profile.blockedAccountIds }
+                    .take(10)
+            }
+            val noteSnippets = remember {
+                listOf("Editing reel 🎬", "Live soon 🔴", "In studio 🎧", "New drop ✨", "Collab?", "Coffee run ☕", "On set 📸", "Q&A tonight", "Vibe check", "Writing ✍️")
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.testTag("dm_active_notes_strip")
+            ) {
+                item(key = "your_dm_note") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(72.dp)
+                            .clickable { showNewMessageSheet = true }
+                    ) {
+                        Box(contentAlignment = Alignment.TopCenter) {
+                            Box(modifier = Modifier.padding(top = 14.dp)) {
+                                CreatorAvatar(
+                                    initials = profile.displayName.take(2).ifBlank { "FG" },
+                                    mediaKey = profile.avatarPreset,
+                                    size = 58.dp
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = "Note...",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Your note",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                items(activeCreators.indices.toList(), key = { "active_note_${activeCreators[it].id}" }) { idx ->
+                    val creator = activeCreators[idx]
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(72.dp)
+                            .clickable { onOpenChat(creator) }
+                    ) {
+                        Box(contentAlignment = Alignment.TopCenter) {
+                            Box(modifier = Modifier.padding(top = 14.dp)) {
+                                CreatorAvatar(
+                                    initials = creator.initials,
+                                    colorHex = creator.avatarColorHex,
+                                    accentHex = creator.accentColorHex,
+                                    mediaKey = AvatarCatalog.avatarKeyForPersona(creator.id, creator.name, creator.niche),
+                                    size = 58.dp
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .align(Alignment.BottomEnd)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(2.dp)
+                                        .clip(CircleShape)
+                                        .background(BrandEmerald)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = noteSnippets[idx % noteSnippets.size],
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = creator.name.substringBefore(" "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(filters) { chip ->
                 FilterChip(
                     selected = roleFilter == chip,
                     onClick = { roleFilter = chip },
-                    label = { Text(chip) }
+                    label = {
+                        Text(
+                            chip,
+                            fontWeight = if (roleFilter == chip) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 )
             }
-        }
-
-        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-            FictionalSimulationBadge(
-                text = "10 AI Character Personalities • Build 6-tier Loyalty from Stranger to Inner Circle"
-            )
         }
 
         LazyColumn(
@@ -557,11 +672,16 @@ fun DirectMessagesInboxScreen(
                 val tier = QuotaAndLoyaltyEngine.tierForScore(thread?.relationshipLevel ?: 15L)
                 var rowMenuOpen by remember { mutableStateOf(false) }
 
+                val hasUnread = thread != null && thread.unreadCount > 0L
+                val personaAvatarKey = remember(persona.id, persona.name, persona.niche) {
+                    AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche)
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenChat(persona) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("dm_thread_${persona.id}"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -570,12 +690,13 @@ fun DirectMessagesInboxScreen(
                             initials = persona.initials,
                             colorHex = persona.avatarColorHex,
                             accentHex = persona.accentColorHex,
-                            size = 54.dp,
-                            showStoryRing = thread != null && thread.unreadCount > 0L
+                            mediaKey = personaAvatarKey,
+                            size = 56.dp,
+                            showStoryRing = hasUnread
                         )
                         Box(
                             modifier = Modifier
-                                .size(13.dp)
+                                .size(14.dp)
                                 .align(Alignment.BottomEnd)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.background)
@@ -585,7 +706,7 @@ fun DirectMessagesInboxScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (thread?.pinned == true) {
                                 Icon(
@@ -598,8 +719,8 @@ fun DirectMessagesInboxScreen(
                             }
                             Text(
                                 text = persona.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (hasUnread) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -611,54 +732,68 @@ fun DirectMessagesInboxScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(50)
                             ) {
                                 Text(
                                     text = tier.title,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = BrandAmber,
-                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 9.sp,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = thread?.lastMessage ?: "${persona.role.label} • Tap to message @${persona.handle}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (thread != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Text(
-                                text = formatRelativeTime(thread.updatedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (thread.unreadCount > 0L) ChatSentCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (thread.unreadCount > 0L) FontWeight.Bold else FontWeight.Normal
+                                text = thread?.lastMessage ?: "${persona.role.label} • Tap to chat",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (thread.unreadCount > 0L) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = ChatSentCoral
-                                ) {
-                                    Text(
-                                        text = if (thread.unreadCount > 99) "99+" else thread.unreadCount.toString(),
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
+                            if (thread != null) {
+                                Text(
+                                    text = "· ${formatRelativeTime(thread.updatedAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (hasUnread) ChatSentCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (hasUnread && thread != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ChatSentCoral
+                            ) {
+                                Text(
+                                    text = if (thread.unreadCount > 99) "99+" else thread.unreadCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
                         Box {
-                            IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Thread actions", modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = "Thread actions",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                             DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                 DropdownMenuItem(
@@ -681,7 +816,6 @@ fun DirectMessagesInboxScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
             }
         }
@@ -798,7 +932,8 @@ fun DirectMessagesInboxScreen(
                                 initials = persona.initials,
                                 colorHex = persona.avatarColorHex,
                                 accentHex = persona.accentColorHex,
-                                size = 42.dp
+                                mediaKey = AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche),
+                                size = 44.dp
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

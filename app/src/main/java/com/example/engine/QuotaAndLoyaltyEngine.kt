@@ -1,5 +1,6 @@
 package com.example.engine
 
+import com.example.model.CreatorProfileSlot
 import com.example.model.PlayerProfile
 
 object QuotaConfig {
@@ -577,3 +578,116 @@ object QuotaAndLoyaltyEngine {
         )
     }
 }
+
+/**
+ * Authoritative Celebrity Star Mode gatekeeping & 48-hour Basic trial evaluator.
+ * - FREE: Locked (0 slots, no trial)
+ * - BASIC: 1x one-time 48-hour free trial ONLY (cannot restart once used or expired)
+ * - PRO: Up to 1 permanent Celebrity Star profile slot
+ * - MAX: Up to 3 permanent Celebrity Star profile slots
+ */
+object CelebrityStarModeEngine {
+    const val BASIC_TRIAL_DURATION_MS: Long = 48L * 60L * 60L * 1000L // 48 hours
+
+    data class StarModeEligibility(
+        val allowed: Boolean,
+        val tier: SubscriptionTier,
+        val maxCelebritySlots: Int,
+        val activeCelebritySlots: Int,
+        val isBasicTrialEligible: Boolean,
+        val isBasicTrialActive: Boolean,
+        val isBasicTrialExpired: Boolean,
+        val trialRemainingMs: Long,
+        val statusSummary: String
+    )
+
+    fun maxSlotsForTier(tier: SubscriptionTier): Int = when (tier) {
+        SubscriptionTier.FREE -> 0
+        SubscriptionTier.BASIC -> 1
+        SubscriptionTier.PRO -> 1
+        SubscriptionTier.MAX -> 3
+    }
+
+    fun isCelebrityTrialActive(trialStartedAtEpochMs: Long, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (trialStartedAtEpochMs <= 0L) return false
+        return nowMillis < (trialStartedAtEpochMs + BASIC_TRIAL_DURATION_MS)
+    }
+
+    fun trialRemainingMs(trialStartedAtEpochMs: Long, nowMillis: Long = System.currentTimeMillis()): Long {
+        if (trialStartedAtEpochMs <= 0L) return 0L
+        return (trialStartedAtEpochMs + BASIC_TRIAL_DURATION_MS - nowMillis).coerceAtLeast(0L)
+    }
+
+    fun remainingTrialLabel(trialStartedAtEpochMs: Long, nowMillis: Long = System.currentTimeMillis()): String {
+        val rem = trialRemainingMs(trialStartedAtEpochMs, nowMillis)
+        if (rem <= 0L) return "Trial Expired"
+        val totalMinutes = (rem / 60_000L).coerceAtLeast(1L)
+        val hours = totalMinutes / 60L
+        val mins = totalMinutes % 60L
+        return if (hours > 0L) "${hours}h ${mins}m left" else "${mins}m left"
+    }
+
+    fun evaluate(
+        profile: PlayerProfile,
+        existingSlots: List<CreatorProfileSlot>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): StarModeEligibility {
+        val tier = QuotaAndLoyaltyEngine.resolveActiveTier(profile, nowMillis)
+        val activeCelebSlots = existingSlots.count { it.isCelebrityProfile }
+        val recordedTrialStart = maxOf(
+            profile.celebrityTrialStartedAtEpochMs,
+            existingSlots.maxOfOrNull { it.celebrityTrialStartedAtEpochMs } ?: 0L
+        )
+        val trialActive = tier == SubscriptionTier.BASIC && isCelebrityTrialActive(recordedTrialStart, nowMillis)
+        val trialExpired = tier == SubscriptionTier.BASIC && recordedTrialStart > 0L && !trialActive
+        val basicCanStartTrial = tier == SubscriptionTier.BASIC && recordedTrialStart <= 0L && activeCelebSlots == 0
+
+        val maxSlots = maxSlotsForTier(tier)
+        val allowed = when (tier) {
+            SubscriptionTier.FREE -> false
+            SubscriptionTier.BASIC -> basicCanStartTrial
+            SubscriptionTier.PRO, SubscriptionTier.MAX -> activeCelebSlots < maxSlots
+        }
+
+        val summary = when (tier) {
+            SubscriptionTier.FREE -> "Upgrade to Basic (48h trial), Pro (1 Star), or Max (3 Stars)"
+            SubscriptionTier.BASIC -> when {
+                trialActive -> "48h Basic Trial Active (${remainingTrialLabel(recordedTrialStart, nowMillis)})"
+                trialExpired -> "48h Basic Trial Used • Upgrade to Pro/Max to keep playing Celebrity Star Mode"
+                else -> "Basic includes a 1-time 48h Celebrity Star trial"
+            }
+            SubscriptionTier.PRO -> "Pro Tier • $activeCelebSlots / $maxSlots Celebrity Star slot"
+            SubscriptionTier.MAX -> "Max VIP Tier • $activeCelebSlots / $maxSlots Celebrity Star slots"
+        }
+
+        return StarModeEligibility(
+            allowed = allowed,
+            tier = tier,
+            maxCelebritySlots = maxSlots,
+            activeCelebritySlots = activeCelebSlots,
+            isBasicTrialEligible = basicCanStartTrial,
+            isBasicTrialActive = trialActive,
+            isBasicTrialExpired = trialExpired,
+            trialRemainingMs = if (trialActive) trialRemainingMs(recordedTrialStart, nowMillis) else 0L,
+            statusSummary = summary
+        )
+    }
+
+    fun isCelebritySlotUsable(
+        profile: PlayerProfile,
+        slot: CreatorProfileSlot,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!slot.isCelebrityProfile) return true
+        val tier = QuotaAndLoyaltyEngine.resolveActiveTier(profile, nowMillis)
+        return when (tier) {
+            SubscriptionTier.PRO, SubscriptionTier.MAX -> true
+            SubscriptionTier.BASIC -> {
+                val start = maxOf(slot.celebrityTrialStartedAtEpochMs, profile.celebrityTrialStartedAtEpochMs)
+                start <= 0L || isCelebrityTrialActive(start, nowMillis)
+            }
+            SubscriptionTier.FREE -> false
+        }
+    }
+}
+

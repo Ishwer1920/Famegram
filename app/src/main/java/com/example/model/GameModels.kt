@@ -123,6 +123,10 @@ data class PlayerProfile(
     val sandboxAttemptsUsedToday: Int = 0,
     val sandboxFollowersTodayCount: Long = 0L,
     val sandboxGeneratedFollowersTotal: Long = 0L,
+    // Celebrity Star Mode identity & Basic 48h one-time trial tracking
+    val isCelebrityProfile: Boolean = false,
+    val celebrityPersonaId: String = "",
+    val celebrityTrialStartedAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -189,6 +193,9 @@ data class CreatorProfileSlot(
     val profileFrameAnimationSpeed: Float = 1.0f,
     val profileFrameAnimationIntensity: Float = 1.0f,
     val profileFrameUpdatedAt: Long = 0L,
+    val isCelebrityProfile: Boolean = false,
+    val celebrityPersonaId: String = "",
+    val celebrityTrialStartedAtEpochMs: Long = 0L,
     val createdAtEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -222,6 +229,8 @@ data class PublicProfileRecord(
     val profileFrameColor: String = "",
     val profileFrameAnimationSpeed: Float = 1.0f,
     val profileFrameAnimationIntensity: Float = 1.0f,
+    val isCelebrityProfile: Boolean = false,
+    val celebrityPersonaId: String = "",
     val updatedAtEpochMs: Long = 0L
 )
 
@@ -304,6 +313,9 @@ data class CreatorPost(
     val keepOriginalAudio: Boolean = true,
     val promotedCommunityId: String = "",
     val promotedCommunityName: String = "",
+    val promotedProfileId: String = "",
+    val promotedProfileHandle: String = "",
+    val promotedProfileDisplayName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -336,6 +348,9 @@ data class CreatorStory(
     val keepOriginalAudio: Boolean = true,
     val promotedCommunityId: String = "",
     val promotedCommunityName: String = "",
+    val promotedProfileId: String = "",
+    val promotedProfileHandle: String = "",
+    val promotedProfileDisplayName: String = "",
     val canvasElementsJson: String = "",
     val viewsCount: Long = 0L,
     val reactionsCount: Long = 0L,

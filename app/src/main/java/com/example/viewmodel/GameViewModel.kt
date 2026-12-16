@@ -15,6 +15,7 @@ import com.example.data.GameRepository
 import com.example.engine.AccessCodeGrant
 import com.example.engine.AccessCodeValidationResult
 import com.example.engine.CelebrityCatalog
+import com.example.engine.CelebrityStarModeEngine
 import com.example.engine.CollaboratorAccessEngine
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CreatorEcosystemEngine
@@ -240,6 +241,7 @@ class GameViewModel(
     private val initialUsername = defaultUsername
     private var initialOfflineSyncDone = false
     private var isWorldSyncInFlight = false
+    @Volatile private var isProfileSwitchInFlight = false
 
     val profileState: StateFlow<UiState<PlayerProfile>> = combine(
         repository.observeProfile(currentUserId),
@@ -990,6 +992,9 @@ class GameViewModel(
         collaboratorDisplayName: String = "",
         collaboratorAvatarHex: String = "#DF2C83",
         keepOriginalAudio: Boolean = true,
+        promotedProfileId: String = "",
+        promotedProfileHandle: String = "",
+        promotedProfileDisplayName: String = "",
         submissionNonce: Long = 0L
     ) {
         val profile = currentProfile() ?: run {
@@ -1076,22 +1081,38 @@ class GameViewModel(
                     it.id == sponsoredDealId && it.status == "ACTIVE"
                 }
 
-                // Validate paid collaborator invitation rules (Pro/Max only, never real celebrities)
+                // Validate paid collaborator invitation rules (Pro/Max only; allow user's own sibling profiles, block arbitrary unowned celebrities)
                 val cleanCollabHandle = collaboratorHandle.trim().removePrefix("@").take(40)
                 val cleanCollabName = collaboratorDisplayName.trim().take(60)
+                val isOwnSiblingCollab = creatorProfiles.value.any {
+                    it.id != ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId) &&
+                        it.username.equals(cleanCollabHandle, ignoreCase = true)
+                }
                 val collabAllowed = cleanCollabHandle.isNotBlank() &&
                     CollaboratorAccessEngine.canInviteCollaborators(profile) &&
-                    !DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanCollabHandle, cleanCollabName)
+                    (isOwnSiblingCollab || !DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanCollabHandle, cleanCollabName))
                 if (cleanCollabHandle.isNotBlank() && !CollaboratorAccessEngine.canInviteCollaborators(profile)) {
                     _snackbarEvents.tryEmit("Collaborator invites require Pro or Max. Published without collaborator.")
                 }
+
+                // Validate cross-profile promotion target (only another owned profile slot under the same account)
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                val validPromotedSlot = promotedProfileId.trim().takeIf { it.isNotBlank() }?.let { pid ->
+                    creatorProfiles.value.firstOrNull { it.id == pid && it.id != activePid }
+                }
+                val resolvedPromoProfileId = validPromotedSlot?.id.orEmpty()
+                val resolvedPromoProfileHandle = validPromotedSlot?.username
+                    ?: promotedProfileHandle.trim().removePrefix("@").takeIf { resolvedPromoProfileId.isNotBlank() }.orEmpty()
+                val resolvedPromoProfileName = validPromotedSlot?.displayName
+                    ?: promotedProfileDisplayName.trim().takeIf { resolvedPromoProfileId.isNotBlank() }.orEmpty()
+                val promoReachMultiplier = if (resolvedPromoProfileId.isNotBlank()) 1.15 else 1.0
 
                 val nowMs = System.currentTimeMillis()
                 val isScheduled = scheduledForEpochMs > nowMs + 60_000L
                 val netFollowerTarget = (sim.gainedFollowers - sim.unfollowedCount).coerceAtLeast(1L)
                 val newPost = CreatorPost(
                     userId = currentUserId,
-                    profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
+                    profileId = activePid,
                     mediaType = validMedia.normalizedMediaType,
                     mediaKey = validMedia.primaryMediaKey,
                     mediaKeys = validMedia.mediaKeys,
@@ -1117,7 +1138,12 @@ class GameViewModel(
                     location = location.trim(),
                     taggedUsers = taggedUsers
                         .map { it.trim().removePrefix("@") }
-                        .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
+                        .filter { handle ->
+                            handle.isNotBlank() && (
+                                creatorProfiles.value.any { it.username.equals(handle, ignoreCase = true) } ||
+                                    !DemoCommunityAccounts.isBlockedCelebrityIdentity(handle)
+                                )
+                        }
                         .distinct()
                         .take(10),
                     collaboratorHandle = if (collabAllowed) cleanCollabHandle else "",
@@ -1126,6 +1152,9 @@ class GameViewModel(
                     collaboratorStatus = if (collabAllowed) "PENDING" else "NONE",
                     audioTrack = audioTrack.trim().take(100),
                     keepOriginalAudio = keepOriginalAudio,
+                    promotedProfileId = resolvedPromoProfileId,
+                    promotedProfileHandle = resolvedPromoProfileHandle,
+                    promotedProfileDisplayName = resolvedPromoProfileName,
                     qualityScore = sim.qualityScore,
                     viralBoost = false,
                     likesCount = 0L,
@@ -1139,10 +1168,10 @@ class GameViewModel(
                     savedByPlayer = false,
                     sponsoredBrand = activeDeal?.brandName ?: "",
                     sampleComments = emptyList(),
-                    targetLikes = sim.likesCount.coerceAtLeast(5L),
+                    targetLikes = (sim.likesCount * promoReachMultiplier).toLong().coerceAtLeast(5L),
                     targetComments = sim.commentsCount.coerceAtLeast(1L),
-                    targetShares = sim.sharesCount.coerceAtLeast(1L),
-                    targetViews = sim.viewsCount.coerceAtLeast(25L),
+                    targetShares = (sim.sharesCount * promoReachMultiplier).toLong().coerceAtLeast(1L),
+                    targetViews = (sim.viewsCount * promoReachMultiplier).toLong().coerceAtLeast(25L),
                     targetFollowers = netFollowerTarget,
                     publishedEpochMs = if (isScheduled) scheduledForEpochMs else nowMs,
                     lastSimulatedEpochMs = nowMs
@@ -1486,7 +1515,10 @@ class GameViewModel(
         linkUrl: String = "",
         audience: String = "PUBLIC",
         keepOriginalAudio: Boolean = true,
-        canvasElementsJson: String = ""
+        canvasElementsJson: String = "",
+        promotedProfileId: String = "",
+        promotedProfileHandle: String = "",
+        promotedProfileDisplayName: String = ""
     ) {
         val profile = currentProfile() ?: return
         if (_isPublishing.value) return
@@ -1534,9 +1566,19 @@ class GameViewModel(
                     0L
                 }
 
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                val validPromotedSlot = promotedProfileId.trim().takeIf { it.isNotBlank() }?.let { pid ->
+                    creatorProfiles.value.firstOrNull { it.id == pid && it.id != activePid }
+                }
+                val resolvedPromoProfileId = validPromotedSlot?.id.orEmpty()
+                val resolvedPromoProfileHandle = validPromotedSlot?.username
+                    ?: promotedProfileHandle.trim().removePrefix("@").takeIf { resolvedPromoProfileId.isNotBlank() }.orEmpty()
+                val resolvedPromoProfileName = validPromotedSlot?.displayName
+                    ?: promotedProfileDisplayName.trim().takeIf { resolvedPromoProfileId.isNotBlank() }.orEmpty()
+
                 val story = CreatorStory(
                     userId = currentUserId,
-                    profileId = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId),
+                    profileId = activePid,
                     mediaType = mediaType,
                     mediaKey = resolvedMediaKey,
                     videoUrl = resolvedVideo,
@@ -1544,6 +1586,9 @@ class GameViewModel(
                     sticker = sticker.trim(),
                     musicTrack = musicTrack.trim(),
                     keepOriginalAudio = keepOriginalAudio,
+                    promotedProfileId = resolvedPromoProfileId,
+                    promotedProfileHandle = resolvedPromoProfileHandle,
+                    promotedProfileDisplayName = resolvedPromoProfileName,
                     mentions = mentions
                         .map { it.trim().removePrefix("@") }
                         .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
@@ -1763,7 +1808,7 @@ class GameViewModel(
         profile: PlayerProfile,
         forcedSimulatedAdvanceMs: Long
     ) {
-        if (isWorldSyncInFlight) return
+        if (isWorldSyncInFlight || isProfileSwitchInFlight) return
         isWorldSyncInFlight = true
         try {
             val realNowMs = System.currentTimeMillis()
@@ -1916,6 +1961,7 @@ class GameViewModel(
                 }
             }
 
+            if (isProfileSwitchInFlight) return
             repository.updateGameplayStats(currentUserId, profileUpdates)
 
             // Advance active Promotion Campaigns organically (passing freshly applied views for immediate community joins)
@@ -3236,89 +3282,173 @@ class GameViewModel(
         }
     }
 
+    fun createCelebrityProfile(persona: DirectoryPersona) {
+        val current = currentProfile() ?: return
+        val activeTier = QuotaAndLoyaltyEngine.resolveActiveTier(current)
+        val existingSlots = creatorProfiles.value
+        val eligibility = CelebrityStarModeEngine.evaluate(current, existingSlots)
+        if (!eligibility.allowed) {
+            _snackbarEvents.tryEmit(eligibility.statusSummary)
+            return
+        }
+        val effectiveCount = existingSlots.size.coerceAtLeast(1)
+        if (!QuotaAndLoyaltyEngine.canCreateAdditionalProfile(effectiveCount, activeTier)) {
+            val limit = QuotaAndLoyaltyEngine.maxProfilesForTier(activeTier)
+            _snackbarEvents.tryEmit("Profile slot limit reached ($limit on ${activeTier.displayName}). Upgrade or delete an unused profile first.")
+            return
+        }
+        if (existingSlots.any {
+                it.celebrityPersonaId == persona.id ||
+                    it.username.equals(persona.handle, ignoreCase = true)
+            }
+        ) {
+            _snackbarEvents.tryEmit("You already have @${persona.handle} in your profiles!")
+            return
+        }
+
+        viewModelScope.launch {
+            val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
+            if (existingSlots.none { it.id == currentSlotId }) {
+                repository.upsertCreatorProfileSlot(
+                    currentUserId,
+                    current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
+                )
+            }
+            val nowMs = System.currentTimeMillis()
+            val newId = "celeb_${persona.id.take(24)}_$nowMs".take(48)
+            val trialStart = if (activeTier == SubscriptionTier.BASIC) {
+                current.celebrityTrialStartedAtEpochMs.takeIf { it > 0L } ?: nowMs
+            } else {
+                0L
+            }
+            val newSlot = ProfileIsolationEngine.createCelebrityProfileSlot(
+                profileId = newId,
+                ownerUid = currentUserId,
+                persona = persona,
+                trialStartedAtEpochMs = trialStart,
+                nowMs = nowMs
+            )
+            repository.upsertCreatorProfileSlot(currentUserId, newSlot).onSuccess { createdId ->
+                if (activeTier == SubscriptionTier.BASIC && current.celebrityTrialStartedAtEpochMs == 0L) {
+                    repository.updateProfileCustomization(
+                        currentUserId,
+                        mapOf("celebrityTrialStartedAtEpochMs" to trialStart)
+                    )
+                }
+                _snackbarEvents.tryEmit(
+                    if (activeTier == SubscriptionTier.BASIC) {
+                        "Started 48h Celebrity Star trial as ${persona.name}! Switching..."
+                    } else {
+                        "Created Celebrity Star @${persona.handle}! Switching..."
+                    }
+                )
+                performProfileSwitch(current = current, target = newSlot.copy(id = createdId))
+            }.onFailure { err ->
+                Log.e(TAG, "createCelebrityProfile failed", err)
+                _snackbarEvents.tryEmit(err.localizedMessage?.take(140) ?: "Could not create Celebrity Star profile.")
+            }
+        }
+    }
+
     fun switchCreatorProfile(targetProfileId: String) {
         val current = currentProfile() ?: return
         val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
         if (targetProfileId == currentSlotId) return
         val target = creatorProfiles.value.firstOrNull { it.id == targetProfileId } ?: return
-
+        if (!CelebrityStarModeEngine.isCelebritySlotUsable(current, target)) {
+            _snackbarEvents.tryEmit("Your ${target.displayName} Celebrity Star access expired or requires Pro/Max. Upgrade to re-enter this Star profile.")
+            return
+        }
         viewModelScope.launch {
+            performProfileSwitch(current = current, target = target)
+        }
+    }
+
+    private suspend fun performProfileSwitch(
+        current: PlayerProfile,
+        target: CreatorProfileSlot
+    ) {
+        if (isProfileSwitchInFlight) return
+        isProfileSwitchInFlight = true
+        val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
+        try {
             // 1. Persist outgoing profile's complete isolated state into its own slot
             repository.upsertCreatorProfileSlot(
                 currentUserId,
                 current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
             )
-            // 2. Load target profile's identity & preferences
+            // 2. Sync repository profile hint before atomic switch write so subsequent listeners/writes align cleanly
+            repository.activeProfileIdHint = target.id
+            val preservedTrialStart = maxOf(current.celebrityTrialStartedAtEpochMs, target.celebrityTrialStartedAtEpochMs)
+            // 3. Single atomic update of active identity + isolated stats + frames + Celebrity metadata
+            val atomicFields = mapOf<String, Any>(
+                "activeProfileId" to target.id,
+                "username" to target.username,
+                "displayName" to target.displayName,
+                "bio" to target.bio,
+                "website" to target.website,
+                "category" to target.category,
+                "avatarPreset" to target.avatarPreset,
+                "coverBannerPreset" to target.coverBannerPreset,
+                "profileTheme" to target.profileTheme,
+                "profileLayout" to target.profileLayout,
+                "privateAccount" to target.privateAccount,
+                "interests" to target.interests,
+                "contentPreferences" to target.contentPreferences,
+                "verifiedBadge" to target.verifiedBadge,
+                "creatorBadgeTier" to target.creatorBadgeTier.ifBlank { "NONE" },
+                "isCelebrityProfile" to target.isCelebrityProfile,
+                "celebrityPersonaId" to target.celebrityPersonaId,
+                "celebrityTrialStartedAtEpochMs" to preservedTrialStart,
+                "equippedProfileFrameId" to (
+                    ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(
+                        current.copy(
+                            equippedProfileFrameId = target.equippedProfileFrameId,
+                            preferredProfileFrameId = target.preferredProfileFrameId
+                        )
+                    ).orEmpty()
+                    ),
+                "preferredProfileFrameId" to target.preferredProfileFrameId,
+                "profileFrameColor" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameColor else "",
+                "profileFrameAnimationSpeed" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationSpeed else 1.0f,
+                "profileFrameAnimationIntensity" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationIntensity else 1.0f,
+                "profileFrameUpdatedAt" to target.profileFrameUpdatedAt,
+                "followerCount" to target.followerCount,
+                "purchasedFollowers" to target.purchasedFollowers,
+                "followingCount" to target.followingIds.size.toLong().coerceAtLeast(target.followingCount),
+                "coins" to target.coins,
+                "reputation" to target.reputation,
+                "totalLikes" to target.totalLikes,
+                "totalComments" to target.totalComments,
+                "totalShares" to target.totalShares,
+                "totalReach" to target.totalReach,
+                "totalReelViews" to target.totalReelViews,
+                "totalStoryViews" to target.totalStoryViews,
+                "totalCoinsEarned" to target.totalCoinsEarned,
+                "totalCoinsSpent" to target.totalCoinsSpent,
+                "dailyLoginStreak" to target.dailyLoginStreak,
+                "lastLoginDayKey" to target.lastLoginDayKey,
+                "followingIds" to target.followingIds,
+                "closeFriendsIds" to target.closeFriendsIds,
+                "savedDirectoryPostIds" to target.savedDirectoryPostIds,
+                "blockedAccountIds" to target.blockedAccountIds,
+                "restrictedAccountIds" to target.restrictedAccountIds,
+                "reportedContentIds" to target.reportedContentIds,
+                "notInterestedIds" to target.notInterestedIds,
+                "completedTaskIds" to target.completedTaskIds,
+                "unlockedMilestoneIds" to target.unlockedMilestoneIds,
+                "highlights" to target.highlights,
+                "growthHistory" to target.growthHistory.ifEmpty { listOf(target.followerCount) },
+                "joinedCommunityIds" to target.joinedCommunityIds,
+                "recentSearches" to target.recentSearches,
+                "bioCommunityId" to target.bioCommunityId,
+                "bioCommunityName" to target.bioCommunityName
+            )
             val switchRes = repository.updateProfileCustomization(
                 userId = currentUserId,
-                fields = mapOf(
-                    "activeProfileId" to target.id,
-                    "username" to target.username,
-                    "displayName" to target.displayName,
-                    "bio" to target.bio,
-                    "website" to target.website,
-                    "category" to target.category,
-                    "avatarPreset" to target.avatarPreset,
-                    "coverBannerPreset" to target.coverBannerPreset,
-                    "profileTheme" to target.profileTheme,
-                    "profileLayout" to target.profileLayout,
-                    "privateAccount" to target.privateAccount,
-                    "interests" to target.interests,
-                    "contentPreferences" to target.contentPreferences,
-                    "verifiedBadge" to target.verifiedBadge,
-                    "equippedProfileFrameId" to (
-                        ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(
-                            current.copy(
-                                equippedProfileFrameId = target.equippedProfileFrameId,
-                                preferredProfileFrameId = target.preferredProfileFrameId
-                            )
-                        ).orEmpty()
-                    ),
-                    "preferredProfileFrameId" to target.preferredProfileFrameId,
-                    "profileFrameColor" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameColor else "",
-                    "profileFrameAnimationSpeed" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationSpeed else 1.0f,
-                    "profileFrameAnimationIntensity" to if (ProfileFrameEntitlementManager.canUseMaxCustomizations(current)) target.profileFrameAnimationIntensity else 1.0f,
-                    "profileFrameUpdatedAt" to target.profileFrameUpdatedAt
-                )
+                fields = atomicFields
             )
             if (switchRes.isSuccess) {
-                // 3. Load target profile's isolated gameplay, follower, analytics, and social lists
-                repository.updateGameplayStats(
-                    userId = currentUserId,
-                    fields = mapOf(
-                        "followerCount" to target.followerCount,
-                        "purchasedFollowers" to target.purchasedFollowers,
-                        "followingCount" to target.followingIds.size.toLong().coerceAtLeast(target.followingCount),
-                        "coins" to target.coins,
-                        "reputation" to target.reputation,
-                        "totalLikes" to target.totalLikes,
-                        "totalComments" to target.totalComments,
-                        "totalShares" to target.totalShares,
-                        "totalReach" to target.totalReach,
-                        "totalReelViews" to target.totalReelViews,
-                        "totalStoryViews" to target.totalStoryViews,
-                        "totalCoinsEarned" to target.totalCoinsEarned,
-                        "totalCoinsSpent" to target.totalCoinsSpent,
-                        "dailyLoginStreak" to target.dailyLoginStreak,
-                        "lastLoginDayKey" to target.lastLoginDayKey,
-                        "creatorBadgeTier" to target.creatorBadgeTier,
-                        "followingIds" to target.followingIds,
-                        "closeFriendsIds" to target.closeFriendsIds,
-                        "savedDirectoryPostIds" to target.savedDirectoryPostIds,
-                        "blockedAccountIds" to target.blockedAccountIds,
-                        "restrictedAccountIds" to target.restrictedAccountIds,
-                        "reportedContentIds" to target.reportedContentIds,
-                        "notInterestedIds" to target.notInterestedIds,
-                        "completedTaskIds" to target.completedTaskIds,
-                        "unlockedMilestoneIds" to target.unlockedMilestoneIds,
-                        "highlights" to target.highlights,
-                        "growthHistory" to target.growthHistory.ifEmpty { listOf(target.followerCount) },
-                        "joinedCommunityIds" to target.joinedCommunityIds,
-                        "recentSearches" to target.recentSearches,
-                        "bioCommunityId" to target.bioCommunityId,
-                        "bioCommunityName" to target.bioCommunityName
-                    )
-                )
                 repository.syncPublicProfileIndex(currentUserId, target)
                 // 4. Clear transient in-memory UI caches & active AI jobs so previous account state never leaks
                 activeAiJobs.values.forEach { it.cancel() }
@@ -3331,8 +3461,12 @@ class GameViewModel(
                 _savedDirectoryPosts.value = target.savedDirectoryPostIds.toSet()
                 _snackbarEvents.tryEmit("Switched to @${target.username}")
             } else {
-                _snackbarEvents.tryEmit("Could not switch profiles right now.")
+                repository.activeProfileIdHint = currentSlotId
+                val errMsg = switchRes.exceptionOrNull()?.localizedMessage?.take(120)
+                _snackbarEvents.tryEmit(errMsg ?: "Could not switch profiles right now.")
             }
+        } finally {
+            isProfileSwitchInFlight = false
         }
     }
 

@@ -162,7 +162,7 @@ fun MediaArtwork(
     } else {
         val fallbackRequest = remember(context) {
             ImageRequest.Builder(context)
-                .data(R.drawable.img_feed_lifestyle)
+                .data(R.drawable.img_avatar_scene_01)
                 .crossfade(true)
                 .build()
         }
@@ -205,7 +205,7 @@ fun CreatorAvatar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (!mediaKey.isNullOrBlank() && (resolvePresetDrawable(mediaKey) != null || mediaKey.startsWith("content://") || mediaKey.startsWith("file://"))) {
+        if (!mediaKey.isNullOrBlank() && (resolvePresetDrawable(mediaKey) != null || mediaKey.startsWith("content://") || mediaKey.startsWith("file://") || mediaKey.startsWith("http"))) {
             MediaArtwork(
                 mediaKey = mediaKey,
                 contentDescription = "Profile picture",

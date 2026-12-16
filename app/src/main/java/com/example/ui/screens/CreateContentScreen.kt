@@ -153,6 +153,9 @@ data class PostPublishPayload(
     val collaboratorDisplayName: String = "",
     val collaboratorAvatarHex: String = "#DF2C83",
     val keepOriginalAudio: Boolean = true,
+    val promotedProfileId: String = "",
+    val promotedProfileHandle: String = "",
+    val promotedProfileDisplayName: String = "",
     val submissionNonce: Long = 0L
 )
 
@@ -174,7 +177,10 @@ data class StoryPublishPayload(
     val audience: String,
     val countdownTimezone: String = "",
     val keepOriginalAudio: Boolean = true,
-    val canvasElementsJson: String = ""
+    val canvasElementsJson: String = "",
+    val promotedProfileId: String = "",
+    val promotedProfileHandle: String = "",
+    val promotedProfileDisplayName: String = ""
 )
 
 private val PHOTO_FILTER_PRESETS = listOf("ORIGINAL", "NOIR", "WARM", "CINEMA", "FADE")
@@ -204,7 +210,8 @@ fun CreateContentScreen(
     onOpenPremium: () -> Unit = {},
     onClose: () -> Unit = {},
     onOpenAccountSwitcher: () -> Unit = {},
-    onNavigateAfterPublish: () -> Unit
+    onNavigateAfterPublish: () -> Unit,
+    creatorProfiles: List<com.example.model.CreatorProfileSlot> = emptyList()
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
     var mediaKey by remember { mutableStateOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
@@ -228,10 +235,31 @@ fun CreateContentScreen(
     var previewAudioPlaying by remember { mutableStateOf(false) }
     var previewAudioMuted by remember { mutableStateOf(false) }
 
-    // Tagging & Paid Collaborators (Phase 8)
+    // Tagging, Paid Collaborators & Cross-Profile Promotion (Phase 8)
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedCollaborator by remember { mutableStateOf<DemoCommunityAccount?>(null) }
+    var promotedSiblingSlot by remember { mutableStateOf<com.example.model.CreatorProfileSlot?>(null) }
     var selectedDealId by remember { mutableStateOf<String?>(null) }
+
+    val activeProfileIdNormalized = remember(profile.activeProfileId) {
+        com.example.engine.ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+    }
+    val siblingProfiles = remember(creatorProfiles, activeProfileIdNormalized) {
+        creatorProfiles.filter { it.id != activeProfileIdNormalized && it.username.isNotBlank() }
+    }
+    val siblingPickerAccounts = remember(siblingProfiles) {
+        siblingProfiles.map { slot ->
+            DemoCommunityAccount(
+                id = "own_slot_${slot.id}",
+                displayName = slot.displayName.ifBlank { slot.username },
+                handle = slot.username,
+                bio = if (slot.isCelebrityProfile) "Your Celebrity Star Profile" else "Your Creator Profile",
+                avatarColorHex = "#E1306C",
+                initials = slot.displayName.ifBlank { slot.username }.take(2).uppercase(),
+                isDemoAccount = false
+            )
+        }
+    }
 
     // Photo/Video edit adjustments
     var showEditControls by remember { mutableStateOf(false) }
@@ -278,6 +306,7 @@ fun CreateContentScreen(
             selectedAudio = ""
             selectedTags = emptyList()
             selectedCollaborator = null
+            promotedSiblingSlot = null
             pickedVideoUri = ""
             mediaValidationError = null
             draftSubmissionNonce = System.currentTimeMillis()
@@ -510,7 +539,8 @@ fun CreateContentScreen(
                             onPublishStoryPayload(payload)
                             pickedVideoUri = ""
                         },
-                        onNavigateAfterPublish = onNavigateAfterPublish
+                        onNavigateAfterPublish = onNavigateAfterPublish,
+                        creatorProfiles = creatorProfiles
                     )
                 }
             }
@@ -1203,6 +1233,31 @@ fun CreateContentScreen(
                             }
                         }
 
+                        // Cross-Profile Promotion (promote another creator profile under your account)
+                        if (siblingProfiles.isNotEmpty()) {
+                            Text(
+                                text = "Promote One of Your Profiles (optional)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Adds a clickable @profile spotlight badge and +15% discovery reach boost",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(siblingProfiles, key = { "promo_slot_${it.id}" }) { slot ->
+                                    val chosen = promotedSiblingSlot?.id == slot.id
+                                    FilterChip(
+                                        selected = chosen,
+                                        onClick = { promotedSiblingSlot = if (chosen) null else slot },
+                                        label = { Text("@${slot.username}", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.testTag("promo_profile_chip_${slot.id}")
+                                    )
+                                }
+                            }
+                        }
+
                         // Optional Active Sponsorship Tagging
                         if (activeSponsorships.isNotEmpty()) {
                             Text("Brand Partnership (optional)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -1264,6 +1319,9 @@ fun CreateContentScreen(
                                 collaboratorDisplayName = selectedCollaborator?.displayName.orEmpty(),
                                 collaboratorAvatarHex = selectedCollaborator?.avatarColorHex ?: "#DF2C83",
                                 keepOriginalAudio = keepOriginalAudio,
+                                promotedProfileId = promotedSiblingSlot?.id.orEmpty(),
+                                promotedProfileHandle = promotedSiblingSlot?.username.orEmpty(),
+                                promotedProfileDisplayName = promotedSiblingSlot?.displayName.orEmpty(),
                                 submissionNonce = draftSubmissionNonce
                             )
                         )
@@ -1392,19 +1450,21 @@ fun CreateContentScreen(
                     (selectedTags + acct.handle).take(10)
                 }
             },
-            onDismiss = { showTagPickerSheet = false }
+            onDismiss = { showTagPickerSheet = false },
+            extraAccounts = siblingPickerAccounts
         )
     }
 
     if (showCollaboratorPickerSheet) {
         AccountSearchPickerSheet(
             title = "Invite Collaborator",
-            subtitle = "Collaborator receives an invitation; dual author header appears once accepted",
+            subtitle = "Co-author with one of your profiles or another creator (@you × @collaborator)",
             followers = followers,
             selectedHandles = setOfNotNull(selectedCollaborator?.handle),
             singleSelect = true,
             onSelectAccount = { acct -> selectedCollaborator = acct },
-            onDismiss = { showCollaboratorPickerSheet = false }
+            onDismiss = { showCollaboratorPickerSheet = false },
+            extraAccounts = siblingPickerAccounts
         )
     }
 

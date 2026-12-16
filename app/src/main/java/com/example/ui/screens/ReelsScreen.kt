@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,9 +77,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
+import com.example.engine.AiCreatorPublishingEngine
+import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
 import com.example.engine.CuratedVideoReel
 import com.example.engine.ReelsCatalog
+import com.example.model.AiCharacter
 import com.example.model.CreatorPost
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
@@ -95,6 +99,7 @@ import kotlinx.coroutines.delay
 private sealed interface ReelEntry {
     data class OwnReel(val post: CreatorPost) : ReelEntry
     data class CuratedReel(val reel: CuratedVideoReel, val persona: DirectoryPersona?) : ReelEntry
+    data class AiReel(val post: AiCreatorPublishingEngine.AiPublishedFeedPost) : ReelEntry
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,25 +125,41 @@ fun ReelsScreen(
     onOpenOwnProfile: () -> Unit = {},
     onPromoteOwnReel: (CreatorPost) -> Unit = {},
     onNotInterested: (String) -> Unit = {},
-    activePromotedPostIds: Set<String> = emptySet()
+    activePromotedPostIds: Set<String> = emptySet(),
+    aiCharacters: List<AiCharacter> = emptyList()
 ) {
     val context = LocalContext.current
     var isMuted by remember { mutableStateOf(false) }
     var activeCommentOwnReelId by remember { mutableStateOf<String?>(null) }
     var activeCommentCuratedReel by remember { mutableStateOf<CuratedVideoReel?>(null) }
+    var activeCommentAiReel by remember { mutableStateOf<AiCreatorPublishingEngine.AiPublishedFeedPost?>(null) }
     var activeAudioInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
     var commentDraft by remember { mutableStateOf("") }
     val localCuratedComments = remember { mutableStateMapOf<String, List<String>>() }
 
     val ownReels = remember(posts) { posts.filter { it.mediaType == "REEL" } }
-    val feedEntries = remember(ownReels, profile.blockedAccountIds, profile.notInterestedIds) {
+    val aiReels = remember(aiCharacters, profile.blockedAccountIds, profile.notInterestedIds) {
+        AiCreatorPublishingEngine.generateScheduledAiReels(
+            personas = CelebrityCatalog.DIRECTORY,
+            aiCharacters = aiCharacters,
+            profile = profile,
+            refreshSeed = 0,
+            maxReels = 12
+        )
+    }
+    val feedEntries = remember(ownReels, aiReels, profile.blockedAccountIds, profile.notInterestedIds) {
         buildList<ReelEntry> {
             ownReels.forEach { add(ReelEntry.OwnReel(it)) }
-            ReelsCatalog.DISCOVERY_REELS
+            val curatedList = ReelsCatalog.DISCOVERY_REELS
                 .filter { it.personaId !in profile.blockedAccountIds && it.id !in profile.notInterestedIds }
-                .forEach { curated ->
-                    add(ReelEntry.CuratedReel(curated, CelebrityCatalog.findById(curated.personaId)))
-                }
+                .map { ReelEntry.CuratedReel(it, CelebrityCatalog.findById(it.personaId)) }
+            val aiMapped = aiReels.map { ReelEntry.AiReel(it) }
+            // Interleave AI creator Reels with Curated Reels for lively variety
+            val maxPair = maxOf(curatedList.size, aiMapped.size)
+            for (i in 0 until maxPair) {
+                if (i < curatedList.size) add(curatedList[i])
+                if (i < aiMapped.size) add(aiMapped[i])
+            }
         }
     }
 
@@ -151,10 +172,24 @@ fun ReelsScreen(
         onReelIndexChanged(pagerState.currentPage)
     }
 
+    var swipeToFeedAccum by remember { mutableFloatStateOf(0f) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { swipeToFeedAccum = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        swipeToFeedAccum += dragAmount
+                        if (swipeToFeedAccum > 140f) {
+                            swipeToFeedAccum = 0f
+                            onSwitchToFeed()
+                        }
+                    }
+                )
+            }
     ) {
         if (feedEntries.isNotEmpty()) {
             VerticalPager(
@@ -162,7 +197,7 @@ fun ReelsScreen(
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val entry = feedEntries[page]
-                val isPageActive = pagerState.settledPage == page
+                val isPageActive = pagerState.currentPage == page
                 var isUserPaused by remember(page) { mutableStateOf(false) }
                 var playbackProgress by remember(page) { mutableFloatStateOf(0f) }
 
@@ -277,6 +312,72 @@ fun ReelsScreen(
                             onOpenAudioInfo = { activeAudioInfo = (curated.audioTitle to "@${curated.creatorHandle}") }
                         )
                     }
+
+                    is ReelEntry.AiReel -> {
+                        val aiPost = entry.post
+                        val persona = aiPost.persona
+                        val isLiked = aiPost.id in likedDirectoryPosts
+                        val isSaved = aiPost.id in savedDirectoryPosts
+                        val extraComments = localCuratedComments[aiPost.id].orEmpty().size
+                        val avatarKey = remember(persona.id, persona.name, persona.niche) {
+                            AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche)
+                        }
+                        ReelPlayerPage(
+                            videoUrl = aiPost.videoUrl,
+                            thumbnailMediaKey = aiPost.mediaKey,
+                            handle = persona.handle,
+                            initials = persona.initials,
+                            avatarMediaKey = avatarKey,
+                            avatarColorHex = persona.avatarColorHex,
+                            verified = persona.verifiedSimulated,
+                            caption = aiPost.caption,
+                            hashtags = aiPost.hashtags,
+                            audioTrack = "${persona.niche} Original Sound",
+                            likesCount = aiPost.likesCount + if (isLiked) 1L else 0L,
+                            commentsCount = aiPost.commentsCount + extraComments,
+                            sharesCount = (aiPost.likesCount / 14L).coerceAtLeast(12L),
+                            viewsCount = (aiPost.likesCount * 9L).coerceAtLeast(1_500L),
+                            avgWatchSeconds = 14L,
+                            completionRatePct = 66L,
+                            isViral = aiPost.likesCount >= 10_000L,
+                            isLiked = isLiked,
+                            isSaved = isSaved,
+                            isSimulated = true,
+                            isOwnReel = false,
+                            isPromoted = false,
+                            isActive = isPageActive,
+                            isUserPaused = isUserPaused,
+                            isMuted = isMuted,
+                            progress = playbackProgress,
+                            onProgressChanged = { p -> playbackProgress = p },
+                            onWatchSample = { _, _ -> },
+                            onTogglePlay = { isUserPaused = !isUserPaused },
+                            onToggleMute = { isMuted = !isMuted },
+                            onLike = { onToggleLikeDirectory(aiPost.id) },
+                            onOpenComments = {
+                                activeCommentAiReel = aiPost
+                                commentDraft = ""
+                            },
+                            onShare = {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Watch @${persona.handle}'s Reel on FameGram: \"${aiPost.caption}\""
+                                    )
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Reel"))
+                                }
+                            },
+                            onSave = { onToggleSaveDirectory(aiPost.id) },
+                            onReport = { onReportContent(aiPost.id, "Inappropriate AI Reel") },
+                            onCreatorClick = { onOpenPersonaProfile(persona) },
+                            onPromoteClick = null,
+                            onNotInterested = { onNotInterested(aiPost.id) },
+                            onOpenAudioInfo = { activeAudioInfo = ("${persona.niche} Original Sound" to "@${persona.handle}") }
+                        )
+                    }
                 }
             }
         }
@@ -328,7 +429,7 @@ fun ReelsScreen(
                     IconButton(
                         onClick = { isMuted = !isMuted },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("reels_mute_toggle")
                     ) {
                         Icon(
@@ -345,7 +446,7 @@ fun ReelsScreen(
                     contentColor = Color(0xFF1A1002),
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .testTag("reels_create_fab")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Create Reel")
@@ -487,6 +588,76 @@ fun ReelsScreen(
                             if (commentDraft.isNotBlank()) {
                                 val next = listOf("${profile.username}|${commentDraft.trim()}") + currentList
                                 localCuratedComments[curatedTarget.id] = next
+                                commentDraft = ""
+                            }
+                        }
+                    ) {
+                        Text("Post")
+                    }
+                }
+            }
+        }
+    }
+
+    // Comments Sheet for AI Creator Reel
+    val aiReelTarget = activeCommentAiReel
+    if (aiReelTarget != null) {
+        val currentList = localCuratedComments[aiReelTarget.id] ?: listOf(
+            "kai.studio|The pacing on this cut is super clean!",
+            "nova.frames|Drop the lighting setup for this clip"
+        )
+        ModalBottomSheet(
+            onDismissRequest = { activeCommentAiReel = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Comments (${formatCompactCount(aiReelTarget.commentsCount + localCuratedComments[aiReelTarget.id].orEmpty().size)})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(10.dp))
+                currentList.take(8).forEach { entry ->
+                    val parts = entry.split("|", limit = 2)
+                    val author = parts.getOrNull(0) ?: "creator"
+                    val body = parts.getOrNull(1) ?: entry
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CreatorAvatar(initials = author.take(2), size = 30.dp)
+                        Column {
+                            Text("@$author", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(body, fontSize = 13.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = commentDraft,
+                        onValueChange = { commentDraft = it.take(300) },
+                        placeholder = { Text("Comment on @${aiReelTarget.persona.handle}'s reel...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (commentDraft.isNotBlank()) {
+                                val next = listOf("${profile.username}|${commentDraft.trim()}") + currentList
+                                localCuratedComments[aiReelTarget.id] = next
                                 commentDraft = ""
                             }
                         }

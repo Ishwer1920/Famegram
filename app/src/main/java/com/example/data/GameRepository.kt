@@ -215,15 +215,17 @@ class GameRepository(
 
     fun observeCreatorProfiles(userId: String): Flow<List<CreatorProfileSlot>> = flow {
         val uid = requireUserId(userId)
-        val path = "users/$uid/profiles"
         emitAll(
             userDoc(uid).collection("profiles")
-                .orderBy("createdAt", Query.Direction.ASCENDING)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
                         CreatorProfileSlot::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<CreatorProfileSlot> { !it.isPrimary }
+                            .thenBy { it.createdAtEpochMs }
+                            .thenBy { it.id }
                     )
                 }
                 .catch { emit(emptyList()) }
@@ -274,7 +276,7 @@ class GameRepository(
                 "followerCount" to slot.followerCount.coerceAtLeast(0L),
                 "followingCount" to slot.followingCount.coerceAtLeast(0L),
                 "coins" to slot.coins.coerceAtLeast(0L),
-                "reputation" to slot.reputation.coerceIn(0L, 1000L),
+                "reputation" to slot.reputation.coerceIn(0L, 100_000L),
                 "totalLikes" to slot.totalLikes.coerceAtLeast(0L),
                 "totalComments" to slot.totalComments.coerceAtLeast(0L),
                 "totalShares" to slot.totalShares.coerceAtLeast(0L),
@@ -310,7 +312,13 @@ class GameRepository(
                 "profileFrameAnimationSpeed" to slot.profileFrameAnimationSpeed.coerceIn(0.5f, 1.5f),
                 "profileFrameAnimationIntensity" to slot.profileFrameAnimationIntensity.coerceIn(0.3f, 1.3f),
                 "profileFrameUpdatedAt" to slot.profileFrameUpdatedAt.coerceAtLeast(0L),
-                "createdAtEpochMs" to slot.createdAtEpochMs.coerceAtLeast(0L),
+                "isCelebrityProfile" to slot.isCelebrityProfile,
+                "celebrityPersonaId" to slot.celebrityPersonaId.take(80),
+                "celebrityTrialStartedAtEpochMs" to slot.celebrityTrialStartedAtEpochMs.coerceAtLeast(0L),
+                "createdAtEpochMs" to (
+                    if (slot.createdAtEpochMs > 0L) slot.createdAtEpochMs
+                    else existingSnap.getLong("createdAtEpochMs") ?: System.currentTimeMillis()
+                    ).coerceAtLeast(0L),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!existingSnap.exists()) {
@@ -391,6 +399,8 @@ class GameRepository(
                 "profileFrameColor" to slot.profileFrameColor.take(16),
                 "profileFrameAnimationSpeed" to slot.profileFrameAnimationSpeed.coerceIn(0.5f, 1.5f),
                 "profileFrameAnimationIntensity" to slot.profileFrameAnimationIntensity.coerceIn(0.3f, 1.3f),
+                "isCelebrityProfile" to slot.isCelebrityProfile,
+                "celebrityPersonaId" to slot.celebrityPersonaId.take(80),
                 "updatedAtEpochMs" to System.currentTimeMillis()
             )
             db.collection("public_profiles").document(docId).set(payload).await()
@@ -1578,6 +1588,9 @@ class GameRepository(
                 "keepOriginalAudio" to post.keepOriginalAudio,
                 "promotedCommunityId" to post.promotedCommunityId.take(120),
                 "promotedCommunityName" to post.promotedCommunityName.take(80),
+                "promotedProfileId" to post.promotedProfileId.take(64),
+                "promotedProfileHandle" to post.promotedProfileHandle.take(40),
+                "promotedProfileDisplayName" to post.promotedProfileDisplayName.take(60),
                 "qualityScore" to post.qualityScore.coerceIn(1L, 100L),
                 "viralBoost" to post.viralBoost,
                 "likesCount" to post.likesCount.coerceAtLeast(0L),
@@ -1669,6 +1682,9 @@ class GameRepository(
                 "keepOriginalAudio" to story.keepOriginalAudio,
                 "promotedCommunityId" to story.promotedCommunityId.take(120),
                 "promotedCommunityName" to story.promotedCommunityName.take(80),
+                "promotedProfileId" to story.promotedProfileId.take(64),
+                "promotedProfileHandle" to story.promotedProfileHandle.take(40),
+                "promotedProfileDisplayName" to story.promotedProfileDisplayName.take(60),
                 "mentions" to story.mentions.take(10),
                 "location" to story.location.take(80),
                 "pollQuestion" to story.pollQuestion.take(140),

@@ -61,6 +61,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.formatCompactCount
+import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
 import com.example.engine.CommunityDiscoveryEngine
 import com.example.engine.CommunityLeagueEngine
@@ -119,9 +121,8 @@ internal fun resolveDistinctCommunityCoverKey(community: Community): String {
     val raw = community.coverPreset.trim()
     val isGenericDefault = raw.isBlank() ||
         raw == MediaLibraryCatalog.DEFAULT_PRESET_KEY ||
-        raw == "preset_gaming" ||
-        raw == "preset_studio"
-    if (!isGenericDefault) return raw
+        raw.startsWith("preset_")
+    if (!isGenericDefault && raw.startsWith("avatar_")) return raw
 
     val normalizedCat = community.category.trim().lowercase()
     val mappedCatalogCategory = when {
@@ -140,7 +141,7 @@ internal fun resolveDistinctCommunityCoverKey(community: Community): String {
         mappedPool.isNotEmpty() -> mappedPool
         else -> MediaLibraryCatalog.ASSETS
     }
-    if (pool.isEmpty()) return raw.ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY }
+    if (pool.isEmpty()) return AvatarCatalog.sceneKeyForNiche(community.id.ifBlank { community.name }, community.category)
     val seed = abs((community.id.ifBlank { community.name } + "|" + normalizedCat).hashCode())
     return pool[seed % pool.size].key
 }
@@ -311,7 +312,7 @@ fun CommunitiesHubScreen(
                     value = searchInput,
                     onValueChange = { searchInput = it },
                     placeholder = { Text("Search communities, niches, hosts...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search communities") },
                     trailingIcon = {
                         if (searchInput.isNotEmpty()) {
                             IconButton(onClick = { searchInput = "" }) {
@@ -320,7 +321,13 @@ fun CommunitiesHubScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("communities_search_input")
@@ -715,14 +722,15 @@ private fun FeaturedCommunityCarouselCard(
     val resolvedCoverKey = remember(community.id, community.coverPreset, community.category) {
         resolveDistinctCommunityCoverKey(community)
     }
-    LiquidGlassCard(
-        variant = GlassVariant.CARD,
-        cornerRadius = 20.dp,
-        contentPadding = PaddingValues(0.dp),
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 6.dp,
         modifier = Modifier
-            .width(248.dp)
-            .height(152.dp)
-            .clickable(onClick = onOpen)
+            .width(264.dp)
+            .height(166.dp)
             .testTag("featured_comm_${community.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -730,39 +738,68 @@ private fun FeaturedCommunityCarouselCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.82f))))
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x4408090F),
+                            0.45f to Color(0x6608090F),
+                            1f to Color(0xEE08090F)
+                        )
+                    )
             )
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp),
+                    .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (rank != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = FameGold) {
-                        Text("#$rank", color = Color.Black, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Surface(shape = RoundedCornerShape(50), color = FameGold) {
+                        Text(
+                            "#$rank",
+                            color = Color.Black,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
                 }
-                Surface(shape = RoundedCornerShape(8.dp), color = Color.Black.copy(alpha = 0.65f)) {
-                    Text(community.category, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.56f),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f))
+                ) {
+                    Text(
+                        community.category,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
                 }
             }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(community.name, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        community.name,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (community.verifiedCommunity) {
-                        Icon(Icons.Default.Verified, contentDescription = "Verified", tint = FameAmber, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Verified, contentDescription = "Verified", tint = FameAmber, modifier = Modifier.size(15.dp))
                     }
                 }
                 Text(
                     "${formatCompactCount(community.reconciledMemberCount)} members" +
                         if (ranked.growth24h > 0L) " • +${formatCompactCount(ranked.growth24h)} (24h)" else "",
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = Color(0xFFD6D8E6),
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -781,64 +818,107 @@ private fun CommunityHubCard(
     val community = ranked.community
     val isJoined = CommunityDiscoveryEngine.isProfileMember(community, profile)
     val isPending = !isJoined && CommunityDiscoveryEngine.isProfilePendingApproval(community, profile)
-    val tier = CommunityLeagueEngine.LeagueTier.forMemberCount(community.reconciledMemberCount)
     val resolvedCoverKey = remember(community.id, community.coverPreset, community.category) {
         resolveDistinctCommunityCoverKey(community)
     }
 
-    LiquidGlassCard(
-        variant = GlassVariant.CARD,
-        cornerRadius = 20.dp,
-        contentPadding = PaddingValues(0.dp),
+    Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
             .testTag("community_card_${community.id}")
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(142.dp)
             ) {
                 MediaArtwork(mediaKey = resolvedCoverKey, contentDescription = community.name, modifier = Modifier.fillMaxSize())
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0x3D08090F),
+                                0.48f to Color(0x6608090F),
+                                1f to Color(0xEB08090F)
+                            )
+                        )
                 )
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (rank != null) {
-                        Surface(shape = RoundedCornerShape(8.dp), color = FameGold) {
-                            Text("#$rank", style = MaterialTheme.typography.labelSmall, color = Color.Black, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (rank != null) {
+                            Surface(shape = RoundedCornerShape(50), color = FameGold) {
+                                Text(
+                                    "#$rank",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.56f),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Text(
+                                community.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
                         }
                     }
-                    Surface(shape = RoundedCornerShape(8.dp), color = Color.Black.copy(alpha = 0.65f)) {
+                    Surface(shape = RoundedCornerShape(50), color = Color.Black.copy(alpha = 0.56f)) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(if (community.isPrivate) Icons.Default.Lock else Icons.Default.Public, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
-                            Text(if (community.isPrivate) "Private" else "Public", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Icon(
+                                if (community.isPrivate) Icons.Default.Lock else Icons.Default.Public,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                if (community.isPrivate) "Private" else "Public",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
                         }
-                    }
-                    Surface(shape = RoundedCornerShape(8.dp), color = FameAmber) {
-                        Text(community.category, style = MaterialTheme.typography.labelSmall, color = Color.Black, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                     }
                 }
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(12.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(community.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            community.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (community.verifiedCommunity) {
                             Icon(Icons.Default.Verified, contentDescription = "Verified", tint = FameAmber, modifier = Modifier.size(16.dp))
                         }
@@ -849,55 +929,61 @@ private fun CommunityHubCard(
                     )
                     Text(
                         "${formatCompactCount(community.reconciledMemberCount)} members" +
-                            (if (activeSim > 0L) " • Active ${formatCompactCount(activeSim)}" else "") +
+                            (if (activeSim > 0L) " • ${formatCompactCount(activeSim)} active" else "") +
                             " • Health ${community.healthScore}/100",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.90f)
+                        color = Color(0xFFDCE0EE)
                     )
                 }
             }
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = ranked.reason,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            community.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    when {
-                        isJoined -> OutlinedButton(
-                            onClick = onToggleJoin,
-                            modifier = Modifier.testTag("community_join_btn_${community.id}")
-                        ) { Text("Joined") }
-                        isPending -> OutlinedButton(
-                            onClick = onToggleJoin,
-                            modifier = Modifier.testTag("community_join_btn_${community.id}")
-                        ) { Text("Requested") }
-                        else -> Button(
-                            onClick = onToggleJoin,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.testTag("community_join_btn_${community.id}")
-                        ) { Text(if (community.isPrivate) "Request" else "Join", fontWeight = FontWeight.Bold) }
-                    }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = ranked.reason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        community.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                when {
+                    isJoined -> OutlinedButton(
+                        onClick = onToggleJoin,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("community_join_btn_${community.id}")
+                    ) { Text("Joined", fontWeight = FontWeight.Bold) }
+                    isPending -> OutlinedButton(
+                        onClick = onToggleJoin,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("community_join_btn_${community.id}")
+                    ) { Text("Requested", fontWeight = FontWeight.Bold) }
+                    else -> Button(
+                        onClick = onToggleJoin,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("community_join_btn_${community.id}")
+                    ) { Text(if (community.isPrivate) "Request" else "Join", fontWeight = FontWeight.ExtraBold) }
                 }
             }
         }

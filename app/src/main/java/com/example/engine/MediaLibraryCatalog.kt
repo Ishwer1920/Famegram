@@ -4,15 +4,12 @@ import com.example.R
 import com.example.model.CuratedMediaAsset
 
 /**
- * Curated EVOKIN STUDIOS Visual Preset Library (Phase 3).
- *
- * Removes older generic presets ("Morning Studio Coffee", "Coastal Sunset Cliffs", etc.)
- * while preserving preferred atmospheric/editorial styles (Alpine Pine Ridge, Monsoon Valley Mist,
- * Concrete & Glass Atrium) alongside high-resolution photographic presets across 8 cohesive categories.
+ * Curated EVOKIN STUDIOS Visual Preset Library backed entirely by real, high-resolution
+ * bundled photographic drawables (16 scenes across 8 editorial categories, zero legacy images).
  */
 object MediaLibraryCatalog {
 
-    const val DEFAULT_PRESET_KEY = "curated_cinematic_alpine_lake"
+    const val DEFAULT_PRESET_KEY = "avatar_scene_01"
 
     val CATEGORIES = listOf(
         "All",
@@ -29,203 +26,227 @@ object MediaLibraryCatalog {
     val ASSETS: List<CuratedMediaAsset> = listOf(
         // 1. Cinematic Landscapes
         CuratedMediaAsset(
-            key = "curated_cinematic_alpine_lake",
-            title = "Alpine Twilight Lake",
+            key = "avatar_scene_06",
+            title = "Misty Alpine Lake",
             category = "Cinematic Landscapes",
             photographerCredit = "EVOKIN STUDIOS Collection",
-            licenseNote = "Licensed In-App Editorial Photo",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#162636",
             secondaryHex = "#2E4D66",
             accentHex = "#9EC5E6",
-            drawableRes = R.drawable.img_preset_cinematic_landscape
+            drawableRes = R.drawable.img_avatar_scene_06
         ),
         CuratedMediaAsset(
-            key = "curated_nature_alpine",
-            title = "Alpine Pine Ridge",
+            key = "avatar_scene_02",
+            title = "Northern Lights Peak",
             category = "Cinematic Landscapes",
-            photographerCredit = "EVOKIN Nature Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#1B3B2B",
-            secondaryHex = "#3E6B48",
-            accentHex = "#A8C69F"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#0D2B28",
+            secondaryHex = "#195E4F",
+            accentHex = "#6EF2C0",
+            drawableRes = R.drawable.img_avatar_scene_02
         ),
 
-        // 2. Minimal Architecture (Preserving Concrete & Glass styles)
+        // 2. Minimal Architecture
         CuratedMediaAsset(
-            key = "curated_arch_minimal_gallery",
-            title = "Sunlit Concrete Courtyard",
+            key = "avatar_scene_16",
+            title = "Glass Atrium Museum",
             category = "Minimal Architecture",
             photographerCredit = "EVOKIN STUDIOS Collection",
-            licenseNote = "Licensed In-App Editorial Photo",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#2A2B2E",
             secondaryHex = "#6E6A63",
             accentHex = "#E6D3B3",
-            drawableRes = R.drawable.img_preset_minimal_architecture
+            drawableRes = R.drawable.img_avatar_scene_16
         ),
         CuratedMediaAsset(
-            key = "curated_arch_brutalist",
-            title = "Concrete & Glass Atrium",
+            key = "curated_arch_minimal_gallery",
+            title = "Curved Daylight Gallery",
             category = "Minimal Architecture",
             photographerCredit = "EVOKIN Architecture Archive",
-            licenseNote = "Original Editorial Backdrop",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#26282A",
             secondaryHex = "#5A6066",
-            accentHex = "#D8CFC4"
-        ),
-        CuratedMediaAsset(
-            key = "curated_arch_glass_pavilion",
-            title = "Glass Pavilion Horizon",
-            category = "Minimal Architecture",
-            photographerCredit = "EVOKIN Architecture Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#1B2834",
-            secondaryHex = "#4C6A80",
-            accentHex = "#CBE3F5"
+            accentHex = "#D8CFC4",
+            drawableRes = R.drawable.img_avatar_scene_16
         ),
 
         // 3. Urban Photography
         CuratedMediaAsset(
-            key = "curated_street_rain",
-            title = "After-Rain Boulevard",
+            key = "avatar_scene_03",
+            title = "Neon Rain Tokyo",
             category = "Urban Photography",
             photographerCredit = "EVOKIN STUDIOS Collection",
-            licenseNote = "Licensed In-App Editorial Photo",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#151922",
             secondaryHex = "#374357",
             accentHex = "#E08E45",
-            drawableRes = R.drawable.img_preset_urban_dusk
+            drawableRes = R.drawable.img_avatar_scene_03
         ),
         CuratedMediaAsset(
-            key = "curated_street_metro",
-            title = "Golden Hour Crosswalk",
+            key = "avatar_scene_11",
+            title = "Cyberpunk Supercar Night",
             category = "Urban Photography",
-            photographerCredit = "EVOKIN Urban Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#2B211E",
-            secondaryHex = "#7C4D3B",
-            accentHex = "#F2B880"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#0F172A",
+            secondaryHex = "#1E3A5F",
+            accentHex = "#38BDF8",
+            drawableRes = R.drawable.img_avatar_scene_11
         ),
 
-        // 4. Nature & Travel (Preserving Monsoon style)
+        // 4. Nature & Travel
         CuratedMediaAsset(
-            key = "curated_nature_mist",
-            title = "Monsoon Valley Mist",
+            key = "avatar_scene_05",
+            title = "Turquoise Cliff Cove",
             category = "Nature & Travel",
-            photographerCredit = "EVOKIN Nature Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#1E2D2F",
-            secondaryHex = "#486B6B",
-            accentHex = "#B7D3CE"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#0E4F66",
+            secondaryHex = "#1E88A8",
+            accentHex = "#80E5FF",
+            drawableRes = R.drawable.img_avatar_scene_05
         ),
         CuratedMediaAsset(
-            key = "curated_travel_desert",
-            title = "Dune Horizon Trail",
+            key = "avatar_scene_07",
+            title = "Kyoto Sakura Canal",
             category = "Nature & Travel",
-            photographerCredit = "EVOKIN Travel Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#7A4B2A",
-            secondaryHex = "#C98A4B",
-            accentHex = "#F5DFB0"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#4A2536",
+            secondaryHex = "#9D5372",
+            accentHex = "#FFD1E3",
+            drawableRes = R.drawable.img_avatar_scene_07
         ),
 
         // 5. Lifestyle Photography
         CuratedMediaAsset(
-            key = "curated_lifestyle_books",
-            title = "Sunday Reading Corner",
+            key = "avatar_scene_15",
+            title = "Rainy Cafe Window",
             category = "Lifestyle Photography",
-            photographerCredit = "EVOKIN Lifestyle Archive",
-            licenseNote = "Original Editorial Backdrop",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#3E2F28",
             secondaryHex = "#8D6E5E",
-            accentHex = "#EFE3D8"
+            accentHex = "#F5CBA7",
+            drawableRes = R.drawable.img_avatar_scene_15
         ),
         CuratedMediaAsset(
-            key = "curated_fashion_linen",
-            title = "Editorial Linen Lookbook",
+            key = "avatar_scene_10",
+            title = "Rooftop Sunset Skyline",
             category = "Lifestyle Photography",
-            photographerCredit = "EVOKIN Style Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#3B312B",
-            secondaryHex = "#8C7568",
-            accentHex = "#E6D9CE"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#2B1E36",
+            secondaryHex = "#8C5268",
+            accentHex = "#FDB97D",
+            drawableRes = R.drawable.img_avatar_scene_10
         ),
 
         // 6. Modern Interiors
         CuratedMediaAsset(
-            key = "curated_interior_linen",
-            title = "Sunlit Linen Sanctuary",
+            key = "avatar_scene_13",
+            title = "Marble Skyline Penthouse",
             category = "Modern Interiors",
             photographerCredit = "EVOKIN STUDIOS Collection",
-            licenseNote = "Licensed In-App Editorial Photo",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#423931",
             secondaryHex = "#9B8977",
             accentHex = "#F3E8D9",
-            drawableRes = R.drawable.img_preset_modern_interior
+            drawableRes = R.drawable.img_avatar_scene_13
         ),
         CuratedMediaAsset(
-            key = "curated_fitness_studio",
-            title = "Minimalist Daylight Loft",
+            key = "curated_interior_warm_loft",
+            title = "Warm Espresso Loft",
             category = "Modern Interiors",
             photographerCredit = "EVOKIN Interiors Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#2A3631",
-            secondaryHex = "#627C71",
-            accentHex = "#DAE5DF"
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#3A2C25",
+            secondaryHex = "#7A5D4D",
+            accentHex = "#F0D1B4",
+            drawableRes = R.drawable.img_avatar_scene_15
+        ),
+        CuratedMediaAsset(
+            key = "curated_studio_editorial_portrait",
+            title = "Editorial Keylight Studio",
+            category = "Lifestyle Photography",
+            photographerCredit = "EVOKIN Portrait Studio",
+            licenseNote = "High-Res In-App Portrait",
+            primaryHex = "#24192E",
+            secondaryHex = "#6D3C7A",
+            accentHex = "#F9A8D4",
+            drawableRes = R.drawable.img_avatar_char_01
         ),
 
         // 7. Creative Studio
         CuratedMediaAsset(
-            key = "curated_art_gallery",
-            title = "Sculpture Gallery Light",
+            key = "avatar_scene_09",
+            title = "RGB Streaming Rig",
             category = "Creative Studio",
-            photographerCredit = "EVOKIN Fine Art Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#232129",
-            secondaryHex = "#645C75",
-            accentHex = "#E4DCEF"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#141029",
+            secondaryHex = "#3B2878",
+            accentHex = "#22D3EE",
+            drawableRes = R.drawable.img_avatar_scene_09
         ),
         CuratedMediaAsset(
-            key = "curated_art_canvas",
-            title = "Warm Ochre Studio Canvas",
+            key = "avatar_scene_12",
+            title = "Vinyl Music Studio",
             category = "Creative Studio",
-            photographerCredit = "EVOKIN Fine Art Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#5A3321",
-            secondaryHex = "#BA6E3E",
-            accentHex = "#F2D0A4"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#2A1F18",
+            secondaryHex = "#6E4B32",
+            accentHex = "#F2B880",
+            drawableRes = R.drawable.img_avatar_scene_12
         ),
         CuratedMediaAsset(
-            key = "curated_tech_synth",
-            title = "Analog Audio Workstation",
+            key = "avatar_scene_14",
+            title = "Concert Laser Stage",
             category = "Creative Studio",
-            photographerCredit = "EVOKIN Studio Archive",
-            licenseNote = "Original Editorial Backdrop",
-            primaryHex = "#141A24",
-            secondaryHex = "#2D3B55",
-            accentHex = "#7FA6D6"
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#200C38",
+            secondaryHex = "#7E22CE",
+            accentHex = "#FACC15",
+            drawableRes = R.drawable.img_avatar_scene_14
         ),
 
         // 8. Sunset & Atmosphere
         CuratedMediaAsset(
-            key = "curated_sunset_dunes",
-            title = "Coastal Dune Twilight",
+            key = "avatar_scene_01",
+            title = "Lavender Sunset Villa",
             category = "Sunset & Atmosphere",
             photographerCredit = "EVOKIN STUDIOS Collection",
-            licenseNote = "Licensed In-App Editorial Photo",
-            primaryHex = "#2E1C28",
-            secondaryHex = "#B85C3A",
-            accentHex = "#F8CF58",
-            drawableRes = R.drawable.img_preset_sunset_atmosphere
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#3B235A",
+            secondaryHex = "#9E5CA8",
+            accentHex = "#FFBE76",
+            drawableRes = R.drawable.img_avatar_scene_01
         ),
         CuratedMediaAsset(
-            key = "curated_arch_courtyard",
-            title = "Terracotta Dusk Arches",
+            key = "avatar_scene_04",
+            title = "Twilight Sahara Dunes",
             category = "Sunset & Atmosphere",
-            photographerCredit = "EVOKIN Atmosphere Archive",
-            licenseNote = "Original Editorial Backdrop",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
             primaryHex = "#6B3A2C",
             secondaryHex = "#B5654B",
-            accentHex = "#F2D5B8"
+            accentHex = "#F2D5B8",
+            drawableRes = R.drawable.img_avatar_scene_04
+        ),
+        CuratedMediaAsset(
+            key = "avatar_scene_08",
+            title = "Cosmic Nebula Sky",
+            category = "Sunset & Atmosphere",
+            photographerCredit = "EVOKIN STUDIOS Collection",
+            licenseNote = "High-Res In-App Scene",
+            primaryHex = "#120B2E",
+            secondaryHex = "#4C1D95",
+            accentHex = "#E879F9",
+            drawableRes = R.drawable.img_avatar_scene_08
         )
     )
 

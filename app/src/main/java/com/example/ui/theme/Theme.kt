@@ -256,7 +256,7 @@ fun FameGramTheme(
 }
 
 /**
- * Clean 2x2 editorial theme selector usable in both Settings and Onboarding for instant switching.
+ * Modern 2x2 studio theme showcase with live mini UI previews usable in Onboarding & Settings.
  */
 @Composable
 fun ThemeModeSelectorGrid(
@@ -267,85 +267,192 @@ fun ThemeModeSelectorGrid(
     val rows = ThemeMode.entries.chunked(2)
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         rows.forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 pair.forEach { mode ->
                     val isSelected = mode == selectedMode
                     val borderColor = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
+                        mode.previewPrimaryAccent
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                     }
+                    val cardSurface = if (isSelected) {
+                        mode.previewPrimaryAccent.copy(alpha = 0.10f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    }
+                    val previewTextColor = if (mode.isDark) Color(0xFFE5E7EB) else Color(0xFF1E293B)
+
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(20.dp),
+                        color = cardSurface,
                         border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable { onSelectMode(mode) }
                             .testTag("theme_option_${mode.id.lowercase()}")
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Mini live palette swatch bar
+                            // Sleek mini app-interface preview frame
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .height(92.dp)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(mode.previewCanvas)
-                                    .border(1.dp, Color.Gray.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
-                                    .padding(6.dp)
+                                    .border(
+                                        1.dp,
+                                        if (mode.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(9.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.align(Alignment.CenterStart),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    // Mini top bar + mode pill
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(12.dp)
+                                                    .clip(CircleShape)
+                                                    .background(mode.previewPrimaryAccent)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 36.dp, height = 6.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(previewTextColor.copy(alpha = 0.72f))
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(mode.previewPrimaryAccent.copy(alpha = 0.2f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (mode.isDark) "DARK" else "LIGHT",
+                                                color = mode.previewPrimaryAccent,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 0.6.sp
+                                            )
+                                        }
+                                    }
+
+                                    // Mini surface card inside theme preview
                                     Box(
                                         modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(9.dp))
                                             .background(mode.previewSurface)
-                                            .border(1.dp, Color.Gray.copy(alpha = 0.3f), CircleShape)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(mode.previewPrimaryAccent)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(mode.previewSecondaryAccent)
-                                    )
+                                            .padding(horizontal = 7.dp, vertical = 6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.align(Alignment.CenterStart),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(mode.previewSecondaryAccent.copy(alpha = 0.85f))
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(width = 46.dp, height = 5.dp)
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(previewTextColor.copy(alpha = 0.65f))
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(width = 28.dp, height = 4.dp)
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(previewTextColor.copy(alpha = 0.28f))
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Mini bottom accent pill bar
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 38.dp, height = 10.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(mode.previewPrimaryAccent)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(mode.previewPrimaryAccent)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(mode.previewSecondaryAccent)
+                                            )
+                                        }
+                                    }
                                 }
+
                                 if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = "Selected theme",
-                                        tint = mode.previewPrimaryAccent,
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.CenterEnd)
-                                            .size(18.dp)
-                                    )
+                                            .align(Alignment.BottomEnd)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(mode.previewCanvas)
+                                            .padding(2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Selected theme",
+                                            tint = mode.previewPrimaryAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+                            Column(
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = mode.displayName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -160,41 +160,40 @@ fun AnimatedBrandIntroScreen(
     }
 
     LaunchedEffect(Unit) {
-        // Stage 1: Converging energy arcs ignite the aperture core
-        cometConverge.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+        // Stage 1: Fast converging energy arcs ignite the aperture core
+        cometConverge.animateTo(1f, animationSpec = tween(200, easing = FastOutSlowInEasing))
 
-        // Stage 2: Shockwave ripple + rotational iris unfold of the new FameGram logo
+        // Stage 2: Shockwave ripple + rotational iris unfold of the FameGram logo
         launch {
-            shockwaveProgress.animateTo(1f, animationSpec = tween(640, easing = FastOutSlowInEasing))
+            shockwaveProgress.animateTo(1f, animationSpec = tween(320, easing = FastOutSlowInEasing))
         }
         launch {
-            logoRotation.animateTo(0f, animationSpec = tween(720, easing = FastOutSlowInEasing))
+            logoRotation.animateTo(0f, animationSpec = tween(340, easing = FastOutSlowInEasing))
         }
         launch {
             emblemScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
                 )
             )
         }
-        logoReveal.animateTo(1f, animationSpec = tween(580, easing = FastOutSlowInEasing))
+        logoReveal.animateTo(1f, animationSpec = tween(260, easing = FastOutSlowInEasing))
 
         // Stage 3: Top-right 4-point starburst glint + celestial orbital ring + wordmark reveal
         showBrandTitle = true
         launch {
-            starFlash.animateTo(1f, animationSpec = tween(520, easing = FastOutSlowInEasing))
+            starFlash.animateTo(1f, animationSpec = tween(260, easing = FastOutSlowInEasing))
         }
         launch {
-            letterTracking.animateTo(0.8f, animationSpec = tween(640, easing = FastOutSlowInEasing))
+            letterTracking.animateTo(0.8f, animationSpec = tween(280, easing = FastOutSlowInEasing))
         }
-        orbitSettle.animateTo(1f, animationSpec = tween(440, easing = FastOutSlowInEasing))
+        orbitSettle.animateTo(1f, animationSpec = tween(200, easing = FastOutSlowInEasing))
         showTagline = true
-        delay(180)
         showStudioCredit = true
 
-        delay(980)
+        delay(220)
         if (!finished) {
             finished = true
             onFinished()

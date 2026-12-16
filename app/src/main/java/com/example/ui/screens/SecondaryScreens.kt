@@ -974,23 +974,14 @@ fun EditProfileAndPreviewScreen(
                                 Text("Profile Frames")
                             }
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(CURATED_MEDIA_PRESETS, key = { it.key }) { preset ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (avatarPreset == preset.key) 2.5.dp else 1.dp,
-                                            color = if (avatarPreset == preset.key) BrandCoral else MaterialTheme.colorScheme.outline,
-                                            shape = CircleShape
-                                        )
-                                        .clickable { avatarPreset = preset.key }
-                                ) {
-                                    MediaArtwork(preset.key, preset.label, Modifier.fillMaxSize())
-                                }
-                            }
-                        }
+                        com.example.ui.components.InteractiveAvatarPickerBox(
+                            selectedAvatarKey = avatarPreset,
+                            onSelectAvatar = { avatarPreset = it },
+                            onPickCustomPhoto = {
+                                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            gridHeight = 250.dp
+                        )
                     }
                 }
 

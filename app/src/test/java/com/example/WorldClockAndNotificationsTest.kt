@@ -270,9 +270,9 @@ class WorldClockAndNotificationsTest {
     }
 
     @Test
-    fun celebrityDirectory_coversAll12RequestedCategories() {
+    fun celebrityDirectory_coversAllRequestedCategories() {
         val categories = CelebrityCatalog.DIRECTORY_CATEGORIES.filter { it != "All" }
-        assertEquals(12, categories.size)
+        assertEquals(13, categories.size)
         categories.forEach { cat ->
             val matched = CelebrityCatalog.DIRECTORY.filter { CelebrityCatalog.matchesCategory(it, cat) }
             assertTrue("Expected at least one persona in category '$cat'", matched.isNotEmpty())

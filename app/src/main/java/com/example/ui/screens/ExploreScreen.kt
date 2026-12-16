@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.Tune
@@ -41,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -57,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -66,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.formatCompactCount
+import com.example.engine.AvatarCatalog
 import com.example.engine.CelebrityCatalog
 import com.example.engine.ReelsCatalog
 import com.example.model.AiCharacter
@@ -339,38 +346,6 @@ fun ExploreScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Explore & Search",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            onClick = onOpenCommunitiesHub,
-                            shape = RoundedCornerShape(18.dp),
-                            color = BrandAmber.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.5f)),
-                            modifier = Modifier.testTag("explore_open_communities_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Groups, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(16.dp))
-                                Text("Clubs", color = BrandAmber, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-                FictionalSimulationBadge(
-                    text = "Global Search covers creators, celebrities, posts, reels, #hashtags, communities & live"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -380,7 +355,7 @@ fun ExploreScreen(
                             query = it
                             visiblePeopleLimit = 12
                         },
-                        placeholder = { Text("Search people, creators, #tags, reels, clubs...") },
+                        placeholder = { Text("Search creators, reels, #tags, clubs...") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
@@ -392,7 +367,13 @@ fun ExploreScreen(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { submitQuery(query) }),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(searchFocusRequester)
@@ -400,21 +381,40 @@ fun ExploreScreen(
                     )
                     Surface(
                         onClick = { showDiscoveryPrefsSheet = true },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             1.dp,
-                            if (profile.discoveryCreatorPreference != "ALL") BrandAmber else MaterialTheme.colorScheme.outline
+                            if (profile.discoveryCreatorPreference != "ALL") BrandAmber else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(48.dp)
                             .testTag("explore_discovery_prefs_btn")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Discovery Preferences",
-                                tint = BrandAmber
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenCommunitiesHub,
+                        shape = CircleShape,
+                        color = BrandAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("explore_open_communities_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = "Communities Hub",
+                                tint = BrandAmber,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -614,6 +614,21 @@ fun ExploreScreen(
             }
         }
 
+        // Instagram-Style 3-Column Visual Explore Mosaic Grid (when browsing without typing a search query)
+        if (normalizedQuery.isEmpty() && (searchTab == "All" || searchTab == "Posts" || searchTab == "Reels")) {
+            item(key = "instagram_explore_mosaic_grid") {
+                val mosaicPersonas = remember(filteredDirectory) { filteredDirectory.take(12) }
+                if (mosaicPersonas.size >= 6) {
+                    InstagramExploreMosaicSection(
+                        personas = mosaicPersonas,
+                        reels = matchingReels.take(4),
+                        onOpenPersona = onOpenPersonaProfile,
+                        onOpenReels = onOpenReels
+                    )
+                }
+            }
+        }
+
         // FameGram 7.1: Emerging Creators Discovery Row (Simulated)
         if (query.isBlank() && (searchTab == "All" || searchTab == "Creators")) {
             item(key = "emerging_creators_discovery_row") {
@@ -659,7 +674,7 @@ fun ExploreScreen(
                                             CreatorAvatar(
                                                 initials = rec.persona.name.take(2).uppercase(),
                                                 colorHex = rec.persona.avatarColorHex,
-                                                mediaKey = rec.persona.samplePostMediaKey,
+                                                mediaKey = AvatarCatalog.avatarKeyForPersona(rec.persona.id, rec.persona.name, rec.persona.niche),
                                                 size = 38.dp
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
@@ -952,7 +967,15 @@ fun ExploreScreen(
                                         CreatorAvatar(
                                             initials = character.initials,
                                             colorHex = character.avatarColorHex,
-                                            mediaKey = character.avatarMediaKey,
+                                            mediaKey = if (character.avatarMediaKey.startsWith("avatar_")) {
+                                                character.avatarMediaKey
+                                            } else {
+                                                AvatarCatalog.avatarKeyForPersona(
+                                                    character.characterId,
+                                                    character.displayName,
+                                                    character.contentCategories.firstOrNull().orEmpty()
+                                                )
+                                            },
                                             size = 44.dp
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
@@ -1291,6 +1314,7 @@ fun ExploreScreen(
                                 initials = persona.initials,
                                 colorHex = persona.avatarColorHex,
                                 accentHex = persona.accentColorHex,
+                                mediaKey = AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche),
                                 size = 52.dp,
                                 showStoryRing = true
                             )
@@ -1377,3 +1401,187 @@ fun ExploreScreen(
         }
     }
 }
+
+@Composable
+private fun InstagramExploreMosaicSection(
+    personas: List<DirectoryPersona>,
+    reels: List<com.example.engine.DiscoveryReelVideo>,
+    onOpenPersona: (DirectoryPersona) -> Unit,
+    onOpenReels: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("explore_instagram_mosaic_grid"),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        // Block 1: Instagram asymmetric 2x2 left + tall vertical Reel tile on right
+        val leftFour = personas.take(4)
+        val rightReel = reels.firstOrNull()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(2f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    leftFour.take(2).forEach { persona ->
+                        ExploreSquareMediaTile(
+                            persona = persona,
+                            onClick = { onOpenPersona(persona) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    leftFour.drop(2).take(2).forEach { persona ->
+                        ExploreSquareMediaTile(
+                            persona = persona,
+                            onClick = { onOpenPersona(persona) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+            // Tall Reel feature tile on the right (matches 2 stacked squares + gap)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .aspectRatio(0.495f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenReels)
+                    .testTag("explore_mosaic_reel_featured")
+            ) {
+                val reelMedia = rightReel?.thumbnailMediaKey?.takeIf { it.startsWith("avatar_") }
+                    ?: AvatarCatalog.sceneKeyForNiche(rightReel?.id ?: "reel_feat", "Cinematography")
+                MediaArtwork(
+                    mediaKey = reelMedia,
+                    contentDescription = rightReel?.caption ?: "Featured Reel",
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.55f to Color.Transparent,
+                                1f to Color(0xCC000000)
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Reel",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = "REEL",
+                        color = BrandAmber,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.6.sp
+                    )
+                    Text(
+                        text = formatCompactCount(rightReel?.baseViews ?: 84_200L) + " views",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Block 2: Crisp 3-column square row
+        val nextSix = personas.drop(4).take(6)
+        nextSix.chunked(3).forEach { rowItems ->
+            if (rowItems.size == 3) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    rowItems.forEach { persona ->
+                        ExploreSquareMediaTile(
+                            persona = persona,
+                            onClick = { onOpenPersona(persona) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreSquareMediaTile(
+    persona: DirectoryPersona,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val mediaKey = remember(persona.id, persona.samplePostMediaKey, persona.niche) {
+        if (persona.samplePostMediaKey.startsWith("avatar_")) {
+            persona.samplePostMediaKey
+        } else {
+            AvatarCatalog.sceneKeyForNiche(persona.id, persona.niche)
+        }
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+    ) {
+        MediaArtwork(
+            mediaKey = mediaKey,
+            contentDescription = persona.samplePostCaption,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.58f to Color.Transparent,
+                        1f to Color(0xBA000000)
+                    )
+                )
+        )
+        Text(
+            text = "@${persona.handle}",
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+        )
+    }
+}
+

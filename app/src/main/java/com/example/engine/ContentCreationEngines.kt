@@ -72,9 +72,52 @@ object DemoCommunityAccounts {
  * - Post displays as collaborative (`@owner × @collaborator`) ONLY after status == "ACCEPTED".
  */
 object CollaboratorAccessEngine {
+    fun collabIdFor(profileId: String): String {
+        val norm = ProfileIsolationEngine.normalizeProfileId(profileId)
+        val suffix = if (norm == ProfileIsolationEngine.PRIMARY_PROFILE_ID) {
+            "PRIMARY"
+        } else {
+            norm.removePrefix("prof_").takeLast(6).uppercase()
+        }
+        return "FG-$suffix"
+    }
+
+    fun resolveSiblingTarget(
+        queryOrCollabId: String,
+        activeProfileId: String,
+        ownedSlots: List<com.example.model.CreatorProfileSlot>
+    ): com.example.model.CreatorProfileSlot? {
+        val clean = queryOrCollabId.trim().removePrefix("@")
+        if (clean.isBlank()) return null
+        val normActive = ProfileIsolationEngine.normalizeProfileId(activeProfileId)
+        return ownedSlots.firstOrNull { slot ->
+            val slotId = ProfileIsolationEngine.normalizeProfileId(slot.id)
+            slotId != normActive && (
+                slotId.equals(clean, ignoreCase = true) ||
+                    collabIdFor(slotId).equals(clean, ignoreCase = true) ||
+                    slot.username.equals(clean, ignoreCase = true)
+                )
+        }
+    }
+
     fun canInviteCollaborators(profile: PlayerProfile): Boolean {
         val tier = QuotaAndLoyaltyEngine.resolveActiveTier(profile)
         return tier == SubscriptionTier.PRO || tier == SubscriptionTier.MAX
+    }
+
+    fun canInviteCollabTarget(
+        inviterProfile: PlayerProfile,
+        targetHandleOrId: String,
+        targetDisplayName: String,
+        ownedSlots: List<com.example.model.CreatorProfileSlot>
+    ): Boolean {
+        val clean = targetHandleOrId.trim().removePrefix("@")
+        if (clean.isBlank()) return false
+        val sibling = resolveSiblingTarget(clean, inviterProfile.activeProfileId, ownedSlots)
+        if (sibling != null) return true
+        if (DemoCommunityAccounts.isBlockedCelebrityIdentity(clean, targetDisplayName)) return false
+        // Allow Collab ID / @handle invites to non-celebrity creators across plans; block unowned celebrities
+        return true
     }
 
     fun shouldDisplayAsCollaborativePost(post: CreatorPost): Boolean {

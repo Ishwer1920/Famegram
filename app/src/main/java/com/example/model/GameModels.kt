@@ -305,7 +305,10 @@ data class CreatorPost(
     val targetFollowers: Long = 0L,
     val publishedEpochMs: Long = 0L,
     val lastSimulatedEpochMs: Long = 0L,
-    // Paid Collaborator System (Pro/Max) & Audio Preservation (Phases 4, 7, 8)
+    // Paid Collaborator System & Collab ID Cross-Profile Attribution + Audio Preservation
+    val authorHandle: String = "",
+    val authorDisplayName: String = "",
+    val collaboratorProfileId: String = "",
     val collaboratorHandle: String = "",
     val collaboratorDisplayName: String = "",
     val collaboratorAvatarHex: String = "#DF2C83",
@@ -346,6 +349,10 @@ data class CreatorStory(
     val audience: String = "PUBLIC",
     val archived: Boolean = false,
     val keepOriginalAudio: Boolean = true,
+    val collaboratorProfileId: String = "",
+    val collaboratorHandle: String = "",
+    val collaboratorDisplayName: String = "",
+    val collaboratorStatus: String = "NONE",
     val promotedCommunityId: String = "",
     val promotedCommunityName: String = "",
     val promotedProfileId: String = "",

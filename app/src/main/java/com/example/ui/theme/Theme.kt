@@ -53,23 +53,23 @@ enum class ThemeMode(
 ) {
     EDITORIAL_WHITE(
         id = "EDITORIAL_WHITE",
-        displayName = "Editorial White",
-        subtitle = "Clean paper-white, slate ink & emerald",
+        displayName = "Crystal Prism",
+        subtitle = "Light crystal glass with rainbow prism edges",
         isDark = false,
-        previewCanvas = LightBackground,
-        previewSurface = LightSurface,
-        previewPrimaryAccent = EditorialEmerald,
-        previewSecondaryAccent = ElectricBlue
+        previewCanvas = CrystalCanvas,
+        previewSurface = Color(0xFFFFFFFF),
+        previewPrimaryAccent = PrismCyan,
+        previewSecondaryAccent = PrismRose
     ),
     OBSIDIAN_BLACK(
         id = "OBSIDIAN_BLACK",
-        displayName = "Obsidian Black",
-        subtitle = "True OLED black with crisp white & cyan",
+        displayName = "Dark Liquid Glass",
+        subtitle = "Pure black glass with subtle ice blue & silver",
         isDark = true,
         previewCanvas = ObsidianCanvas,
-        previewSurface = ObsidianSurface,
-        previewPrimaryAccent = NeonCyan,
-        previewSecondaryAccent = ObsidianOnSurface
+        previewSurface = ObsidianSurfaceVariant,
+        previewPrimaryAccent = LiquidIceBlue,
+        previewSecondaryAccent = LiquidSilver
     ),
     MIDNIGHT_ROYAL_INDIGO(
         id = "MIDNIGHT_ROYAL_INDIGO",
@@ -94,14 +94,14 @@ enum class ThemeMode(
 
     companion object {
         fun fromId(raw: String?): ThemeMode {
-            if (raw.isNullOrBlank()) return EDITORIAL_WHITE
+            if (raw.isNullOrBlank()) return OBSIDIAN_BLACK
             return entries.firstOrNull { it.id.equals(raw.trim(), ignoreCase = true) }
-                ?: EDITORIAL_WHITE
+                ?: OBSIDIAN_BLACK
         }
     }
 }
 
-val LocalThemeMode = staticCompositionLocalOf { ThemeMode.EDITORIAL_WHITE }
+val LocalThemeMode = staticCompositionLocalOf { ThemeMode.OBSIDIAN_BLACK }
 
 private val EditorialWhiteColorScheme = lightColorScheme(
     primary = ElectricBlue,
@@ -126,16 +126,16 @@ private val EditorialWhiteColorScheme = lightColorScheme(
 )
 
 private val ObsidianBlackColorScheme = darkColorScheme(
-    primary = NeonCyan,
-    onPrimary = Color(0xFF041318),
-    primaryContainer = Color(0xFF102A33),
-    onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = ObsidianOnSurface,
-    onSecondary = Color(0xFF050609),
-    secondaryContainer = Color(0xFF1D2230),
-    onSecondaryContainer = Color(0xFFF8FAFC),
-    tertiary = BrandSunsetCoral,
-    onTertiary = Color.White,
+    primary = LiquidIceBlue,
+    onPrimary = Color(0xFF05080D),
+    primaryContainer = Color(0xFF15202B),
+    onPrimaryContainer = LiquidIceBlue,
+    secondary = LiquidSilver,
+    onSecondary = LiquidBlackBg,
+    secondaryContainer = LiquidBlackElevated,
+    onSecondaryContainer = LiquidTextPrimary,
+    tertiary = BrandCopper,
+    onTertiary = Color(0xFF140705),
     background = ObsidianCanvas,
     onBackground = ObsidianOnSurface,
     surface = ObsidianSurface,
@@ -144,7 +144,7 @@ private val ObsidianBlackColorScheme = darkColorScheme(
     onSurfaceVariant = ObsidianMuted,
     surfaceContainerHigh = ObsidianSurfaceHigh,
     outline = ObsidianBorder,
-    outlineVariant = ObsidianBorder
+    outlineVariant = LiquidGlassSeparator
 )
 
 private val MidnightRoyalIndigoColorScheme = darkColorScheme(
@@ -207,7 +207,7 @@ val FameShapes = Shapes(
 
 @Composable
 fun FameGramTheme(
-    themeMode: ThemeMode = ThemeMode.EDITORIAL_WHITE,
+    themeMode: ThemeMode = ThemeMode.OBSIDIAN_BLACK,
     content: @Composable () -> Unit
 ) {
     val targetScheme = colorSchemeForThemeMode(themeMode)
@@ -231,7 +231,10 @@ fun FameGramTheme(
         surfaceVariant = animSurfaceVariant
     )
 
-    CompositionLocalProvider(LocalThemeMode provides themeMode) {
+    CompositionLocalProvider(
+        LocalThemeMode provides themeMode,
+        androidx.compose.material3.LocalContentColor provides animatedScheme.onBackground
+    ) {
         MaterialTheme(
             colorScheme = animatedScheme,
             typography = Typography,

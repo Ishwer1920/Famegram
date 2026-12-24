@@ -34,7 +34,24 @@ data class GuestSessionData(
     val followerCount: Long = 0L,
     val followingIds: List<String> = emptyList(),
     val coins: Long = 50L,
-    val reputation: Long = 10L
+    val reputation: Long = 10L,
+    val isPremium: Boolean = false,
+    val subscriptionTier: String = "FREE",
+    val premiumSource: String = "NONE",
+    val premiumExpiresAtEpochMs: Long = 0L,
+    val difficultyMode: String = "NORMAL",
+    val momentumScore: Int = 65,
+    val streakDays: Int = 1,
+    val lastPostEpochMs: Long = 0L,
+    val lastDecayCheckEpochMs: Long = 0L,
+    val recentEventsJson: String = "",
+    val equippedProfileFrameId: String = "",
+    val profileFrameColor: String = "",
+    val profileFrameAnimationSpeed: Float = 1.0f,
+    val profileFrameAnimationIntensity: Float = 1.0f,
+    val metricsHistoryJson: String = "",
+    val recentPostTimestampsCsv: String = "",
+    val numberDisplayMode: String = "ANALOG"
 ) {
     fun toPlayerProfile(): PlayerProfile = PlayerProfile(
         id = guestId,
@@ -42,7 +59,7 @@ data class GuestSessionData(
         username = username,
         displayName = displayName,
         bio = bio,
-        category = "Guest Creator",
+        category = if (isPremium) "Pro Creator" else "Creator",
         avatarPreset = avatarPreset,
         coverBannerPreset = coverBannerPreset,
         darkMode = darkMode,
@@ -57,7 +74,16 @@ data class GuestSessionData(
         interests = interests,
         contentPreferences = contentPreferences,
         followingIds = followingIds,
-        growthHistory = listOf(0L, followerCount).distinct()
+        growthHistory = listOf(0L, followerCount).distinct(),
+        isPremium = isPremium,
+        subscriptionTier = if (isPremium) subscriptionTier.ifBlank { "PRO" } else "FREE",
+        premiumSubscriptionStatus = if (isPremium) "ACTIVE" else "NONE",
+        premiumSource = if (isPremium) premiumSource.ifBlank { "REDEEM_CODE" } else "NONE",
+        premiumExpiresAtEpochMs = premiumExpiresAtEpochMs,
+        equippedProfileFrameId = equippedProfileFrameId,
+        profileFrameColor = profileFrameColor,
+        profileFrameAnimationSpeed = profileFrameAnimationSpeed,
+        profileFrameAnimationIntensity = profileFrameAnimationIntensity
     )
 }
 
@@ -187,6 +213,148 @@ class GuestSessionManager(context: Context) {
         _session.value = updated
     }
 
+    fun unlockPro(expiresAtEpochMs: Long, source: String = "REDEEM_CODE") {
+        val updated = _session.value.copy(
+            isPremium = true,
+            subscriptionTier = "MAX",
+            premiumSource = source,
+            premiumExpiresAtEpochMs = expiresAtEpochMs
+        )
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun updateEquippedFrame(
+        frameId: String,
+        customTintHex: String = "",
+        speed: Float = 1.0f,
+        intensity: Float = 1.0f
+    ) {
+        val updated = _session.value.copy(
+            equippedProfileFrameId = frameId.trim(),
+            profileFrameColor = customTintHex.trim(),
+            profileFrameAnimationSpeed = speed.coerceIn(0.6f, 1.6f),
+            profileFrameAnimationIntensity = intensity.coerceIn(0.5f, 1.4f)
+        )
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun addFollowers(delta: Long) {
+        if (delta == 0L) return
+        val cur = _session.value
+        val nextCount = (cur.followerCount + delta).coerceAtLeast(0L)
+        val repDelta = if (delta > 0L) (delta / 5L).coerceAtLeast(1L) else -(kotlin.math.abs(delta) / 8L).coerceAtLeast(1L)
+        val updated = cur.copy(
+            followerCount = nextCount,
+            reputation = (cur.reputation + repDelta).coerceIn(0L, 100_000L)
+        )
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun addCoins(delta: Long) {
+        if (delta == 0L) return
+        val cur = _session.value
+        val updated = cur.copy(coins = (cur.coins + delta).coerceAtLeast(0L))
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun setDifficultyMode(modeId: String) {
+        val normalized = if (modeId.equals("HARDCORE", ignoreCase = true)) "HARDCORE" else "NORMAL"
+        val updated = _session.value.copy(difficultyMode = normalized)
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun setNumberDisplayMode(modeId: String) {
+        val normalized = if (modeId.equals("DIGITAL", ignoreCase = true)) "DIGITAL" else "ANALOG"
+        com.example.core.NumberDisplayFormatter.setModeById(normalized)
+        val updated = _session.value.copy(numberDisplayMode = normalized)
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun applyFollowerOutcome(
+        newFollowerCount: Long,
+        newMomentumScore: Int,
+        newStreakDays: Int = _session.value.streakDays,
+        lastPostEpochMs: Long = _session.value.lastPostEpochMs,
+        lastDecayCheckEpochMs: Long = _session.value.lastDecayCheckEpochMs,
+        event: com.example.engine.FollowerEvent? = null
+    ) {
+        val cur = _session.value
+        val existingEvents = com.example.engine.FollowerEvent.decodeList(cur.recentEventsJson)
+        val nextEvents = if (event != null) {
+            listOf(event) + existingEvents.filterNot { it.id == event.id }
+        } else {
+            existingEvents
+        }.take(25)
+        val repShift = ((newFollowerCount - cur.followerCount) / 6L)
+        val updated = cur.copy(
+            followerCount = newFollowerCount.coerceAtLeast(0L),
+            reputation = (cur.reputation + repShift).coerceIn(0L, 100_000L),
+            momentumScore = newMomentumScore.coerceIn(0, 100),
+            streakDays = newStreakDays.coerceIn(0, 365),
+            lastPostEpochMs = lastPostEpochMs,
+            lastDecayCheckEpochMs = lastDecayCheckEpochMs,
+            recentEventsJson = com.example.engine.FollowerEvent.encodeList(nextEvents)
+        )
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun touchDecayCheck(nowEpochMs: Long = System.currentTimeMillis()) {
+        val cur = _session.value
+        val updated = cur.copy(
+            lastDecayCheckEpochMs = nowEpochMs,
+            lastPostEpochMs = if (cur.lastPostEpochMs <= 0L) nowEpochMs else cur.lastPostEpochMs
+        )
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun recordMetricEvent(
+        connectionsDelta: Long = 0L,
+        sparksDelta: Long = 0L,
+        echoesDelta: Long = 0L,
+        amplifyDelta: Long = 0L,
+        reachDelta: Long = 0L,
+        isNegative: Boolean = false,
+        timestampEpochMs: Long = System.currentTimeMillis()
+    ) {
+        if (connectionsDelta == 0L && sparksDelta == 0L && echoesDelta == 0L &&
+            amplifyDelta == 0L && reachDelta == 0L && !isNegative
+        ) return
+        val cur = _session.value
+        val existing = com.example.engine.MetricSnapshot.decodeList(cur.metricsHistoryJson)
+        val snap = com.example.engine.MetricSnapshot(
+            timestampEpochMs = timestampEpochMs,
+            connectionsDelta = connectionsDelta,
+            sparksDelta = sparksDelta,
+            echoesDelta = echoesDelta,
+            amplifyDelta = amplifyDelta,
+            reachDelta = reachDelta,
+            isNegative = isNegative
+        )
+        val encoded = com.example.engine.MetricSnapshot.encodeList(existing + snap)
+        val updated = cur.copy(metricsHistoryJson = encoded)
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
+    fun recordPostPublished(timestampEpochMs: Long = System.currentTimeMillis()) {
+        val cur = _session.value
+        val nextCsv = com.example.engine.PerformanceAnalyticsEngine.appendPostTimestamp(
+            existingCsv = cur.recentPostTimestampsCsv,
+            timestampEpochMs = timestampEpochMs
+        )
+        val updated = cur.copy(recentPostTimestampsCsv = nextCsv)
+        saveToPrefs(updated)
+        _session.value = updated
+    }
+
     fun deactivateKeepingData() {
         val updated = _session.value.copy(active = false)
         saveToPrefs(updated)
@@ -204,9 +372,9 @@ class GuestSessionManager(context: Context) {
         return GuestSessionData(
             active = active && guestId.isNotBlank(),
             guestId = guestId,
-            displayName = prefs.getString(KEY_DISPLAY_NAME, "Guest Creator").orEmpty().ifBlank { "Guest Creator" },
-            username = prefs.getString(KEY_USERNAME, "guest_creator").orEmpty().ifBlank { "guest_creator" },
-            bio = prefs.getString(KEY_BIO, "Exploring FameGram in Guest Mode.").orEmpty(),
+            displayName = prefs.getString(KEY_DISPLAY_NAME, "Creator").orEmpty().ifBlank { "Creator" },
+            username = prefs.getString(KEY_USERNAME, "new_creator").orEmpty().ifBlank { "new_creator" },
+            bio = prefs.getString(KEY_BIO, "Creating on FameGram.").orEmpty(),
             avatarPreset = prefs.getString(KEY_AVATAR, "preset_studio").orEmpty().ifBlank { "preset_studio" },
             coverBannerPreset = prefs.getString(KEY_COVER, "preset_travel").orEmpty().ifBlank { "preset_travel" },
             countryRegion = prefs.getString(KEY_COUNTRY, "India").orEmpty().ifBlank { "India" },
@@ -219,7 +387,24 @@ class GuestSessionManager(context: Context) {
             followerCount = prefs.getLong(KEY_FOLLOWERS, 0L),
             followingIds = prefs.getString(KEY_FOLLOWING, "").orEmpty().split("|").filter { it.isNotBlank() },
             coins = prefs.getLong(KEY_COINS, 50L),
-            reputation = prefs.getLong(KEY_REP, 10L)
+            reputation = prefs.getLong(KEY_REP, 10L),
+            isPremium = prefs.getBoolean(KEY_IS_PREMIUM, false),
+            subscriptionTier = prefs.getString(KEY_SUB_TIER, "FREE").orEmpty().ifBlank { "FREE" },
+            premiumSource = prefs.getString(KEY_PREMIUM_SOURCE, "NONE").orEmpty().ifBlank { "NONE" },
+            premiumExpiresAtEpochMs = prefs.getLong(KEY_PREMIUM_EXPIRY, 0L),
+            difficultyMode = prefs.getString(KEY_DIFFICULTY_MODE, "NORMAL").orEmpty().ifBlank { "NORMAL" },
+            momentumScore = prefs.getInt(KEY_MOMENTUM, 65).coerceIn(0, 100),
+            streakDays = prefs.getInt(KEY_STREAK_DAYS, 1).coerceIn(0, 365),
+            lastPostEpochMs = prefs.getLong(KEY_LAST_POST_MS, 0L),
+            lastDecayCheckEpochMs = prefs.getLong(KEY_LAST_DECAY_MS, 0L),
+            recentEventsJson = prefs.getString(KEY_EVENTS_JSON, "").orEmpty(),
+            equippedProfileFrameId = prefs.getString(KEY_FRAME_ID, "").orEmpty(),
+            profileFrameColor = prefs.getString(KEY_FRAME_COLOR, "").orEmpty(),
+            profileFrameAnimationSpeed = prefs.getFloat(KEY_FRAME_SPEED, 1.0f).coerceIn(0.6f, 1.6f),
+            profileFrameAnimationIntensity = prefs.getFloat(KEY_FRAME_INTENSITY, 1.0f).coerceIn(0.5f, 1.4f),
+            metricsHistoryJson = prefs.getString(KEY_METRICS_JSON, "").orEmpty(),
+            recentPostTimestampsCsv = prefs.getString(KEY_POST_TIMESTAMPS_CSV, "").orEmpty(),
+            numberDisplayMode = prefs.getString(KEY_NUMBER_DISPLAY_MODE, "ANALOG").orEmpty().ifBlank { "ANALOG" }
         )
     }
 
@@ -243,6 +428,23 @@ class GuestSessionManager(context: Context) {
             .putString(KEY_FOLLOWING, data.followingIds.joinToString("|"))
             .putLong(KEY_COINS, data.coins)
             .putLong(KEY_REP, data.reputation)
+            .putBoolean(KEY_IS_PREMIUM, data.isPremium)
+            .putString(KEY_SUB_TIER, data.subscriptionTier)
+            .putString(KEY_PREMIUM_SOURCE, data.premiumSource)
+            .putLong(KEY_PREMIUM_EXPIRY, data.premiumExpiresAtEpochMs)
+            .putString(KEY_DIFFICULTY_MODE, data.difficultyMode)
+            .putInt(KEY_MOMENTUM, data.momentumScore)
+            .putInt(KEY_STREAK_DAYS, data.streakDays)
+            .putLong(KEY_LAST_POST_MS, data.lastPostEpochMs)
+            .putLong(KEY_LAST_DECAY_MS, data.lastDecayCheckEpochMs)
+            .putString(KEY_EVENTS_JSON, data.recentEventsJson)
+            .putString(KEY_FRAME_ID, data.equippedProfileFrameId)
+            .putString(KEY_FRAME_COLOR, data.profileFrameColor)
+            .putFloat(KEY_FRAME_SPEED, data.profileFrameAnimationSpeed)
+            .putFloat(KEY_FRAME_INTENSITY, data.profileFrameAnimationIntensity)
+            .putString(KEY_METRICS_JSON, data.metricsHistoryJson)
+            .putString(KEY_POST_TIMESTAMPS_CSV, data.recentPostTimestampsCsv)
+            .putString(KEY_NUMBER_DISPLAY_MODE, data.numberDisplayMode)
             .apply()
     }
 
@@ -266,5 +468,22 @@ class GuestSessionManager(context: Context) {
         private const val KEY_FOLLOWING = "following"
         private const val KEY_COINS = "coins"
         private const val KEY_REP = "reputation"
+        private const val KEY_IS_PREMIUM = "is_premium"
+        private const val KEY_SUB_TIER = "subscription_tier"
+        private const val KEY_PREMIUM_SOURCE = "premium_source"
+        private const val KEY_PREMIUM_EXPIRY = "premium_expiry"
+        private const val KEY_DIFFICULTY_MODE = "difficulty_mode"
+        private const val KEY_MOMENTUM = "momentum_score"
+        private const val KEY_STREAK_DAYS = "streak_days"
+        private const val KEY_LAST_POST_MS = "last_post_ms"
+        private const val KEY_LAST_DECAY_MS = "last_decay_ms"
+        private const val KEY_EVENTS_JSON = "recent_events_json"
+        private const val KEY_FRAME_ID = "equipped_frame_id"
+        private const val KEY_FRAME_COLOR = "frame_color"
+        private const val KEY_FRAME_SPEED = "frame_speed"
+        private const val KEY_FRAME_INTENSITY = "frame_intensity"
+        private const val KEY_METRICS_JSON = "metrics_history_json"
+        private const val KEY_POST_TIMESTAMPS_CSV = "recent_post_timestamps_csv"
+        private const val KEY_NUMBER_DISPLAY_MODE = "number_display_mode"
     }
 }

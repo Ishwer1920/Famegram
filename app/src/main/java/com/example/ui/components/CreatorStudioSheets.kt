@@ -526,10 +526,22 @@ fun AccountSearchPickerSheet(
     singleSelect: Boolean,
     onSelectAccount: (DemoCommunityAccount) -> Unit,
     onDismiss: () -> Unit,
-    extraAccounts: List<DemoCommunityAccount> = emptyList()
+    extraAccounts: List<DemoCommunityAccount> = emptyList(),
+    allowManualCollabId: Boolean = false,
+    activeCollabId: String = "",
+    activeProfileId: String = "primary",
+    ownedProfiles: List<com.example.model.CreatorProfileSlot> = emptyList()
 ) {
     var query by remember { mutableStateOf("") }
-    val results = remember(followers, extraAccounts, query) {
+    val matchedSiblingByCollabId = remember(query, ownedProfiles, activeProfileId) {
+        if (!allowManualCollabId) null
+        else com.example.engine.CollaboratorAccessEngine.resolveSiblingTarget(
+            queryOrCollabId = query,
+            activeProfileId = activeProfileId,
+            ownedSlots = ownedProfiles
+        )
+    }
+    val results = remember(followers, extraAccounts, query, matchedSiblingByCollabId) {
         val followerItems = followers
             .filter { !DemoCommunityAccounts.isBlockedCelebrityIdentity(it.username, it.displayName) }
             .map {
@@ -547,10 +559,18 @@ fun AccountSearchPickerSheet(
             .distinctBy { it.handle.lowercase() }
         val q = query.trim().lowercase().removePrefix("@")
         if (q.isEmpty()) combined
-        else combined.filter {
-            it.handle.lowercase().contains(q) || it.displayName.lowercase().contains(q)
+        else combined.filter { acct ->
+            acct.handle.lowercase().contains(q) ||
+                acct.displayName.lowercase().contains(q) ||
+                (matchedSiblingByCollabId != null && acct.handle.equals(matchedSiblingByCollabId.username, ignoreCase = true))
         }
     }
+
+    val cleanManualQuery = query.trim().removePrefix("@")
+    val isBlockedCelebrityQuery = allowManualCollabId &&
+        cleanManualQuery.length >= 2 &&
+        matchedSiblingByCollabId == null &&
+        DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanManualQuery)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -577,10 +597,42 @@ fun AccountSearchPickerSheet(
                 }
             }
 
+            if (allowManualCollabId && activeCollabId.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandMagenta.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, BrandMagenta.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Your Collab ID: $activeCollabId",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BrandMagenta
+                        )
+                        Text(
+                            text = "Share to receive invites",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it.take(40) },
-                placeholder = { Text("Search by name or @handle...") },
+                placeholder = {
+                    Text(
+                        if (allowManualCollabId) "Enter Collab ID (FG-...) or @handle..."
+                        else "Search by name or @handle..."
+                    )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -588,6 +640,71 @@ fun AccountSearchPickerSheet(
                     .fillMaxWidth()
                     .testTag("account_picker_search_input")
             )
+
+            if (isBlockedCelebrityQuery) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BrandCoral.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, BrandCoral.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blocked_celebrity_collab_warning")
+                ) {
+                    Text(
+                        text = "Unowned celebrity accounts cannot be added as collaborators. Enter a valid Collab ID (FG-...) or invite one of your creator profiles.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandCoral,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else if (allowManualCollabId && cleanManualQuery.length >= 3 && matchedSiblingByCollabId == null &&
+                results.none { it.handle.equals(cleanManualQuery, ignoreCase = true) }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BrandEmerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            val handleClean = cleanManualQuery.lowercase().replace(" ", "_")
+                            onSelectAccount(
+                                DemoCommunityAccount(
+                                    id = "collab_id_$handleClean",
+                                    displayName = cleanManualQuery.uppercase().takeIf { cleanManualQuery.uppercase().startsWith("FG-") } ?: "@$handleClean",
+                                    handle = handleClean,
+                                    bio = "Collab ID Invite",
+                                    avatarColorHex = "#10B981",
+                                    initials = cleanManualQuery.take(2).uppercase(),
+                                    isDemoAccount = false
+                                )
+                            )
+                            if (singleSelect) onDismiss()
+                        }
+                        .testTag("invite_manual_collab_id_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.GroupAdd, contentDescription = null, tint = BrandEmerald)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Send Collab Request to $cleanManualQuery",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Tap to invite using this Collab ID or @handle",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier

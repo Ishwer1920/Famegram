@@ -65,11 +65,15 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -94,6 +98,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -169,10 +176,11 @@ fun LiquidGlassBottomNavBar(
         else -> 0
     }
 
-    val glassLensTop = if (isDark) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.92f)
-    val glassLensBottom = if (isDark) cs.primary.copy(alpha = 0.24f) else cs.primary.copy(alpha = 0.14f)
-    val activeTint = cs.primary
-    val inactiveTint = cs.onSurfaceVariant
+    val activeTint = if (isDark) com.example.ui.theme.LiquidTextPrimary else cs.onSurface
+    val inactiveTint = if (isDark) com.example.ui.theme.LiquidTextSecondary.copy(alpha = 0.78f) else cs.onSurface.copy(alpha = 0.62f)
+    val accentTint = if (isDark) com.example.ui.theme.LiquidIceBlue else cs.primary
+    val capsuleBg = if (isDark) Color(0xCC0B0B10) else Color(0xE0FFFFFF)
+    val dropletBg = if (isDark) Color(0xE6141419) else Color(0xF5FFFFFF)
 
     Box(
         modifier = modifier
@@ -180,275 +188,308 @@ fun LiquidGlassBottomNavBar(
             .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("flat_editorial_bottom_bar"),
-        contentAlignment = Alignment.BottomCenter
+        contentAlignment = Alignment.Center
     ) {
-        com.example.ui.theme.LiquidGlassSurface(
-            variant = com.example.ui.theme.GlassVariant.NAVIGATION,
-            accentColor = cs.primary,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(62.dp)
+                .shadow(
+                    elevation = if (runtime.settings.qualityMode == GraphicsQualityMode.BATTERY_SAVER) 4.dp else 18.dp,
+                    shape = RoundedCornerShape(32.dp),
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.78f else 0.16f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.85f else 0.22f)
+                )
+                .clip(RoundedCornerShape(32.dp))
+                .background(capsuleBg)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (isDark) 0.12f else 0.76f),
+                            Color.White.copy(alpha = if (isDark) 0.02f else 0.14f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = if (isDark) {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.36f),
+                                com.example.ui.theme.LiquidIceBlue.copy(alpha = 0.18f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.24f)
+                            )
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.96f), Color.Black.copy(alpha = 0.08f))
+                        )
+                    },
+                    shape = RoundedCornerShape(32.dp)
+                )
+                .padding(horizontal = 5.dp, vertical = 5.dp)
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                val slotWidth = maxWidth / 5f
-                val indicatorOffset by animateDpAsState(
-                    targetValue = slotWidth * selectedIndex,
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val tabWidth = maxWidth / 5f
+                val dropletX by animateDpAsState(
+                    targetValue = tabWidth * selectedIndex,
                     animationSpec = if (runtime.isReducedMotion) tween(1) else MotionTokens.navIndicatorSpring(),
-                    label = "liquid_glass_indicator_x"
+                    label = "liquid_nav_droplet_x"
                 )
 
-                // Sliding Liquid Glass Lens Active Pill (never blurs foreground icons)
-                if (selectedIndex != 2) {
-                    Box(
-                        modifier = Modifier
-                            .offset(x = indicatorOffset)
-                            .width(slotWidth)
-                            .fillMaxHeight()
-                            .padding(horizontal = 4.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(glassLensTop, glassLensBottom)
+                // Raised optical liquid-glass droplet pill sliding behind the selected tab
+                Box(
+                    modifier = Modifier
+                        .offset(x = dropletX)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(dropletBg)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (isDark) 0.16f else 0.94f),
+                                    com.example.ui.theme.LiquidIceBlue.copy(alpha = if (isDark) 0.06f else 0.10f),
+                                    Color.Transparent
                                 )
                             )
-                            .border(
-                                width = 1.dp,
-                                brush = Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (isDark) 0.36f else 0.95f),
-                                        activeTint.copy(alpha = if (isDark) 0.35f else 0.24f)
-                                    )
-                                ),
-                                shape = RoundedCornerShape(22.dp)
-                            )
-                    )
-                }
+                        )
+                        .border(
+                            width = 0.9.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (isDark) 0.44f else 0.96f),
+                                    Color.White.copy(alpha = if (isDark) 0.10f else 0.25f)
+                                )
+                            ),
+                            shape = RoundedCornerShape(26.dp)
+                        )
+                )
 
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                        // 1. Feed (Home)
-                        val homeSelected = activeRoute == "home"
-                        val homeScale by animateFloatAsState(
-                            targetValue = if (homeSelected) 1.08f else 1f,
-                            animationSpec = MotionTokens.microSpring(),
-                            label = "nav_home_scale"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    if (runtime.settings.hapticFeedbackEnabled) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    onSelectHome()
+                    // 1. Feed (Home)
+                    val homeSelected = activeRoute == "home"
+                    val homeScale by animateFloatAsState(
+                        targetValue = if (homeSelected && !runtime.isReducedMotion) 1.09f else 1f,
+                        animationSpec = MotionTokens.microSpring(),
+                        label = "nav_home_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .clickable {
+                                if (runtime.settings.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                .testTag("nav_home"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box {
-                                Icon(
-                                    imageVector = if (homeSelected) Icons.Rounded.AutoAwesome else Icons.Outlined.Explore,
-                                    contentDescription = "Feed",
-                                    tint = if (homeSelected) activeTint else inactiveTint,
+                                onSelectHome()
+                            }
+                            .testTag("nav_home"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box {
+                            Icon(
+                                imageVector = if (homeSelected) Icons.Rounded.Home else Icons.Outlined.Home,
+                                contentDescription = "Home",
+                                tint = if (homeSelected) activeTint else inactiveTint,
+                                modifier = Modifier
+                                    .size(25.dp)
+                                    .scale(homeScale)
+                            )
+                            if (unreadNotifications > 0 && !homeSelected) {
+                                Box(
                                     modifier = Modifier
-                                        .size(25.dp)
-                                        .scale(homeScale)
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 2.dp, y = (-1).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFED4956))
                                 )
-                                if (unreadNotifications > 0 && !homeSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 3.dp, y = (-2).dp)
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFFF5733))
-                                    )
-                                }
                             }
                         }
+                    }
 
-                        // 2. Search / Explore (tap -> Explore; 4-second hold -> haptic + open & auto-focus search)
-                        val exploreSelected = activeRoute == "explore"
-                        val exploreScale by animateFloatAsState(
-                            targetValue = if (exploreSelected) 1.08f else 1f,
-                            animationSpec = MotionTokens.microSpring(),
-                            label = "nav_explore_scale"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
-                                        var triggeredLongHold = false
-                                        val holdJob = scope.launch {
-                                            val stepMs = 50L
-                                            var elapsed = 0L
-                                            while (elapsed < SEARCH_LONG_PRESS_DURATION_MS) {
-                                                delay(stepMs)
-                                                elapsed += stepMs
-                                                searchHoldProgress = if (elapsed >= 350L) {
-                                                    ((elapsed - 350L).toFloat() / (SEARCH_LONG_PRESS_DURATION_MS - 350L).toFloat())
-                                                        .coerceIn(0f, 1f)
-                                                } else {
-                                                    0f
-                                                }
+                    // 2. Search / Explore (tap -> Explore; 4-second hold -> haptic + open & auto-focus search)
+                    val exploreSelected = activeRoute == "explore"
+                    val exploreScale by animateFloatAsState(
+                        targetValue = if (exploreSelected && !runtime.isReducedMotion) 1.09f else 1f,
+                        animationSpec = MotionTokens.microSpring(),
+                        label = "nav_explore_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var triggeredLongHold = false
+                                    val holdJob = scope.launch {
+                                        val stepMs = 50L
+                                        var elapsed = 0L
+                                        while (elapsed < SEARCH_LONG_PRESS_DURATION_MS) {
+                                            delay(stepMs)
+                                            elapsed += stepMs
+                                            searchHoldProgress = if (elapsed >= 350L) {
+                                                ((elapsed - 350L).toFloat() / (SEARCH_LONG_PRESS_DURATION_MS - 350L).toFloat())
+                                                    .coerceIn(0f, 1f)
+                                            } else {
+                                                0f
                                             }
-                                            triggeredLongHold = true
-                                            searchHoldProgress = 0f
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onLongPressSearch4s()
                                         }
-                                        val up = waitForUpOrCancellation()
-                                        holdJob.cancel()
+                                        triggeredLongHold = true
                                         searchHoldProgress = 0f
-                                        if (!triggeredLongHold && up != null) {
-                                            if (runtime.settings.hapticFeedbackEnabled) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            onSelectExplore()
-                                        }
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressSearch4s()
                                     }
-                                }
-                                .testTag("nav_explore"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (searchHoldProgress > 0f) {
-                                Canvas(modifier = Modifier.size(38.dp)) {
-                                    drawArc(
-                                        color = activeTint.copy(alpha = 0.2f),
-                                        startAngle = -90f,
-                                        sweepAngle = 360f,
-                                        useCenter = false,
-                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                    )
-                                    drawArc(
-                                        color = activeTint,
-                                        startAngle = -90f,
-                                        sweepAngle = 360f * searchHoldProgress,
-                                        useCenter = false,
-                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search and Explore. Hold for 4 seconds to focus search immediately",
-                                tint = if (exploreSelected || searchHoldProgress > 0f) activeTint else inactiveTint,
-                                modifier = Modifier
-                                    .size(25.dp)
-                                    .scale(exploreScale)
-                            )
-                        }
-
-                        // 3. Create '+' Elevated Signature Pill
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    if (runtime.settings.hapticFeedbackEnabled) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    onOpenCreateMenu()
-                                }
-                                .testTag("nav_create_orb"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .shadow(6.dp, CircleShape, ambientColor = Color(0xFFFF5733), spotColor = Color(0xFFFF5733))
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFFFF5733), Color(0xFFFF7A59))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Create Post, Reel, Story, Go Live or Community",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-
-                        // 4. Reels (Dedicated Bottom Destination)
-                        val reelsSelected = activeRoute == "reels"
-                        val reelsScale by animateFloatAsState(
-                            targetValue = if (reelsSelected) 1.08f else 1f,
-                            animationSpec = MotionTokens.microSpring(),
-                            label = "nav_reels_scale"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    if (runtime.settings.hapticFeedbackEnabled) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    onSelectReels()
-                                }
-                                .testTag("nav_reels"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (reelsSelected) Icons.Rounded.Movie else Icons.Outlined.Movie,
-                                contentDescription = "Reels",
-                                tint = if (reelsSelected) activeTint else inactiveTint,
-                                modifier = Modifier
-                                    .size(25.dp)
-                                    .scale(reelsScale)
-                            )
-                        }
-
-                        // 5. Active Profile Circular Avatar (tap -> Profile; long-press -> Account Switcher)
-                        val profileSelected = activeRoute == "profile"
-                        val profileScale by animateFloatAsState(
-                            targetValue = if (profileSelected) 1.08f else 1f,
-                            animationSpec = MotionTokens.microSpring(),
-                            label = "nav_profile_scale"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(20.dp))
-                                .combinedClickable(
-                                    onClick = {
+                                    val up = waitForUpOrCancellation()
+                                    holdJob.cancel()
+                                    searchHoldProgress = 0f
+                                    if (!triggeredLongHold && up != null) {
                                         if (runtime.settings.hapticFeedbackEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
-                                        onSelectProfile()
-                                    },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onLongPressProfile()
+                                        onSelectExplore()
                                     }
+                                }
+                            }
+                            .testTag("nav_explore"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (searchHoldProgress > 0f) {
+                            Canvas(modifier = Modifier.size(38.dp)) {
+                                drawArc(
+                                    color = accentTint.copy(alpha = 0.22f),
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
                                 )
-                                .testTag("nav_profile"),
+                                drawArc(
+                                    color = accentTint,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * searchHoldProgress,
+                                    useCenter = false,
+                                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search and Explore. Hold for 4 seconds to focus search immediately",
+                            tint = if (exploreSelected || searchHoldProgress > 0f) activeTint else inactiveTint,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .scale(exploreScale)
+                        )
+                    }
+
+                    // 3. Create '+'
+                    val createSelected = activeRoute == "create"
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .clickable {
+                                if (runtime.settings.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onOpenCreateMenu()
+                            }
+                            .testTag("nav_create_orb"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (createSelected) Icons.Rounded.AddBox else Icons.Outlined.AddBox,
+                            contentDescription = "Create Post, Reel, Story or Live",
+                            tint = if (createSelected) activeTint else inactiveTint,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+
+                    // 4. Reels
+                    val reelsSelected = activeRoute == "reels"
+                    val reelsScale by animateFloatAsState(
+                        targetValue = if (reelsSelected && !runtime.isReducedMotion) 1.09f else 1f,
+                        animationSpec = MotionTokens.microSpring(),
+                        label = "nav_reels_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .clickable {
+                                if (runtime.settings.hapticFeedbackEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelectReels()
+                            }
+                            .testTag("nav_reels"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (reelsSelected) Icons.Rounded.Movie else Icons.Outlined.Movie,
+                            contentDescription = "Reels",
+                            tint = if (reelsSelected) activeTint else inactiveTint,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .scale(reelsScale)
+                        )
+                    }
+
+                    // 5. Active Profile Circular Avatar (tap -> Profile; long-press -> Account Switcher)
+                    val profileSelected = activeRoute == "profile"
+                    val profileScale by animateFloatAsState(
+                        targetValue = if (profileSelected && !runtime.isReducedMotion) 1.08f else 1f,
+                        animationSpec = MotionTokens.microSpring(),
+                        label = "nav_profile_scale"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (runtime.settings.hapticFeedbackEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    onSelectProfile()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressProfile()
+                                }
+                            )
+                            .testTag("nav_profile"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(31.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (profileSelected) {
+                                        Modifier.border(1.5.dp, activeTint, CircleShape).padding(2.dp)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             AnimatedProfileAvatar(
                                 initials = profileInitials.ifBlank { "FG" },
                                 mediaKey = profileAvatarKey,
-                                size = 28.dp,
+                                size = if (profileSelected) 25.dp else 27.dp,
                                 frameId = profileFrameId,
                                 renderMode = if (profileSelected) FrameRenderMode.SIMPLIFIED else FrameRenderMode.STATIC,
                                 modifier = Modifier.scale(profileScale)
@@ -459,6 +500,7 @@ fun LiquidGlassBottomNavBar(
             }
         }
     }
+}
 
 // =================================================================================================
 // ANIMATION 09 — DYNAMIC ACTIVITY CAPSULE (In-App Compact Batched Event Capsule)
@@ -584,38 +626,102 @@ fun DoubleTapHeartBurstOverlay(
     val runtime = LocalMotionRuntime.current
     val scale = remember { Animatable(0f) }
     val alpha = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
 
     LaunchedEffect(triggerNonce) {
-        if (triggerNonce > 0) {
+        if (triggerNonce <= 0) {
+            alpha.snapTo(0f)
+            scale.snapTo(0f)
+            offsetY.snapTo(0f)
+            return@LaunchedEffect
+        }
+        try {
             if (runtime.isReducedMotion) {
                 scale.snapTo(1f)
+                offsetY.snapTo(0f)
                 alpha.snapTo(0.95f)
                 delay(280L)
                 alpha.snapTo(0f)
+                scale.snapTo(0f)
             } else {
+                offsetY.snapTo(10f)
                 alpha.snapTo(1f)
                 scale.snapTo(0.35f)
                 scale.animateTo(
-                    targetValue = 1.18f,
-                    animationSpec = spring(dampingRatio = 0.45f, stiffness = 420f)
+                    targetValue = 1.2f,
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
                 )
-                delay(180L)
-                alpha.animateTo(0f, tween(220))
+                scale.animateTo(
+                    targetValue = 1.0f,
+                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)
+                )
+                delay(140L)
+                coroutineScope {
+                    launch { offsetY.animateTo(-42f, tween(240, easing = FastOutSlowInEasing)) }
+                    launch { scale.animateTo(1.32f, tween(240, easing = FastOutSlowInEasing)) }
+                    launch { alpha.animateTo(0f, tween(240, easing = LinearEasing)) }
+                }
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                alpha.snapTo(0f)
                 scale.snapTo(0f)
+                offsetY.snapTo(0f)
             }
         }
     }
 
     if (alpha.value > 0.01f) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Filled.Favorite,
-                contentDescription = null,
-                tint = Color(0xFFFF3355).copy(alpha = alpha.value),
-                modifier = Modifier
-                    .size(86.dp)
-                    .scale(scale.value)
-            )
+        Box(
+            modifier = modifier
+                .size(116.dp)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    translationY = offsetY.value
+                    this.alpha = alpha.value.coerceIn(0f, 1f)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r = size.minDimension * 0.30f
+                val a = alpha.value.coerceIn(0f, 1f)
+
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFFFD166).copy(alpha = a * 0.55f),
+                            Color(0xFFF59E0B).copy(alpha = a * 0.22f),
+                            Color.Transparent
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(cx, cy),
+                        radius = size.minDimension * 0.5f
+                    ),
+                    radius = size.minDimension * 0.5f,
+                    center = androidx.compose.ui.geometry.Offset(cx, cy)
+                )
+
+                val bolt = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(cx + r * 0.22f, cy - r * 1.15f)
+                    lineTo(cx - r * 0.72f, cy + r * 0.14f)
+                    lineTo(cx - r * 0.02f, cy + r * 0.14f)
+                    lineTo(cx - r * 0.25f, cy + r * 1.18f)
+                    lineTo(cx + r * 0.75f, cy - r * 0.16f)
+                    lineTo(cx + r * 0.06f, cy - r * 0.16f)
+                    close()
+                }
+                drawPath(
+                    path = bolt,
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFF8DC).copy(alpha = a),
+                            Color(0xFFF59E0B).copy(alpha = a)
+                        )
+                    )
+                )
+            }
         }
     }
 }

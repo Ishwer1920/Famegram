@@ -17,6 +17,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.abs
 
 data class PersistedMediaResult(
@@ -207,21 +210,98 @@ suspend fun persistPickedVideoWithThumbnail(
     }
 }
 
-fun formatCompactCount(count: Long): String {
-    val value = abs(count)
-    val prefix = if (count < 0) "-" else ""
-    return when {
-        value >= 1_000_000_000L -> String.format(Locale.US, "%s%.1fB", prefix, value / 1_000_000_000.0)
-        value >= 10_000_000L -> String.format(Locale.US, "%s%.1fM", prefix, value / 1_000_000.0)
-        value >= 1_000_000L -> String.format(Locale.US, "%s%.2fM", prefix, value / 1_000_000.0).removeSuffix("0").removeSuffix(".")
-        value >= 10_000L -> String.format(Locale.US, "%s%.1fK", prefix, value / 1_000.0)
-        value >= 1_000L -> String.format(Locale.US, "%s%.1fK", prefix, value / 1_000.0)
-        else -> "$prefix$value"
+enum class NumberDisplayMode(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val sampleMillion: String,
+    val sampleLakh: String
+) {
+    ANALOG(
+        id = "ANALOG",
+        displayName = "Analog",
+        subtitle = "Full exact digits with commas",
+        sampleMillion = "1,000,000",
+        sampleLakh = "100,000"
+    ),
+    DIGITAL(
+        id = "DIGITAL",
+        displayName = "Digital",
+        subtitle = "Compact abbreviated numbers",
+        sampleMillion = "1M",
+        sampleLakh = "100K"
+    );
+
+    companion object {
+        fun fromId(id: String?): NumberDisplayMode =
+            if (id.equals("DIGITAL", ignoreCase = true)) DIGITAL else ANALOG
     }
 }
 
-fun formatExactNumber(count: Long): String {
+object NumberDisplayFormatter {
+    var currentMode: NumberDisplayMode by mutableStateOf(NumberDisplayMode.ANALOG)
+        private set
+
+    fun setMode(mode: NumberDisplayMode) {
+        if (currentMode != mode) {
+            currentMode = mode
+        }
+    }
+
+    fun setModeById(id: String?) {
+        setMode(NumberDisplayMode.fromId(id))
+    }
+
+    fun format(count: Long, mode: NumberDisplayMode = currentMode): String = when (mode) {
+        NumberDisplayMode.ANALOG -> formatAnalogNumber(count)
+        NumberDisplayMode.DIGITAL -> formatDigitalNumber(count)
+    }
+}
+
+fun formatAnalogNumber(count: Long): String {
     return NumberFormat.getNumberInstance(Locale.US).format(count)
+}
+
+fun formatDigitalNumber(count: Long): String {
+    if (count == Long.MIN_VALUE) return "-9.2Q"
+    val negative = count < 0L
+    val value = abs(count)
+    val sign = if (negative) "-" else ""
+    if (value < 1_000L) return "$sign$value"
+
+    val units = listOf(
+        1_000L to "K",
+        1_000_000L to "M",
+        1_000_000_000L to "B",
+        1_000_000_000_000L to "T",
+        1_000_000_000_000_000L to "Q"
+    )
+    var unitIdx = 0
+    for (i in units.indices) {
+        if (value >= units[i].first) unitIdx = i
+    }
+    var scaled = value.toDouble() / units[unitIdx].first.toDouble()
+    // Promote to the next unit if rounding to 1 decimal hits 1000.0 (e.g. 999,990 -> 1M)
+    var roundedTenths = kotlin.math.round(scaled * 10.0) / 10.0
+    if (roundedTenths >= 1000.0 && unitIdx + 1 < units.size) {
+        unitIdx++
+        scaled = value.toDouble() / units[unitIdx].first.toDouble()
+        roundedTenths = kotlin.math.round(scaled * 10.0) / 10.0
+    }
+    val formatted = if (roundedTenths >= 100.0 || roundedTenths % 1.0 == 0.0) {
+        roundedTenths.toLong().toString()
+    } else {
+        String.format(Locale.US, "%.1f", roundedTenths).removeSuffix(".0")
+    }
+    return "$sign$formatted${units[unitIdx].second}"
+}
+
+fun formatCompactCount(count: Long): String {
+    return NumberDisplayFormatter.format(count)
+}
+
+fun formatExactNumber(count: Long): String {
+    return formatAnalogNumber(count)
 }
 
 fun formatClockTime(timestamp: Timestamp?): String {
@@ -231,16 +311,21 @@ fun formatClockTime(timestamp: Timestamp?): String {
 
 fun formatRelativeTime(timestamp: Timestamp?): String {
     if (timestamp == null) return "Just now"
-    val diffMs = (System.currentTimeMillis() - timestamp.toDate().time).coerceAtLeast(0L)
+    return formatRelativeTime(timestamp.toDate().time)
+}
+
+fun formatRelativeTime(epochMs: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
+    if (epochMs <= 0L) return "Just now"
+    val diffMs = (nowEpochMs - epochMs).coerceAtLeast(0L)
     val mins = diffMs / 60_000L
     val hours = mins / 60L
     val days = hours / 24L
     return when {
         mins < 1L -> "Just now"
-        mins < 60L -> "${mins}m"
-        hours < 24L -> "${hours}h"
-        days < 7L -> "${days}d"
-        else -> SimpleDateFormat("MMM d", Locale.US).format(timestamp.toDate())
+        mins < 60L -> "${mins}m ago"
+        hours < 24L -> "${hours}h ago"
+        days < 7L -> "${days}d ago"
+        else -> SimpleDateFormat("MMM d", Locale.US).format(Date(epochMs))
     }
 }
 
@@ -251,7 +336,12 @@ fun currentDayKey(): String {
 fun resolvePresetDrawable(mediaKey: String): Int? {
     com.example.engine.AvatarCatalog.resolveDrawable(mediaKey)?.let { return it }
     return when (mediaKey) {
-        // High-res curated media scene keys
+        // High-res curated media scene & product keys
+        "product_sneaker", "prod_shoes" -> R.drawable.img_product_sneaker
+        "product_apparel", "prod_shorts", "prod_hoodies", "prod_streetwear", "prod_merch" -> R.drawable.img_product_apparel
+        "product_fragrance", "prod_perfumes", "prod_gadgets", "prod_drinks" -> R.drawable.img_product_fragrance
+        "avatar_studio_01" -> R.drawable.img_avatar_studio_1
+        "avatar_studio_02" -> R.drawable.img_avatar_studio_2
         "curated_cinematic_alpine_lake", "curated_nature_alpine" -> R.drawable.img_avatar_scene_06
         "curated_arch_minimal_gallery", "curated_arch_brutalist", "curated_arch_glass_pavilion" -> R.drawable.img_avatar_scene_16
         "curated_street_rain", "curated_street_metro" -> R.drawable.img_avatar_scene_03
@@ -267,7 +357,7 @@ fun resolvePresetDrawable(mediaKey: String): Int? {
         "preset_lifestyle" -> R.drawable.img_avatar_scene_13
         "preset_travel", "sunset_rooftop" -> R.drawable.img_avatar_scene_10
         "preset_fashion" -> R.drawable.img_avatar_scene_03
-        "preset_studio" -> R.drawable.img_avatar_char_01
+        "preset_studio" -> R.drawable.img_avatar_studio_1
         "preset_neon" -> R.drawable.img_avatar_scene_09
         "preset_sunset" -> R.drawable.img_avatar_scene_01
         "preset_music" -> R.drawable.img_avatar_scene_14

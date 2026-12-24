@@ -325,6 +325,14 @@ service cloud.firestore {
              isOptionalIntRange(data, 'targetFollowers', 0, 2000000000) &&
              isOptionalIntRange(data, 'publishedEpochMs', 0, 9999999999999) &&
              isOptionalIntRange(data, 'lastSimulatedEpochMs', 0, 9999999999999) &&
+             isOptionalString(data, 'authorHandle', 40) &&
+             isOptionalString(data, 'authorDisplayName', 60) &&
+             isOptionalString(data, 'collaboratorProfileId', 64) &&
+             isOptionalString(data, 'collaboratorHandle', 40) &&
+             isOptionalString(data, 'collaboratorDisplayName', 60) &&
+             isOptionalString(data, 'collaboratorAvatarHex', 16) &&
+             (!('collaboratorStatus' in data) || data.collaboratorStatus in ['NONE', 'PENDING', 'ACCEPTED', 'REJECTED']) &&
+             isOptionalBool(data, 'keepOriginalAudio') &&
              isOptionalString(data, 'promotedProfileId', 64) &&
              isOptionalString(data, 'promotedProfileHandle', 40) &&
              isOptionalString(data, 'promotedProfileDisplayName', 60) &&
@@ -363,6 +371,10 @@ service cloud.firestore {
              isOptionalIntRange(data, 'targetFollowers', 0, 2000000000) &&
              isOptionalIntRange(data, 'publishedEpochMs', 0, 9999999999999) &&
              isOptionalIntRange(data, 'lastSimulatedEpochMs', 0, 9999999999999) &&
+             isOptionalString(data, 'collaboratorProfileId', 64) &&
+             isOptionalString(data, 'collaboratorHandle', 40) &&
+             isOptionalString(data, 'collaboratorDisplayName', 60) &&
+             (!('collaboratorStatus' in data) || data.collaboratorStatus in ['NONE', 'PENDING', 'ACCEPTED', 'REJECTED']) &&
              isOptionalString(data, 'promotedProfileId', 64) &&
              isOptionalString(data, 'promotedProfileHandle', 40) &&
              isOptionalString(data, 'promotedProfileDisplayName', 60) &&
@@ -700,7 +712,7 @@ service cloud.firestore {
                              'likesCount', 'commentsCount', 'sharesCount', 'savesCount', 'viewsCount',
                              'avgWatchSeconds', 'completionRatePct', 'viralBoost', 'likedByPlayer', 'savedByPlayer',
                              'sampleComments', 'lastSimulatedEpochMs', 'status', 'commentsHidden',
-                             'collaboratorHandle', 'collaboratorDisplayName', 'collaboratorAvatarHex',
+                             'collaboratorProfileId', 'collaboratorHandle', 'collaboratorDisplayName', 'collaboratorAvatarHex',
                              'collaboratorStatus', 'keepOriginalAudio', 'updatedAt'
                            ]) ||
                            // Action: Edit Caption / Location / Audience / AltText
@@ -737,7 +749,7 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'viewsCount', 'reactionsCount', 'viewers', 'replies', 'pollVotes',
                              'pollVoterHandles', 'countdownTimezone', 'keepOriginalAudio', 'canvasElementsJson',
-                             'highlightTitle', 'archived', 'lastSimulatedEpochMs', 'updatedAt'
+                             'collaboratorStatus', 'highlightTitle', 'archived', 'lastSimulatedEpochMs', 'updatedAt'
                            ])
                          );
 

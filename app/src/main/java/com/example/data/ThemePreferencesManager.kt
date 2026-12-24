@@ -18,7 +18,7 @@ private val Context.fameGramThemeDataStore: DataStore<Preferences> by preference
 
 /**
  * Persists and observes the user's selected [ThemeMode] across app launches via Jetpack DataStore.
- * Default theme is [ThemeMode.EDITORIAL_WHITE].
+ * Default theme is [ThemeMode.OBSIDIAN_BLACK] (Dark Liquid Glass).
  */
 class ThemePreferencesManager(private val context: Context) {
 
@@ -31,7 +31,7 @@ class ThemePreferencesManager(private val context: Context) {
             ThemeMode.fromId(prefs[Keys.THEME_MODE])
         }
         .catch {
-            emit(ThemeMode.EDITORIAL_WHITE)
+            emit(ThemeMode.OBSIDIAN_BLACK)
         }
 
     suspend fun getThemeMode(): ThemeMode = themeModeFlow.first()

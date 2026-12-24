@@ -389,24 +389,24 @@ fun SettingsAndSandboxScreen(
                         )
                     }
 
-                    // 3. Creator Tools & Add-ons
+                    // 3. Creator Tools & Pro
                     item(key = "cat_header_creator") {
-                        LiquidGlassSectionHeader(title = "Creator Tools & Membership")
+                        LiquidGlassSectionHeader(title = "Pro & Creator Tools")
                     }
-                    item(key = "hub_sandbox") {
+                    item(key = "hub_pro_redeem") {
                         SettingsHubCategoryRow(
-                            icon = if (hasActiveSandbox) Icons.Default.AutoAwesome else Icons.Default.Key,
-                            iconTint = if (hasActiveSandbox) BrandEmerald else BrandCopper,
-                            title = "Sandbox",
-                            subtitle = if (hasActiveSandbox) {
-                                "Active • Unlimited simulated coins & Follower Generator"
+                            icon = Icons.Default.Key,
+                            iconTint = if (hasActivePremium) BrandEmerald else BrandGold,
+                            title = "FameGram Pro (Redeem Code)",
+                            subtitle = if (hasActivePremium) {
+                                "Pro Active • Manage frames & perks"
                             } else {
-                                "Separate ₹99/mo add-on • Locked until subscribed"
+                                "Enter a redeem code to unlock Pro"
                             },
-                            badge = if (hasActiveSandbox) "ACTIVE" else billingState.sandboxFormattedPrice.ifBlank { "₹99/mo" },
-                            badgeColor = if (hasActiveSandbox) BrandEmerald else BrandCopper,
-                            testTag = "settings_open_sandbox_card",
-                            onClick = onOpenSandbox
+                            badge = if (hasActivePremium) "PRO" else "REDEEM",
+                            badgeColor = if (hasActivePremium) BrandEmerald else BrandGold,
+                            testTag = "settings_open_pro_redeem_card",
+                            onClick = onOpenPremium
                         )
                     }
                     item(key = "hub_live_story") {
@@ -417,16 +417,6 @@ fun SettingsAndSandboxScreen(
                             subtitle = "Viewer cap (${profile.liveViewerCap / 1_000_000L}M) & Story top viewers (Top ${profile.storyTopViewersCount})",
                             testTag = "settings_cat_live_story",
                             onClick = { activeSubpage = SettingsSubpage.LIVE_STORY }
-                        )
-                    }
-                    item(key = "hub_subscriptions") {
-                        SettingsHubCategoryRow(
-                            icon = Icons.Default.WorkspacePremium,
-                            iconTint = BrandGold,
-                            title = "Subscription Management",
-                            subtitle = "${activeTier.displayName} plan, rolling 24h quotas & access codes",
-                            testTag = "settings_cat_subscriptions",
-                            onClick = { activeSubpage = SettingsSubpage.SUBSCRIPTIONS }
                         )
                     }
 
@@ -459,7 +449,7 @@ fun SettingsAndSandboxScreen(
                             icon = Icons.AutoMirrored.Filled.HelpOutline,
                             iconTint = BrandEmerald,
                             title = "Help & Support",
-                            subtitle = "Creator guides, Verification & Sandbox FAQs",
+                            subtitle = "Creator guides & Verification FAQs",
                             testTag = "settings_cat_help",
                             onClick = { activeSubpage = SettingsSubpage.HELP_SUPPORT }
                         )
@@ -474,21 +464,15 @@ fun SettingsAndSandboxScreen(
                             onClick = { activeSubpage = SettingsSubpage.ABOUT }
                         )
                     }
-
-                    // Administrator Console & Developer Timeline Controls: ONLY visible to verified administrators
-                    if (isAdminSessionActive) {
-                        item(key = "hub_admin_verified_row") {
-                            SettingsHubCategoryRow(
-                                icon = Icons.Default.AdminPanelSettings,
-                                iconTint = BrandEmerald,
-                                title = "Admin Dashboard (Verified)",
-                                subtitle = "Feature flags, user overrides, audit logs & timeline controls",
-                                badge = "ADMIN",
-                                badgeColor = BrandEmerald,
-                                testTag = "settings_admin_access_card",
-                                onClick = onOpenAdminDashboard
-                            )
-                        }
+                    item(key = "hub_promo_admin") {
+                        SettingsHubCategoryRow(
+                            icon = Icons.Default.AdminPanelSettings,
+                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            title = "Promo Code Admin",
+                            subtitle = "Create & manage redeem codes (passcode & DOB gated)",
+                            testTag = "settings_admin_access_card",
+                            onClick = onOpenAdminDashboard
+                        )
                     }
                 }
 

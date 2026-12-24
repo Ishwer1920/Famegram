@@ -31,6 +31,9 @@ object AvatarCatalog {
     const val DEFAULT_SCENE_KEY = "avatar_scene_01"
 
     val CHARACTER_AVATARS: List<AvatarAsset> = listOf(
+        // Featured High-Resolution Studio Portraits
+        AvatarAsset("avatar_studio_01", "Studio Monochrome", AvatarCategory.CHARACTERS, "Studio", R.drawable.img_avatar_studio_1),
+        AvatarAsset("avatar_studio_02", "Studio Editorial", AvatarCategory.CHARACTERS, "Studio", R.drawable.img_avatar_studio_2),
         // 8 Male Creator Portraits
         AvatarAsset("avatar_char_01", "Aarav — Director", AvatarCategory.CHARACTERS, "Male", R.drawable.img_avatar_char_01),
         AvatarAsset("avatar_char_02", "Jin — Streetwear", AvatarCategory.CHARACTERS, "Male", R.drawable.img_avatar_char_02),

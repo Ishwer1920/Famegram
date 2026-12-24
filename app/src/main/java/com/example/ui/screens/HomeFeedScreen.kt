@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
@@ -47,6 +49,8 @@ import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.filled.Campaign
@@ -54,6 +58,11 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
+import com.example.ui.components.AmplifyReaction
+import com.example.ui.components.EchoReaction
+import com.example.ui.components.FlashAvatar
+import com.example.ui.components.SparkReaction
+import com.example.ui.components.VaultReaction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -64,6 +73,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,14 +87,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.model.LiveStreamSession
 import com.example.ui.components.LiveBadgePill
+import com.example.ui.motion.LiveRollingNumberCounter
 import com.example.ui.theme.BrandEmerald
+import com.example.ui.theme.BrandInstagramBlue
 import com.example.ui.theme.BrandLiveRed
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.runtime.Composable
@@ -99,6 +113,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -236,7 +251,9 @@ fun HomeFeedScreen(
     onDmPreservedStateChanged: (DmInboxPreservedState) -> Unit = {},
     onAcceptRequest: (DirectoryPersona) -> Unit = {},
     onDeclineRequest: (String) -> Unit = {},
-    onOpenPromotedProfile: (String) -> Unit = {}
+    onOpenPromotedProfile: (String) -> Unit = {},
+    pendingIncomingCollabs: List<CreatorPost> = emptyList(),
+    onRespondCollabPost: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val initialPageIndex = preservedState.selectedSegment.coerceIn(0, FeedSectionPage.PAGE_COUNT - 1)
     var feedSegment by remember { mutableIntStateOf(initialPageIndex) } // 0=For You, 1=Following, 2=Messages & Communities Hub
@@ -390,195 +407,155 @@ fun HomeFeedScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Clean Instagram-Style Top Header:
-        // Left: Top-left motion indicator + ONLY "For You" and "Following" tabs
-        // Right: Notification Bell + Messages Icon (tapping or swiping right-to-left opens Combined Messages & Communities Hub)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Updated Modern Instagram Top App Bar (FameGram ▾ dropdown + Heart + Messenger DM)
+        var showFeedSwitcherMenu by remember { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .background(MaterialTheme.colorScheme.background)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    // Smooth animated top-left page-position motion indicator synced to HorizontalPager
-                    AnimatedTopLeftPageIndicator(
-                        position = pagerMotionPosition.value,
-                        pageCount = FeedSectionPage.PAGE_COUNT,
-                        modifier = Modifier.testTag("feed_top_left_motion_indicator")
-                    )
-                    val topFeedTabs = remember {
-                        listOf(FeedSectionPage.FOR_YOU, FeedSectionPage.FOLLOWING)
-                    }
+                // Approved Black Liquid Glass FameGram Wordmark & Feed Switcher (Pulse / Following)
+                Box {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showFeedSwitcherMenu = true }
+                            .padding(vertical = 6.dp, horizontal = 2.dp)
+                            .testTag("feed_switcher_dropdown")
                     ) {
-                        topFeedTabs.forEach { section ->
-                            FeedTopTab(
-                                label = section.label,
-                                selected = feedSegment == section.index,
-                                testTagName = "feed_tab_${section.name.lowercase()}"
-                            ) {
-                                feedSegment = section.index
-                                scope.launch { pagerState.animateScrollToPage(section.index) }
-                            }
-                        }
+                        Text(
+                            text = if (feedSegment == FeedSectionPage.FOLLOWING.index) "Following" else "FameGram",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.8).sp,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Switch Pulse feed",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showFeedSwitcherMenu,
+                        onDismissRequest = { showFeedSwitcherMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Pulse",
+                                    fontWeight = if (feedSegment == FeedSectionPage.FOR_YOU.index) FontWeight.ExtraBold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                showFeedSwitcherMenu = false
+                                feedSegment = FeedSectionPage.FOR_YOU.index
+                                scope.launch { pagerState.animateScrollToPage(FeedSectionPage.FOR_YOU.index) }
+                            },
+                            modifier = Modifier.testTag("feed_tab_for_you")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Following",
+                                    fontWeight = if (feedSegment == FeedSectionPage.FOLLOWING.index) FontWeight.ExtraBold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                showFeedSwitcherMenu = false
+                                feedSegment = FeedSectionPage.FOLLOWING.index
+                                scope.launch { pagerState.animateScrollToPage(FeedSectionPage.FOLLOWING.index) }
+                            },
+                            modifier = Modifier.testTag("feed_tab_following")
+                        )
                     }
                 }
 
-                // Top-Right Action Icons: Notifications Bell + Instagram-style Messages Hub shortcut
+                // Top-Right Actions: Notification Bell + Inbox Envelope (matches approved reference)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(48.dp)
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("home_notifications_button")
                     ) {
-                        IconButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("home_notifications_button")
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadNotifications > 0) {
-                                        Badge(containerColor = BrandCoral) {
-                                            Text(unreadNotifications.coerceAtMost(99).toString(), fontSize = 9.sp)
-                                        }
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotifications > 0) {
+                                    Badge(containerColor = BrandLiveRed) {
+                                        Text(
+                                            text = unreadNotifications.coerceAtMost(99).toString(),
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Notifications,
-                                    contentDescription = "Notifications",
-                                    modifier = Modifier.size(21.dp)
-                                )
                             }
+                        ) {
+                            Icon(
+                                imageVector = if (unreadNotifications > 0) Icons.Default.Notifications else Icons.Outlined.Notifications,
+                                contentDescription = "Notifications",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(25.dp)
+                            )
                         }
                     }
 
                     val hubSelected = feedSegment == FeedSectionPage.MESSAGES_HUB.index
-                    Surface(
-                        shape = CircleShape,
-                        color = if (hubSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(48.dp)
+                    IconButton(
+                        onClick = {
+                            if (hubSelected) {
+                                scope.launch { pagerState.animateScrollToPage(FeedSectionPage.FOR_YOU.index) }
+                            } else {
+                                scope.launch { pagerState.animateScrollToPage(FeedSectionPage.MESSAGES_HUB.index) }
+                            }
+                        },
+                        modifier = Modifier.testTag("home_dm_button")
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (hubSelected) {
-                                    scope.launch { pagerState.animateScrollToPage(FeedSectionPage.FOR_YOU.index) }
-                                } else {
-                                    scope.launch { pagerState.animateScrollToPage(FeedSectionPage.MESSAGES_HUB.index) }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("home_dm_button")
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadDms > 0) {
-                                        Badge(containerColor = BrandCoral) {
-                                            Text(unreadDms.coerceAtMost(99).toString(), fontSize = 9.sp)
-                                        }
+                        BadgedBox(
+                            badge = {
+                                if (unreadDms > 0) {
+                                    Badge(containerColor = BrandLiveRed) {
+                                        Text(
+                                            text = unreadDms.coerceAtMost(99).toString(),
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Messages and Communities",
-                                    tint = if (hubSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MailOutline,
+                                contentDescription = "Inbox and Circles",
+                                tint = if (hubSelected) com.example.ui.theme.AmplifyIceBlue else MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
                 }
             }
-
-            // Movie Life Sim Compact Career HUD + Dark-Glass Feed Type Pills (all | clips | pics | notes)
-            if (feedSegment != FeedSectionPage.MESSAGES_HUB.index) {
-                val nextGoal = remember(profile.followerCount) {
-                    MilestoneAndTaskCatalog.MILESTONES
-                        .firstOrNull { it.requiredFollowers > profile.followerCount }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val filterItems = listOf("all", "clips", "pics", "notes")
-                        items(filterItems, key = { it }) { filterKey ->
-                            val selected = selectedContentFilter == filterKey
-                            Surface(
-                                onClick = { selectedContentFilter = filterKey },
-                                shape = RoundedCornerShape(50),
-                                color = if (selected) Color.White else Color.White.copy(alpha = 0.08f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) Color.White else Color.White.copy(alpha = 0.16f)
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("feed_type_pill_$filterKey")
-                            ) {
-                                Text(
-                                    text = filterKey,
-                                    color = if (selected) Color(0xFF0A0A10) else Color(0xFFD6D3E3),
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        onClick = onOpenCoinWallet,
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xCC161824),
-                        border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .testTag("home_career_hud_pill")
-                    ) {
-                        Text(
-                            text = buildString {
-                                append(formatCompactCount(profile.followerCount))
-                                append(" • ")
-                                append(formatCompactCount(profile.coins))
-                                append("c")
-                                if (nextGoal != null) {
-                                    append(" → ")
-                                    append(formatCompactCount(nextGoal.requiredFollowers))
-                                }
-                            },
-                            color = BrandGold,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
+            com.example.ui.theme.GlassThinSeparator()
         }
 
         // Live Official EVOKIN STUDIOS / Admin Announcement Broadcast Banner
@@ -708,8 +685,8 @@ fun HomeFeedScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 val tabs = listOf(
-                                    0 to if (unreadDms > 0) "Messages ($unreadDms)" else "Messages",
-                                    1 to "Communities (${communities.size})"
+                                    0 to if (unreadDms > 0) "Inbox ($unreadDms)" else "Inbox",
+                                    1 to "Circles (${communities.size})"
                                 )
                                 tabs.forEach { (idx, label) ->
                                     val selected = hubSubTab == idx
@@ -1010,162 +987,110 @@ fun HomeFeedScreen(
                                 .testTag(if (isForYou) "home_for_you_list" else "home_following_list"),
                             contentPadding = PaddingValues(bottom = 108.dp)
                         ) {
-                            // Followed-Only Story Tray (Your Story + followed creators ONLY — never random unfollowed accounts)
+                            // Compact Flashes Strip (52dp circular avatars, 7dp spacing, My Flash first)
                             item(key = "story_tray") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.background)
                                 ) {
-                                    item(key = "your_story") {
-                                        val latestActive = activeStories.firstOrNull()
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(72.dp)
-                                                .clickable {
+                                    val defaultPreviewFlashes = remember(storyDirectory) {
+                                        storyDirectory
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        item(key = "your_story") {
+                                            val latestActive = activeStories.firstOrNull()
+                                            FlashAvatar(
+                                                label = "My Flash",
+                                                mediaKey = profile.avatarPreset.ifBlank { null },
+                                                initials = profile.displayName.take(2).ifBlank { "FG" },
+                                                isOwnSlot = true,
+                                                hasActiveFlash = latestActive != null,
+                                                viewed = false,
+                                                size = 52.dp,
+                                                onClick = {
                                                     if (latestActive != null) onOpenOwnStory(latestActive) else onOpenCreateStory()
-                                                }
-                                                .testTag("your_story_item")
-                                        ) {
-                                            Box(contentAlignment = Alignment.BottomEnd) {
-                                                CreatorAvatar(
-                                                    initials = profile.displayName.take(2),
-                                                    mediaKey = profile.avatarPreset,
-                                                    size = 62.dp,
-                                                    showStoryRing = latestActive != null
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary)
-                                                        .clickable(onClick = onOpenCreateStory),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Add,
-                                                        contentDescription = "Add story",
-                                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(5.dp))
-                                            Text(
-                                                text = if (latestActive != null) "Your story" else "Add Story",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                },
+                                                onAddClick = onOpenCreateStory,
+                                                testTag = "your_story_item"
                                             )
                                         }
-                                    }
 
-                                    items(storyDirectory, key = { "story_${it.id}" }) { persona ->
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier
-                                                .width(72.dp)
-                                                .clickable { onOpenPersonaStory(persona) }
-                                                .testTag("story_${persona.id}")
-                                        ) {
-                                            CreatorAvatar(
-                                                initials = persona.initials,
-                                                colorHex = persona.avatarColorHex,
-                                                accentHex = persona.accentColorHex,
+                                        items(defaultPreviewFlashes, key = { "story_${it.id}" }) { persona ->
+                                            val shortName = persona.name.substringBefore(" ").ifBlank { persona.handle }
+                                            FlashAvatar(
+                                                label = shortName,
                                                 mediaKey = AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche),
-                                                size = 62.dp,
-                                                showStoryRing = true
-                                            )
-                                            Spacer(modifier = Modifier.height(5.dp))
-                                            Text(
-                                                text = persona.handle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                initials = persona.initials,
+                                                avatarColorHex = persona.avatarColorHex,
+                                                isOwnSlot = false,
+                                                hasActiveFlash = true,
+                                                viewed = false,
+                                                size = 52.dp,
+                                                onClick = { onOpenPersonaStory(persona) },
+                                                testTag = "story_${persona.id}"
                                             )
                                         }
                                     }
-
-                                    if (storyDirectory.isEmpty()) {
-                                        item(key = "follow_for_stories_hint") {
-                                            Surface(
-                                                onClick = onOpenExplore,
-                                                shape = RoundedCornerShape(18.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                modifier = Modifier
-                                                    .height(62.dp)
-                                                    .testTag("follow_for_stories_hint")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.AutoAwesome,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Column {
-                                                        Text(
-                                                            text = "Follow creators",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Text(
-                                                            text = "Their active stories appear here",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    )
                                 }
                             }
 
-                            // Starter Creator Banner if player has 0 posts (For You only)
+                            // Compact starter strip when player has 0 Moments
                             if (isForYou && posts.isEmpty()) {
                                 item(key = "first_post_banner") {
-                                    Card(
-                                        shape = RoundedCornerShape(24.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            .background(MaterialTheme.colorScheme.background)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(18.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = "Start Your Creator Journey",
-                                                style = MaterialTheme.typography.titleLarge,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "You're at ${formatCompactCount(profile.followerCount)} followers. Publish your first Photo, Reel, or 24h Story to reach the For You feed.",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Button(
-                                                onClick = onOpenCreatePost,
-                                                shape = RoundedCornerShape(14.dp),
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.primary,
-                                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                                ),
-                                                modifier = Modifier.testTag("home_create_first_post_button")
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Share your first Moment",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onBackground
+                                                )
+                                                Text(
+                                                    text = "Post a Moment, Motion, Flash, or go On Air",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("Create First Post", fontWeight = FontWeight.ExtraBold)
+                                                TextButton(
+                                                    onClick = onOpenGoLive,
+                                                    modifier = Modifier.testTag("home_first_go_live_button")
+                                                ) {
+                                                    Text("On Air", color = BrandLiveRed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                                }
+                                                com.example.ui.theme.GlassButton(
+                                                    text = "Create",
+                                                    onClick = onOpenCreatePost,
+                                                    testTag = "home_create_first_post_button"
+                                                )
                                             }
                                         }
+                                        HorizontalDivider(
+                                            thickness = 0.5.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        )
                                     }
                                 }
                             }
@@ -1198,6 +1123,75 @@ fun HomeFeedScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Pending Incoming Collab Invites for Active Profile (Accept / Decline)
+                            if (isForYou && pendingIncomingCollabs.isNotEmpty()) {
+                                items(pendingIncomingCollabs, key = { "home_pending_collab_${it.id}" }) { collabPost ->
+                                    Card(
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                        border = BorderStroke(1.2.dp, BrandApertureMagenta.copy(alpha = 0.55f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .testTag("home_pending_collab_card_${collabPost.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                MediaArtwork(
+                                                    mediaKey = collabPost.mediaKey,
+                                                    contentDescription = collabPost.caption,
+                                                    modifier = Modifier
+                                                        .size(46.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "@${collabPost.authorHandle.ifBlank { "creator" }} invited you to collaborate",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = collabPost.caption.ifBlank { "${collabPost.mediaType} collaboration request" },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = { onRespondCollabPost(collabPost.id, true) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("home_accept_collab_${collabPost.id}")
+                                                ) {
+                                                    Text("Accept Collab", color = Color.White, fontWeight = FontWeight.Bold)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onRespondCollabPost(collabPost.id, false) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("home_decline_collab_${collabPost.id}")
+                                                ) {
+                                                    Text("Decline", fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
@@ -1603,7 +1597,7 @@ fun HomeFeedScreen(
                     PostStatPill("Saves", formatCompactCount(selectedDetail.savesCount))
                 }
                 Text(
-                    text = "Quality Score: ${selectedDetail.qualityScore}/100 • Published ${formatRelativeTime(selectedDetail.createdAt)}",
+                    text = "Quality Score: ${selectedDetail.qualityScore}/100 • Published ${if (selectedDetail.createdAt != null) formatRelativeTime(selectedDetail.createdAt) else formatRelativeTime(selectedDetail.publishedEpochMs)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1715,23 +1709,22 @@ private fun FeedTopTab(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .padding(top = 4.dp)
             .then(if (testTagName.isNotBlank()) Modifier.testTag(testTagName) else Modifier)
     ) {
         Text(
             text = label,
-            fontSize = if (selected) 15.sp else 13.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(7.dp))
         Box(
             modifier = Modifier
-                .width(if (selected) 18.dp else 0.dp)
-                .height(2.5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                .width(if (selected) 48.dp else 0.dp)
+                .height(1.5.dp)
+                .background(if (selected) MaterialTheme.colorScheme.onBackground else Color.Transparent)
         )
     }
 }
@@ -1774,7 +1767,7 @@ private fun EditorialOwnPostCard(
     onOpenPromotedProfile: (String) -> Unit = {},
     onOpenHashtag: (String) -> Unit = {}
 ) {
-    var showHeartOverlay by remember { mutableStateOf(false) }
+    var sparkBurstNonce by remember(post.id) { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
     var isUserPaused by remember(post.id) { mutableStateOf(false) }
     var replayNonce by remember(post.id) { mutableIntStateOf(0) }
@@ -1791,172 +1784,216 @@ private fun EditorialOwnPostCard(
         }
     }
 
-    LaunchedEffect(showHeartOverlay) {
-        if (showHeartOverlay) {
-            delay(650)
-            showHeartOverlay = false
-        }
+    val isOwnerOfPost = com.example.engine.ProfileIsolationEngine.belongsToActiveProfile(
+        post.profileId,
+        profile.activeProfileId
+    )
+    val ownerDisplayName = post.authorDisplayName.ifBlank { profile.displayName }
+    val ownerHandle = post.authorHandle.ifBlank { profile.username }
+    val postFrameId = remember(
+        profile.equippedProfileFrameId,
+        profile.subscriptionTier,
+        profile.isPremium,
+        profile.premiumSubscriptionStatus,
+        profile.premiumExpiresAtEpochMs
+    ) {
+        com.example.ui.frames.ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
     }
+    var captionExpanded by remember(post.id) { mutableStateOf(false) }
 
-    Card(
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Column {
-            // Rounded Hero Media with Frosted Author Pill + Inline ExoReelPlayer + Mixed Photo/Video Pager
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(if (post.mediaType == "REEL") 0.82f else 0.96f)
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .pointerInput(post.id, post.likedByPlayer, isPlayableVideo, isVideoActive) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (!post.likedByPlayer) onLike()
-                                showHeartOverlay = true
+        // 1. Instagram Post Header (Avatar + Handle + Location/Collab + Overflow)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                com.example.ui.frames.AnimatedProfileAvatar(
+                    initials = ownerDisplayName.take(2).ifBlank { "FG" },
+                    mediaKey = profile.avatarPreset,
+                    size = 34.dp,
+                    frameId = postFrameId,
+                    customTintHex = profile.profileFrameColor,
+                    animationSpeed = profile.profileFrameAnimationSpeed,
+                    animationIntensity = profile.profileFrameAnimationIntensity,
+                    renderMode = com.example.ui.frames.FrameRenderMode.SIMPLIFIED
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = when {
+                                post.collaboratorHandle.isNotBlank() && post.collaboratorStatus == "ACCEPTED" ->
+                                    "$ownerHandle and ${post.collaboratorHandle}"
+                                else -> ownerHandle
                             },
-                            onTap = {
-                                if (isPlayableVideo) {
-                                    if (!isVideoActive) {
-                                        isUserPaused = false
-                                        onActivateVideo()
-                                    } else {
-                                        isUserPaused = !isUserPaused
-                                    }
-                                } else {
-                                    onOpenDetail()
-                                }
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (profile.verifiedBadge && isOwnerOfPost) {
+                            Spacer(Modifier.width(4.dp))
+                            VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 13.dp)
+                        }
+                    }
+                    val subtitle = buildString {
+                        if (post.sponsoredBrand.isNotBlank()) {
+                            append("Paid partnership with ${post.sponsoredBrand}")
+                        } else if (post.collaboratorHandle.isNotBlank() && post.collaboratorStatus != "ACCEPTED") {
+                            append("Collab invite sent to @${post.collaboratorHandle}")
+                        } else if (post.location.isNotBlank()) {
+                            append(post.location)
+                        } else if (isPromoted) {
+                            append("Sponsored")
+                        }
+                    }
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.testTag("delete_post_${post.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Post options",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    if (isOwnerOfPost) {
+                        DropdownMenuItem(
+                            text = { Text(if (isPromoted) "Promotion Active" else "Promote with Coins", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Campaign, contentDescription = null, tint = BrandAmber) },
+                            onClick = {
+                                menuExpanded = false
+                                onPromote()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit Caption & Location") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
                             }
                         )
                     }
-            ) {
-                if (carouselSlides.size > 1) {
-                    HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { slideIdx ->
-                        val slide = carouselSlides[slideIdx]
-                        if (slide.isVideo && slide.videoUrl.isNotBlank()) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                ExoReelPlayer(
-                                    videoUrl = slide.videoUrl,
-                                    thumbnailMediaKey = slide.thumbnailKey,
-                                    isActive = isVideoActive && pagerState.currentPage == slideIdx,
-                                    isUserPaused = isUserPaused,
-                                    isMuted = isVideoMuted || !post.keepOriginalAudio,
-                                    replayNonce = replayNonce,
+                    DropdownMenuItem(
+                        text = { Text("Post Insights") },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenDetail()
+                        }
+                    )
+                    if (isOwnerOfPost) {
+                        DropdownMenuItem(
+                            text = { Text("Delete Post", color = BrandCoral) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = BrandCoral) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Full-Bleed Edge-to-Edge Media (Photo / Carousel / Inline Reel)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(if (post.mediaType == "REEL") 0.8f else 0.96f)
+                .clipToBounds()
+                .pointerInput(post.id, post.likedByPlayer, isPlayableVideo, isVideoActive) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (!post.likedByPlayer) onLike()
+                            sparkBurstNonce += 1
+                        },
+                        onTap = {
+                            if (isPlayableVideo) {
+                                if (!isVideoActive) {
+                                    isUserPaused = false
+                                    onActivateVideo()
+                                } else {
+                                    isUserPaused = !isUserPaused
+                                }
+                            } else {
+                                onOpenDetail()
+                            }
+                        }
+                    )
+                }
+        ) {
+            if (carouselSlides.size > 1) {
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { slideIdx ->
+                    val slide = carouselSlides[slideIdx]
+                    if (slide.isVideo && slide.videoUrl.isNotBlank()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ExoReelPlayer(
+                                videoUrl = slide.videoUrl,
+                                thumbnailMediaKey = slide.thumbnailKey,
+                                isActive = isVideoActive && pagerState.currentPage == slideIdx,
+                                isUserPaused = isUserPaused,
+                                isMuted = isVideoMuted || !post.keepOriginalAudio,
+                                replayNonce = replayNonce,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("feed_reel_player_${post.id}_$slideIdx")
+                            )
+                            if (isUserPaused || !(isVideoActive && pagerState.currentPage == slideIdx)) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.56f),
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("feed_reel_player_${post.id}_$slideIdx")
-                                )
-                                if (isUserPaused || !(isVideoActive && pagerState.currentPage == slideIdx)) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.56f),
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(54.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Play video",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(30.dp)
-                                            )
-                                        }
+                                        .align(Alignment.Center)
+                                        .size(54.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Play video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
                                     }
                                 }
                             }
-                        } else {
-                            MediaArtwork(
-                                mediaKey = slide.mediaKey,
-                                contentDescription = post.altText.ifBlank { post.caption },
-                                modifier = Modifier.fillMaxSize()
-                            )
                         }
+                    } else {
+                        MediaArtwork(
+                            mediaKey = slide.mediaKey,
+                            contentDescription = post.altText.ifBlank { post.caption },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
-                    if (isPlayableVideo) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 12.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = {
-                                    if (!isVideoActive) onActivateVideo()
-                                    isUserPaused = false
-                                    replayNonce += 1
-                                },
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.56f),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Replay,
-                                        contentDescription = "Replay clip",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = onToggleVideoMute,
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.56f),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(34.dp)
-                                    .testTag("feed_reel_mute_${post.id}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                        contentDescription = if (isVideoMuted) "Unmute clip" else "Mute clip",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else if (isPlayableVideo && activeSlide != null) {
-                    ExoReelPlayer(
-                        videoUrl = activeSlide.videoUrl,
-                        thumbnailMediaKey = activeSlide.thumbnailKey,
-                        isActive = isVideoActive,
-                        isUserPaused = isUserPaused,
-                        isMuted = isVideoMuted || !post.keepOriginalAudio,
-                        replayNonce = replayNonce,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("feed_reel_player_${post.id}")
-                    )
-                    if (isUserPaused || !isVideoActive) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.56f),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(54.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                        }
-                    }
-                    // Video Audio Mute/Unmute, Replay & Open Fullscreen Reels controls
+                }
+                if (isPlayableVideo) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -1964,28 +2001,6 @@ private fun EditorialOwnPostCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            onClick = onOpenReels,
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.62f),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("feed_open_reels_${post.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.OpenInFull,
-                                    contentDescription = "Open full Reels",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text("Reels", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
                         Surface(
                             onClick = {
                                 if (!isVideoActive) onActivateVideo()
@@ -2001,7 +2016,7 @@ private fun EditorialOwnPostCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Replay,
-                                    contentDescription = "Replay reel",
+                                    contentDescription = "Replay clip",
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -2019,420 +2034,439 @@ private fun EditorialOwnPostCard(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                    contentDescription = if (isVideoMuted) "Unmute reel" else "Mute reel",
+                                    contentDescription = if (isVideoMuted) "Unmute clip" else "Mute clip",
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
-                } else {
-                    MediaArtwork(
-                        mediaKey = activeSlide?.mediaKey ?: post.mediaKey,
-                        contentDescription = post.altText.ifBlank { post.caption },
-                        modifier = Modifier.fillMaxSize()
-                    )
                 }
-
-                // Saved color filter tint overlay
-                val filterOverlay = when (post.filterPreset) {
-                    "NOIR" -> Color(0x55121218)
-                    "WARM" -> Color(0x28F59E0B)
-                    "CINEMA" -> Color(0x281E3A5F)
-                    "FADE" -> Color(0x28D6D3D1)
-                    else -> Color.Transparent
-                }
-                if (filterOverlay != Color.Transparent) {
-                    Box(modifier = Modifier.fillMaxSize().background(filterOverlay))
-                }
-
-                // Top & bottom editorial gradient scrims
-                Box(
+            } else if (isPlayableVideo && activeSlide != null) {
+                ExoReelPlayer(
+                    videoUrl = activeSlide.videoUrl,
+                    thumbnailMediaKey = activeSlide.thumbnailKey,
+                    isActive = isVideoActive,
+                    isUserPaused = isUserPaused,
+                    isMuted = isVideoMuted || !post.keepOriginalAudio,
+                    replayNonce = replayNonce,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x66000000),
-                                0.35f to Color.Transparent,
-                                0.7f to Color.Transparent,
-                                1f to Color(0xCC000000)
-                            )
-                        )
+                        .testTag("feed_reel_player_${post.id}")
                 )
-
-                // Frosted Author Pill (top-left)
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.48f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val postFrameId = remember(
-                            profile.equippedProfileFrameId,
-                            profile.subscriptionTier,
-                            profile.isPremium,
-                            profile.premiumSubscriptionStatus,
-                            profile.premiumExpiresAtEpochMs
-                        ) {
-                            com.example.ui.frames.ProfileFrameEntitlementManager.resolveEffectiveEquippedFrameId(profile)
-                        }
-                        com.example.ui.frames.AnimatedProfileAvatar(
-                            initials = profile.displayName.take(2),
-                            mediaKey = profile.avatarPreset,
-                            size = 30.dp,
-                            frameId = postFrameId,
-                            customTintHex = profile.profileFrameColor,
-                            animationSpeed = profile.profileFrameAnimationSpeed,
-                            animationIntensity = profile.profileFrameAnimationIntensity,
-                            renderMode = com.example.ui.frames.FrameRenderMode.SIMPLIFIED
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = if (post.collaboratorHandle.isNotBlank() && post.collaboratorStatus == "ACCEPTED") {
-                                        "${profile.displayName} × @${post.collaboratorHandle}"
-                                    } else {
-                                        profile.displayName
-                                    },
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (profile.verifiedBadge) {
-                                    Spacer(Modifier.width(4.dp))
-                                    VerifiedBadgeIcon(tier = profile.creatorBadgeTier, size = 13.dp)
-                                }
-                            }
-                            Text(
-                                text = buildString {
-                                    append("@${profile.username}")
-                                    if (post.collaboratorHandle.isNotBlank() && post.collaboratorStatus != "ACCEPTED") {
-                                        append(" × @${post.collaboratorHandle} (pending)")
-                                    }
-                                    append(" • ")
-                                    append(formatRelativeTime(post.createdAt))
-                                },
-                                color = Color(0xFFD5D2E0),
-                                fontSize = 10.sp
-                            )
-                        }
-                    }
-                }
-
-                // Overflow Menu (top-right)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                ) {
-                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.42f)) {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("delete_post_${post.id}")
-                        ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Post options", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (isPromoted) "Promotion Active" else "Promote Post (150–250 Coins)", fontWeight = FontWeight.Bold) },
-                            leadingIcon = { Icon(Icons.Default.Campaign, contentDescription = null, tint = BrandAmber) },
-                            onClick = {
-                                menuExpanded = false
-                                onPromote()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Edit Caption & Location") },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Post Insights") },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenDetail()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete Post", color = BrandCoral) },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = BrandCoral) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
-                    }
-                }
-
-                // Right-side Floating Engagement Rail (like mockup)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    FloatingPostAction(
-                        icon = if (post.likedByPlayer) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                        tint = if (post.likedByPlayer) BrandCoral else Color.White,
-                        label = formatCompactCount(post.likesCount),
-                        countValue = post.likesCount,
-                        tag = "like_post_${post.id}",
-                        onClick = onLike
-                    )
-                    FloatingPostAction(
-                        icon = Icons.Default.ChatBubbleOutline,
-                        tint = Color.White,
-                        label = formatCompactCount(post.commentsCount),
-                        countValue = post.commentsCount,
-                        tag = "comment_post_${post.id}",
-                        onClick = onCommentClick
-                    )
-                    FloatingPostAction(
-                        icon = Icons.AutoMirrored.Filled.Send,
-                        tint = Color.White,
-                        label = formatCompactCount(post.sharesCount),
-                        countValue = post.sharesCount,
-                        tag = "share_post_${post.id}",
-                        onClick = onShare
-                    )
-                    FloatingPostAction(
-                        icon = if (post.savedByPlayer) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                        tint = if (post.savedByPlayer) BrandGold else Color.White,
-                        label = if (post.savedByPlayer) "Saved" else "Save",
-                        countValue = null,
-                        tag = "save_post_${post.id}",
-                        onClick = onSave
-                    )
-                }
-
-                // Multi-image/video carousel 1/N indicator badge + dots
-                if (carouselSlides.size > 1) {
+                if (isUserPaused || !isVideoActive) {
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xAA0F172A),
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 56.dp, end = 12.dp)
+                            .align(Alignment.Center)
+                            .size(54.dp)
                     ) {
-                        Text(
-                            text = "${pagerState.currentPage + 1}/${carouselSlides.size}",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        repeat(carouselSlides.size) { idx ->
-                            Box(
-                                modifier = Modifier
-                                    .size(if (pagerState.currentPage == idx) 8.dp else 6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (pagerState.currentPage == idx) BrandAmber else Color(0x88FFFFFF))
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play video",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                     }
                 }
-
-                // Badges on Bottom-Left of Photo
                 Row(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isPromoted) {
-                        Surface(color = BrandAmber, shape = RoundedCornerShape(50)) {
-                            Text(
-                                "PROMOTED",
-                                color = Color(0xFF1A1002),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    if (post.status == "SCHEDULED") {
-                        Surface(color = Color(0xCC1E1E28), shape = RoundedCornerShape(50)) {
-                            Text(
-                                "SCHEDULED",
-                                color = BrandAmber,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    if (post.viralBoost) {
-                        Surface(color = BrandCoral, shape = RoundedCornerShape(50)) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Text("VIRAL", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
-                    if (post.mediaType == "REEL") {
-                        Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(50)) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.PlayCircleFilled, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(13.dp))
-                                Text("${formatCompactCount(post.viewsCount)} views", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (post.sponsoredBrand.isNotBlank()) {
-                        Surface(color = BrandAmber.copy(alpha = 0.9f), shape = RoundedCornerShape(50)) {
-                            Text(
-                                text = "Paid • ${post.sponsoredBrand}",
-                                color = Color(0xFF1A1002),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    if (post.promotedCommunityId.isNotBlank()) {
-                        Surface(
-                            onClick = { onOpenPromotedCommunity(post.promotedCommunityId) },
-                            color = BrandSunsetCoral,
-                            shape = RoundedCornerShape(50)
+                    Surface(
+                        onClick = onOpenReels,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("feed_open_reels_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = if (post.promotedCommunityName.isNotBlank()) "JOIN ${post.promotedCommunityName}" else "JOIN COMMUNITY",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Open full Reels",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text("Reels", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    if (post.promotedProfileHandle.isNotBlank() && post.promotedProfileId.isNotBlank()) {
-                        Surface(
-                            onClick = { onOpenPromotedProfile(post.promotedProfileId) },
-                            color = BrandMagenta,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("promo_profile_badge_${post.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = "SPOTLIGHT @${post.promotedProfileHandle} ›",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
+                    Surface(
+                        onClick = {
+                            if (!isVideoActive) onActivateVideo()
+                            isUserPaused = false
+                            replayNonce += 1
+                        },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Replay,
+                                contentDescription = "Replay reel",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onToggleVideoMute,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                            .testTag("feed_reel_mute_${post.id}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = if (isVideoMuted) "Unmute reel" else "Mute reel",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
-
-                // FameGram 4.0 Double-Tap Heart Burst Overlay (Animation 04)
-                com.example.ui.motion.DoubleTapHeartBurstOverlay(
-                    triggerNonce = if (showHeartOverlay) 1 else 0,
-                    modifier = Modifier.align(Alignment.Center)
+            } else {
+                MediaArtwork(
+                    mediaKey = activeSlide?.mediaKey ?: post.mediaKey,
+                    contentDescription = post.altText.ifBlank { post.caption },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Caption & Metadata Footer (clean, zero duplicate engagement capsules)
-            var captionExpanded by remember(post.id) { mutableStateOf(false) }
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+            // Saved color filter tint overlay
+            val filterOverlay = when (post.filterPreset) {
+                "NOIR" -> Color(0x55121218)
+                "WARM" -> Color(0x28F59E0B)
+                "CINEMA" -> Color(0x281E3A5F)
+                "FADE" -> Color(0x28D6D3D1)
+                else -> Color.Transparent
+            }
+            if (filterOverlay != Color.Transparent) {
+                Box(modifier = Modifier.fillMaxSize().background(filterOverlay))
+            }
+
+            // Multi-image/video carousel 1/N indicator badge
+            if (carouselSlides.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xCC121212),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "${pagerState.currentPage + 1}/${carouselSlides.size}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Compact Bottom-Left Status Pills
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (isPromoted) {
+                    Surface(color = BrandAmber, shape = RoundedCornerShape(50)) {
+                        Text(
+                            "PROMOTED",
+                            color = Color(0xFF1A1002),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (post.status == "SCHEDULED") {
+                    Surface(color = Color(0xCC1E1E28), shape = RoundedCornerShape(50)) {
+                        Text(
+                            "SCHEDULED",
+                            color = BrandAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (post.viralBoost) {
+                    Surface(color = BrandLiveRed, shape = RoundedCornerShape(50)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                            Text("VIRAL", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+                if (post.promotedCommunityId.isNotBlank()) {
+                    Surface(
+                        onClick = { onOpenPromotedCommunity(post.promotedCommunityId) },
+                        color = BrandSunsetCoral,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = if (post.promotedCommunityName.isNotBlank()) "JOIN ${post.promotedCommunityName}" else "JOIN COMMUNITY",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+                if (post.promotedProfileHandle.isNotBlank() && post.promotedProfileId.isNotBlank()) {
+                    Surface(
+                        onClick = { onOpenPromotedProfile(post.promotedProfileId) },
+                        color = BrandMagenta,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("promo_profile_badge_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "SPOTLIGHT @${post.promotedProfileHandle} ›",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Double-Tap Heart Burst Overlay
+            com.example.ui.motion.DoubleTapHeartBurstOverlay(
+                triggerNonce = sparkBurstNonce,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        // 3. Exclusive FameGram Optical Liquid Glass Reaction Bar (Spark • Echo • Amplify | Vault)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SparkReaction(
+                    active = post.likedByPlayer,
+                    count = post.likesCount,
+                    onClick = onLike,
+                    testTag = "like_post_${post.id}"
+                )
+                EchoReaction(
+                    count = post.commentsCount,
+                    onClick = onCommentClick,
+                    testTag = "comment_post_${post.id}"
+                )
+                AmplifyReaction(
+                    count = post.sharesCount,
+                    onClick = onShare,
+                    testTag = "share_post_${post.id}"
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(Color.White.copy(alpha = 0.16f))
+                )
+                VaultReaction(
+                    saved = post.savedByPlayer,
+                    onClick = onSave,
+                    testTag = "save_post_${post.id}"
+                )
+            }
+        }
+
+        // 4. Minimal Moment Footer: Sparks + Views, Inline Caption, Echoes, Timestamp
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiveRollingNumberCounter(
+                        value = post.likesCount,
+                        compact = post.likesCount >= 10_000L,
+                        suffix = if (post.likesCount == 1L) " Spark" else " Sparks",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold,
+                        showGrowthDelta = true
+                    )
+                    if (post.viewsCount > 0L) {
+                        LiveRollingNumberCounter(
+                            value = post.viewsCount,
+                            compact = true,
+                            prefix = "• ",
+                            suffix = " reach",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                if (isOwnerOfPost) {
+                    Surface(
+                        onClick = onPromote,
+                        shape = RoundedCornerShape(50),
+                        color = if (isPromoted) BrandAmber.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isPromoted) BrandAmber.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f)
+                        ),
+                        modifier = Modifier.testTag("promote_post_chip_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = "Promote Moment with Coins",
+                                tint = if (isPromoted) BrandAmber else Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isPromoted) "Boosted" else "Promote",
+                                color = if (isPromoted) BrandAmber else Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (post.caption.isNotBlank()) {
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(profile.username)
+                            append(ownerHandle)
                             append(" ")
                         }
                         append(post.caption)
                     },
                     maxLines = if (captionExpanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.clickable { captionExpanded = !captionExpanded }
                 )
                 if (!captionExpanded && post.caption.length > 90) {
                     Text(
-                        text = "More",
+                        text = "more",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable { captionExpanded = true }
                     )
                 }
-                if (post.hashtags.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(post.hashtags) { tag ->
-                            val cleanTag = if (tag.startsWith("#")) tag else "#$tag"
-                            Text(
-                                text = cleanTag,
-                                color = com.example.ui.theme.ElectricBlue,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { onOpenHashtag(cleanTag) }
-                            )
-                        }
+            }
+
+            if (post.hashtags.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(post.hashtags) { tag ->
+                        val cleanTag = if (tag.startsWith("#")) tag else "#$tag"
+                        Text(
+                            text = cleanTag,
+                            color = BrandInstagramBlue,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { onOpenHashtag(cleanTag) }
+                        )
                     }
                 }
-                if (post.location.isNotBlank() || post.taggedUsers.isNotEmpty()) {
-                    val meta = buildList {
-                        if (post.location.isNotBlank()) add(post.location)
-                        if (post.taggedUsers.isNotEmpty()) add("With ${post.taggedUsers.joinToString(", ")}")
-                    }.joinToString(" • ")
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (post.commentsCount > 0L) {
-                    Text(
-                        text = "View all ${formatCompactCount(post.commentsCount)} comments",
-                        style = MaterialTheme.typography.labelMedium,
+            }
+
+            if (post.commentsCount > 0L) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clickable(onClick = onCommentClick)
+                        .padding(vertical = 1.dp)
+                ) {
+                    LiveRollingNumberCounter(
+                        value = post.commentsCount,
+                        compact = true,
+                        prefix = "View all ",
+                        suffix = " comments",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable(onClick = onCommentClick)
+                        fontWeight = FontWeight.Normal
                     )
                 }
             }
+
+            val metaLine = buildList {
+                add(if (post.createdAt != null) formatRelativeTime(post.createdAt) else formatRelativeTime(post.publishedEpochMs))
+                if (post.taggedUsers.isNotEmpty()) add("With ${post.taggedUsers.joinToString(", ")}")
+            }.joinToString(" • ")
+            Text(
+                text = metaLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp
+            )
         }
+
+        // 5. Crisp Instagram hairline divider
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
     }
 }
 
@@ -2452,197 +2486,227 @@ private fun EditorialDirectoryPostCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Card(
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+    val resolvedArtworkKey = remember(persona.id, persona.samplePostMediaKey, persona.niche) {
+        if (persona.samplePostMediaKey.startsWith("avatar_")) {
+            persona.samplePostMediaKey
+        } else {
+            AvatarCatalog.sceneKeyForNiche(persona.id, persona.niche)
+        }
+    }
+    val resolvedAvatarKey = remember(persona.id, persona.name, persona.niche) {
+        AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche)
+    }
+    val likes = persona.samplePostLikes + if (isLiked) 1L else 0L
+    val commentEstimate = (persona.samplePostLikes / 40L).coerceAtLeast(18L)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Column {
-            Box(
+        // 1. Instagram Header Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1.02f)
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .weight(1f)
+                    .clickable(onClick = onOpenProfile)
             ) {
-                val resolvedArtworkKey = remember(persona.id, persona.samplePostMediaKey, persona.niche) {
-                    if (persona.samplePostMediaKey.startsWith("avatar_")) {
-                        persona.samplePostMediaKey
-                    } else {
-                        AvatarCatalog.sceneKeyForNiche(persona.id, persona.niche)
-                    }
-                }
-                val resolvedAvatarKey = remember(persona.id, persona.name, persona.niche) {
-                    AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche)
-                }
-                MediaArtwork(
-                    mediaKey = resolvedArtworkKey,
-                    contentDescription = persona.samplePostCaption,
-                    modifier = Modifier.fillMaxSize()
+                CreatorAvatar(
+                    initials = persona.initials,
+                    colorHex = persona.avatarColorHex,
+                    accentHex = persona.accentColorHex,
+                    mediaKey = resolvedAvatarKey,
+                    size = 34.dp
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x66000000),
-                                0.35f to Color.Transparent,
-                                1f to Color(0xBB000000)
-                            )
-                        )
-                )
-
-                // Frosted Author Pill
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .clickable(onClick = onOpenProfile)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CreatorAvatar(
-                            initials = persona.initials,
-                            colorHex = persona.avatarColorHex,
-                            accentHex = persona.accentColorHex,
-                            mediaKey = resolvedAvatarKey,
-                            size = 30.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(persona.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                if (persona.verifiedSimulated) {
-                                    Spacer(Modifier.width(4.dp))
-                                    VerifiedBadgeIcon(size = 13.dp)
-                                }
-                            }
-                            Text("@${persona.handle} • ${persona.niche}", color = Color(0xFFD5D2E0), fontSize = 10.sp)
-                        }
-                    }
-                }
-
-                // Follow + More Menu Top-Right
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (isFollowing) Color.Black.copy(alpha = 0.55f) else BrandCoral,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onToggleFollow)
-                            .testTag("feed_follow_${persona.id}")
-                    ) {
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (isFollowing) "Following" else "Follow",
-                            color = Color.White,
-                            fontSize = 11.sp,
+                            text = persona.handle,
+                            color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                    Box {
-                        Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.45f)) {
-                            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Not Interested") },
-                                leadingIcon = { Icon(Icons.Default.ThumbDownOffAlt, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onNotInterested()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Report Post") },
-                                leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onReport()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Block @${persona.handle}", color = BrandCoral) },
-                                leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = BrandCoral) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onBlock()
-                                }
-                            )
+                        if (persona.verifiedSimulated) {
+                            Spacer(Modifier.width(4.dp))
+                            VerifiedBadgeIcon(size = 13.dp)
                         }
                     }
-                }
-
-                // Floating Right Actions
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val likes = persona.samplePostLikes + if (isLiked) 1L else 0L
-                    FloatingPostAction(
-                        icon = if (isLiked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                        tint = if (isLiked) BrandCoral else Color.White,
-                        label = formatCompactCount(likes),
-                        tag = "like_dir_${persona.id}",
-                        onClick = onToggleLike
-                    )
-                    FloatingPostAction(
-                        icon = Icons.Default.ChatBubbleOutline,
-                        tint = Color.White,
-                        label = formatCompactCount((persona.samplePostLikes / 40L).coerceAtLeast(18L)),
-                        tag = "comment_dir_${persona.id}",
-                        onClick = onOpenProfile
-                    )
-                    FloatingPostAction(
-                        icon = if (isSaved) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                        tint = if (isSaved) BrandGold else Color.White,
-                        label = if (isSaved) "Saved" else "Save",
-                        tag = "save_dir_${persona.id}",
-                        onClick = onToggleSave
+                    Text(
+                        text = "AI Creator • ${persona.niche}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                FictionalSimulationBadge(
-                    text = persona.role.label,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                )
             }
 
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = onToggleFollow,
+                    modifier = Modifier.testTag("feed_follow_${persona.id}")
+                ) {
+                    Text(
+                        text = if (isFollowing) "Connected" else "Connect",
+                        color = if (isFollowing) MaterialTheme.colorScheme.onSurfaceVariant else com.example.ui.theme.AmplifyIceBlue,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Not Interested") },
+                            leadingIcon = { Icon(Icons.Default.ThumbDownOffAlt, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onNotInterested()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Report Post") },
+                            leadingIcon = { Icon(Icons.Default.Flag, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onReport()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Block @${persona.handle}", color = BrandCoral) },
+                            leadingIcon = { Icon(Icons.Default.Block, contentDescription = null, tint = BrandCoral) },
+                            onClick = {
+                                menuExpanded = false
+                                onBlock()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Edge-to-Edge Media
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.98f)
+                .clickable(onClick = onOpenProfile)
+        ) {
+            MediaArtwork(
+                mediaKey = resolvedArtworkKey,
+                contentDescription = persona.samplePostCaption,
+                modifier = Modifier.fillMaxSize()
+            )
+            FictionalSimulationBadge(
+                text = persona.role.label,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            )
+        }
+
+        // 3. Exclusive FameGram Optical Liquid Glass Reaction Bar (Spark • Echo • Amplify | Vault)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(persona.handle)
-                            append(" ")
-                        }
-                        append(persona.samplePostCaption)
-                    },
-                    style = MaterialTheme.typography.bodyMedium
+                SparkReaction(
+                    active = isLiked,
+                    count = likes,
+                    onClick = onToggleLike,
+                    testTag = "like_dir_${persona.id}"
+                )
+                EchoReaction(
+                    count = commentEstimate,
+                    onClick = onOpenProfile,
+                    testTag = "comment_dir_${persona.id}"
+                )
+                AmplifyReaction(
+                    count = (likes / 8L).coerceAtLeast(1L),
+                    onClick = onOpenProfile,
+                    testTag = "amplify_dir_${persona.id}"
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(Color.White.copy(alpha = 0.16f))
+                )
+                VaultReaction(
+                    saved = isSaved,
+                    onClick = onToggleSave,
+                    testTag = "save_dir_${persona.id}"
                 )
             }
         }
+
+        // 4. Footer: Bold Sparks, Inline Caption, Echoes Link
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            LiveRollingNumberCounter(
+                value = likes,
+                compact = likes >= 10_000L,
+                suffix = " Sparks",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(persona.handle)
+                        append(" ")
+                    }
+                    append(persona.samplePostCaption)
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "View all ${formatCompactCount(commentEstimate)} Echoes",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable(onClick = onOpenProfile)
+            )
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
     }
 }
 
@@ -2849,324 +2913,341 @@ private fun EditorialAiPublishedPostCard(
         if (!isVideoActive) isUserPaused = false
     }
 
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val totalLikes = post.likesCount + if (isLiked) 1L else 0L
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .background(MaterialTheme.colorScheme.background)
             .testTag("ai_feed_post_${post.id}")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Author Header
+        // 1. Instagram Author Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 2.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenProfile)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onOpenProfile)
-                ) {
-                    CreatorAvatar(
-                        initials = persona.initials,
-                        colorHex = persona.avatarColorHex,
-                        accentHex = persona.accentColorHex,
-                        mediaKey = AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche),
-                        size = 38.dp
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = persona.name,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (persona.verifiedSimulated) {
-                                VerifiedBadgeIcon(size = 14.dp)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "AI Creator",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                CreatorAvatar(
+                    initials = persona.initials,
+                    colorHex = persona.avatarColorHex,
+                    accentHex = persona.accentColorHex,
+                    mediaKey = AvatarCatalog.avatarKeyForPersona(persona.id, persona.name, persona.niche),
+                    size = 34.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = "@${persona.handle} • ${post.publishedAgeHours}h" +
-                                if (post.recommendationReason.isNotBlank()) " • ${post.recommendationReason}" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = persona.handle,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Surface(
-                        onClick = onToggleFollow,
-                        shape = RoundedCornerShape(50),
-                        color = if (isFollowing) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primary
-                    ) {
-                        Text(
-                            text = if (isFollowing) "Following" else "Follow",
-                            color = if (isFollowing) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onNotInterested,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ThumbDownOffAlt,
-                            contentDescription = "Not interested",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            // Media Area (Playable Reel, Verified Photo, or Editorial Text Card)
-            if (isReel) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.84f)
-                        .clickable {
-                            if (!isVideoActive) {
-                                isUserPaused = false
-                                onActivateVideo()
-                            } else {
-                                isUserPaused = !isUserPaused
-                            }
+                        if (persona.verifiedSimulated) {
+                            VerifiedBadgeIcon(size = 13.dp)
                         }
-                ) {
-                    ExoReelPlayer(
-                        videoUrl = post.videoUrl,
-                        thumbnailMediaKey = post.mediaKey,
-                        isActive = isVideoActive,
-                        isUserPaused = isUserPaused,
-                        isMuted = isVideoMuted,
-                        replayNonce = replayNonce,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("ai_reel_player_${post.id}")
+                    }
+                    Text(
+                        text = buildString {
+                            append("AI Creator • ${post.publishedAgeHours}h")
+                            if (post.recommendationReason.isNotBlank()) {
+                                append(" • ${post.recommendationReason}")
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color.Black.copy(alpha = 0.56f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = "REEL",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (isUserPaused || !isVideoActive) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.56f),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(50.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play AI reel",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = onOpenReels,
-                            shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.62f),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("ai_open_reels_${post.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.OpenInFull,
-                                    contentDescription = "Open full Reels",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text("Reels", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Surface(
-                            onClick = {
-                                if (!isVideoActive) onActivateVideo()
-                                isUserPaused = false
-                                replayNonce += 1
-                            },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.56f),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Replay, contentDescription = "Replay", tint = Color.White, modifier = Modifier.size(17.dp))
-                            }
-                        }
-                        Surface(
-                            onClick = onToggleVideoMute,
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.56f),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                    contentDescription = if (isVideoMuted) "Unmute" else "Mute",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    }
                 }
-            } else if (!isTextOnly && post.mediaKey.isNotBlank()) {
-                MediaArtwork(
-                    mediaKey = post.mediaKey,
-                    contentDescription = post.caption,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.05f)
-                )
             }
-
-            // Caption, Hashtags & Actions
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = post.caption,
-                    style = if (isTextOnly) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isTextOnly) FontWeight.Medium else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (post.hashtags.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(post.hashtags) { tag ->
-                            Text(
-                                text = tag,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { onOpenHashtag(tag) }
-                            )
-                        }
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onToggleFollow) {
+                    Text(
+                        text = if (isFollowing) "Following" else "Follow",
+                        color = if (isFollowing) MaterialTheme.colorScheme.onSurfaceVariant else BrandInstagramBlue,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clickable(onClick = onToggleLike)
-                                .testTag("like_ai_post_${post.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (isLiked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Like",
-                                tint = if (isLiked) BrandCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = formatCompactCount(post.likesCount + if (isLiked) 1L else 0L),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.clickable(onClick = onOpenProfile)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ChatBubbleOutline,
-                                contentDescription = "View creator",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = formatCompactCount(post.commentsCount),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onToggleSave,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = "Save post",
-                            tint = if (isSaved) BrandGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                IconButton(onClick = onNotInterested) {
+                    Icon(
+                        imageVector = Icons.Default.ThumbDownOffAlt,
+                        contentDescription = "Not interested",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
         }
+
+        // 2. Full-Bleed Media Area (Playable Reel or Photo)
+        if (isReel) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.82f)
+                    .clipToBounds()
+                    .clickable {
+                        if (!isVideoActive) {
+                            isUserPaused = false
+                            onActivateVideo()
+                        } else {
+                            isUserPaused = !isUserPaused
+                        }
+                    }
+            ) {
+                ExoReelPlayer(
+                    videoUrl = post.videoUrl,
+                    thumbnailMediaKey = post.mediaKey,
+                    isActive = isVideoActive,
+                    isUserPaused = isUserPaused,
+                    isMuted = isVideoMuted,
+                    replayNonce = replayNonce,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .testTag("ai_reel_player_${post.id}")
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Videocam,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Reel",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (isUserPaused || !isVideoActive) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(50.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play AI reel",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onOpenReels,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("ai_open_reels_${post.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInFull,
+                                contentDescription = "Open full Reels",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text("Reels", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (!isVideoActive) onActivateVideo()
+                            isUserPaused = false
+                            replayNonce += 1
+                        },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Replay, contentDescription = "Replay", tint = Color.White, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                    Surface(
+                        onClick = onToggleVideoMute,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.56f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isVideoMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                contentDescription = if (isVideoMuted) "Unmute" else "Mute",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (!isTextOnly && post.mediaKey.isNotBlank()) {
+            MediaArtwork(
+                mediaKey = post.mediaKey,
+                contentDescription = post.caption,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.0f)
+            )
+        }
+
+        // 3. Exclusive FameGram Optical Liquid Glass Reaction Bar (Spark • Echo • Amplify | Vault)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SparkReaction(
+                    active = isLiked,
+                    count = totalLikes,
+                    onClick = onToggleLike,
+                    testTag = "like_ai_post_${post.id}"
+                )
+                EchoReaction(
+                    count = post.commentsCount,
+                    onClick = onOpenProfile,
+                    testTag = "echo_ai_post_${post.id}"
+                )
+                AmplifyReaction(
+                    count = (totalLikes / 10L).coerceAtLeast(1L),
+                    onClick = onOpenProfile,
+                    testTag = "amplify_ai_post_${post.id}"
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(Color.White.copy(alpha = 0.16f))
+                )
+                VaultReaction(
+                    saved = isSaved,
+                    onClick = onToggleSave,
+                    testTag = "vault_ai_post_${post.id}"
+                )
+            }
+        }
+
+        // 4. Footer: Bold Sparks, Inline Caption, Hashtags, Echoes Link
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            LiveRollingNumberCounter(
+                value = totalLikes,
+                compact = totalLikes >= 10_000L,
+                suffix = " Sparks",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        append(persona.handle)
+                        append(" ")
+                    }
+                    append(post.caption)
+                },
+                style = if (isTextOnly) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            if (post.hashtags.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(post.hashtags) { tag ->
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BrandInstagramBlue,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { onOpenHashtag(tag) }
+                        )
+                    }
+                }
+            }
+            if (post.commentsCount > 0L) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(onClick = onOpenProfile)
+                ) {
+                    LiveRollingNumberCounter(
+                        value = post.commentsCount,
+                        compact = true,
+                        prefix = "View all ",
+                        suffix = " comments",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        )
     }
 }
 

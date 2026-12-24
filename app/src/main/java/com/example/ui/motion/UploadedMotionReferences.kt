@@ -2,6 +2,7 @@ package com.example.ui.motion
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -54,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +72,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -818,50 +822,115 @@ fun LiveRollingNumberCounter(
     showGrowthDelta: Boolean = false
 ) {
     val runtime = LocalMotionRuntime.current
-    var previousConfirmed by remember { mutableLongStateOf(value) }
-    val animValue = remember { Animatable(value.toFloat()) }
-    val delta = value - previousConfirmed
+    val displayMode = com.example.core.NumberDisplayFormatter.currentMode
+    var startValue by remember { mutableLongStateOf(value) }
+    var targetValue by remember { mutableLongStateOf(value) }
+    var activeDelta by remember { mutableLongStateOf(0L) }
+    var flashPositive by remember { mutableStateOf<Boolean?>(null) }
+    val progress = remember { Animatable(1f) }
+    val deltaAlpha = remember { Animatable(0f) }
+    val deltaOffsetY = remember { Animatable(0f) }
 
     LaunchedEffect(value, runtime.isReducedMotion) {
+        if (value == targetValue) return@LaunchedEffect
+        val prevDisplayed = (startValue + (targetValue - startValue) * progress.value.toDouble()).roundToLong()
+        val delta = value - targetValue
+        startValue = prevDisplayed
+        targetValue = value
+        activeDelta = delta
+        flashPositive = delta > 0L
+
         if (runtime.isReducedMotion) {
-            animValue.snapTo(value.toFloat())
-        } else {
-            // Smoothly retarget from current displayed value without queuing
-            animValue.animateTo(
-                targetValue = value.toFloat(),
-                animationSpec = tween(
-                    durationMillis = runtime.settings.scaleDurationMs(MotionTokens.LEVEL3_COUNTER_MS),
-                    easing = MotionTokens.SmoothDecelerateEasing
-                )
-            )
+            progress.snapTo(1f)
+            deltaAlpha.snapTo(0f)
+            deltaOffsetY.snapTo(0f)
+            flashPositive = null
+            return@LaunchedEffect
         }
-        previousConfirmed = value
+
+        progress.snapTo(0f)
+        deltaAlpha.snapTo(1f)
+        deltaOffsetY.snapTo(6f)
+        try {
+            kotlinx.coroutines.coroutineScope {
+                val rollJob = launch {
+                    progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = runtime.settings.scaleDurationMs(MotionTokens.LEVEL3_COUNTER_MS).coerceAtLeast(380),
+                            easing = MotionTokens.SmoothDecelerateEasing
+                        )
+                    )
+                }
+                val driftJob = launch {
+                    deltaOffsetY.animateTo(
+                        targetValue = -16f,
+                        animationSpec = tween(durationMillis = 1200, easing = MotionTokens.SmoothDecelerateEasing)
+                    )
+                }
+                val fadeJob = launch {
+                    kotlinx.coroutines.delay(950)
+                    deltaAlpha.animateTo(0f, animationSpec = tween(420))
+                }
+                rollJob.join()
+                driftJob.join()
+                fadeJob.join()
+            }
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                flashPositive = null
+                deltaAlpha.snapTo(0f)
+                deltaOffsetY.snapTo(0f)
+            }
+        }
     }
 
-    val displayed = animValue.value.roundToLong()
-    val formatted = remember(displayed, compact, prefix, suffix) {
-        val core = if (compact) formatCompactCount(displayed) else formatExactNumber(displayed)
+    val displayed = remember(startValue, targetValue, progress.value) {
+        if (progress.value >= 0.999f) targetValue
+        else (startValue + (targetValue - startValue) * progress.value.toDouble()).roundToLong()
+    }
+    val formatted = remember(displayed, compact, prefix, suffix, displayMode) {
+        val core = if (compact) com.example.core.NumberDisplayFormatter.format(displayed, displayMode) else formatExactNumber(displayed)
         "$prefix$core$suffix"
     }
+    val targetTint = when {
+        !showGrowthDelta -> color
+        flashPositive == true -> Color(0xFF10B981)
+        flashPositive == false -> Color(0xFFF43F5E)
+        else -> color
+    }
+    val animatedColor by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = tween(durationMillis = 260),
+        label = "rolling_number_tint"
+    )
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text = formatted,
             style = style.copy(fontFeatureSettings = "tnum"),
-            color = color,
+            color = animatedColor,
             fontWeight = fontWeight,
             maxLines = 1
         )
-        if (showGrowthDelta && delta > 0L) {
+        if (showGrowthDelta && activeDelta != 0L && deltaAlpha.value > 0.01f) {
+            val isGain = activeDelta > 0L
+            val deltaText = if (isGain) {
+                "+${com.example.core.NumberDisplayFormatter.format(activeDelta, displayMode)}"
+            } else {
+                com.example.core.NumberDisplayFormatter.format(activeDelta, displayMode)
+            }
             Text(
-                text = "+${formatCompactCount(delta)}",
+                text = deltaText,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = Color(0xFF10B981),
-                fontWeight = FontWeight.ExtraBold
+                color = if (isGain) Color(0xFF10B981) else Color(0xFFF43F5E),
+                fontWeight = FontWeight.Black,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .graphicsLayer {
+                        alpha = deltaAlpha.value
+                        translationY = deltaOffsetY.value - 14.dp.toPx()
+                    }
             )
         }
     }

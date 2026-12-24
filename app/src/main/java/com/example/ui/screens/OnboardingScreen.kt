@@ -1296,14 +1296,14 @@ fun OnboardingScreen(
                             }
 
                             Text(
-                                text = "Your FameGram world is ready!",
+                                text = "Your Persona is ready!",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Black,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "AI creators, trending communities, viral reels, and your creator studio are tuned to your vibe.",
+                                text = "You'll start fresh with 0 Connections, 0 Following, 0 Moments, and 0 Sparks. Create. Connect. Become Iconic.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -1321,7 +1321,7 @@ fun OnboardingScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "CAREER SUMMARY",
+                                        text = "PERSONA SUMMARY",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = accentColor,
                                         fontWeight = FontWeight.ExtraBold,
@@ -1329,7 +1329,7 @@ fun OnboardingScreen(
                                     )
                                     Text("Interests: ${selectedInterests.take(6).joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
                                     Text("Content Vibe: ${selectedContentPrefs.take(6).joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
-                                    Text("Privacy: ${if (privateAccount) "Private Account" else "Public Creator"}", style = MaterialTheme.typography.bodySmall)
+                                    Text("Starting Stats: 0 Connections • 0 Moments • 0 Sparks", style = MaterialTheme.typography.bodySmall)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1341,7 +1341,7 @@ fun OnboardingScreen(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = "Synced securely to your cloud profile",
+                                            text = "Evoken Studios • Saved locally on this device",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = BrandEmerald,
                                             fontWeight = FontWeight.Bold
@@ -1465,8 +1465,8 @@ fun OnboardingScreen(
                             } else {
                                 "Pick ${MIN_REQUIRED_VIBES - selectedContentPrefs.size} more"
                             }
-                            4 -> "Lock In Avatar"
-                            else -> "Begin Creator Career"
+                            4 -> "Lock In Persona Photo"
+                            else -> "Begin My Journey"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold

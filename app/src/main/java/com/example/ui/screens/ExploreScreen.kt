@@ -134,6 +134,7 @@ fun ExploreScreen(
     onOpenCommunity: (String) -> Unit = {},
     onOpenCommunitiesHub: () -> Unit = {},
     onOpenReels: () -> Unit = {},
+    onOpenReel: (String?) -> Unit = { onOpenReels() },
     onSaveRecentSearch: (String) -> Unit = {},
     onClearRecentSearches: () -> Unit = {},
     onUpdateDiscoveryPreferences: (
@@ -298,15 +299,77 @@ fun ExploreScreen(
         }
     }
 
-    val matchingReels = remember(normalizedQuery, profile.blockedAccountIds, profile.notInterestedIds) {
-        ReelsCatalog.DISCOVERY_REELS.filter { reel ->
+    val matchingReels = remember(
+        normalizedQuery,
+        posts,
+        aiCharacters,
+        profile.blockedAccountIds,
+        profile.notInterestedIds
+    ) {
+        val ownReelsList = posts
+            .filter { it.mediaType == "REEL" && it.id !in profile.notInterestedIds }
+            .filter { reel ->
+                normalizedQuery.isEmpty() ||
+                    reel.caption.lowercase().contains(normalizedQuery) ||
+                    reel.hashtags.any { it.lowercase().contains(normalizedQuery) } ||
+                    reel.audioTrack.lowercase().contains(normalizedQuery) ||
+                    profile.username.lowercase().contains(normalizedQuery)
+            }
+            .map { post ->
+                ExploreReelItem(
+                    id = post.id,
+                    creatorHandle = post.authorHandle.ifBlank { profile.username },
+                    caption = post.caption,
+                    audioTrack = post.audioTrack.ifBlank { "Original Creator Audio" },
+                    thumbnailMediaKey = post.mediaKey,
+                    viewsCount = post.viewsCount,
+                    isOwnCreatorReel = true
+                )
+            }
+        val aiReelsList = com.example.engine.AiCreatorPublishingEngine.generateScheduledAiReels(
+            personas = CelebrityCatalog.DIRECTORY,
+            aiCharacters = aiCharacters,
+            profile = profile,
+            refreshSeed = 0,
+            maxReels = 12
+        ).filter { aiPost ->
+            normalizedQuery.isEmpty() ||
+                aiPost.caption.lowercase().contains(normalizedQuery) ||
+                aiPost.hashtags.any { it.lowercase().contains(normalizedQuery) } ||
+                aiPost.persona.handle.lowercase().contains(normalizedQuery) ||
+                aiPost.persona.name.lowercase().contains(normalizedQuery)
+        }.map { aiPost ->
+            ExploreReelItem(
+                id = aiPost.id,
+                creatorHandle = aiPost.persona.handle,
+                caption = aiPost.caption,
+                audioTrack = "${aiPost.persona.niche} Original Sound",
+                thumbnailMediaKey = aiPost.mediaKey,
+                viewsCount = (aiPost.likesCount * 9L).coerceAtLeast(1_500L),
+                isOwnCreatorReel = false
+            )
+        }
+        val curatedList = ReelsCatalog.DISCOVERY_REELS.filter { reel ->
             reel.personaId !in profile.blockedAccountIds &&
                 reel.id !in profile.notInterestedIds &&
                 (normalizedQuery.isEmpty() ||
                     reel.caption.lowercase().contains(normalizedQuery) ||
                     reel.hashtags.any { it.lowercase().contains(normalizedQuery) } ||
-                    reel.audioTrack.lowercase().contains(normalizedQuery))
+                    reel.audioTrack.lowercase().contains(normalizedQuery) ||
+                    reel.creatorHandle.lowercase().contains(normalizedQuery) ||
+                    reel.creatorName.lowercase().contains(normalizedQuery))
+        }.map { reel ->
+            ExploreReelItem(
+                id = reel.id,
+                creatorHandle = reel.creatorHandle,
+                caption = reel.caption,
+                audioTrack = reel.audioTrack,
+                thumbnailMediaKey = reel.thumbnailMediaKey,
+                viewsCount = reel.baseViews,
+                isOwnCreatorReel = false
+            )
         }
+        (ownReelsList + aiReelsList + curatedList).distinctBy { it.id }
     }
 
     val matchingCommunities = remember(globalBundle.communities, normalizedQuery) {
@@ -623,7 +686,7 @@ fun ExploreScreen(
                         personas = mosaicPersonas,
                         reels = matchingReels.take(4),
                         onOpenPersona = onOpenPersonaProfile,
-                        onOpenReels = onOpenReels
+                        onOpenReel = onOpenReel
                     )
                 }
             }
@@ -1159,13 +1222,13 @@ fun ExploreScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Matching Reels (${matchingReels.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onOpenReels) { Text("Watch Reels", color = BrandAmber) }
+                    Text("Creator & Discovery Reels (${matchingReels.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { onOpenReel(matchingReels.firstOrNull()?.id) }) { Text("Watch Reels", color = BrandAmber) }
                 }
             }
-            items(matchingReels.take(6), key = { "search_reel_${it.id}" }) { reel ->
+            items(matchingReels.take(12), key = { "search_reel_${it.id}" }) { reel ->
                 Surface(
-                    onClick = onOpenReels,
+                    onClick = { onOpenReel(reel.id) },
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
@@ -1185,9 +1248,20 @@ fun ExploreScreen(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Default.Movie, contentDescription = null, tint = BrandAmber, modifier = Modifier.size(14.dp))
-                                Text("REEL • ${reel.audioTrack}", style = MaterialTheme.typography.labelSmall, color = BrandAmber, maxLines = 1)
+                                Text(
+                                    text = "${if (reel.isOwnCreatorReel) "YOUR REEL" else "@${reel.creatorHandle}"} • ${reel.audioTrack}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BrandAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Text(reel.caption, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "${formatCompactCount(reel.viewsCount)} views • Tap to play",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -1349,13 +1423,13 @@ fun ExploreScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(
                                 horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (isFollowing) {
                                     OutlinedButton(
                                         onClick = { onToggleFollowPersona(persona) },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(34.dp).testTag("follow_btn_${persona.id}")
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("follow_btn_${persona.id}")
                                     ) {
                                         Text("Following", style = MaterialTheme.typography.labelMedium)
                                     }
@@ -1363,15 +1437,15 @@ fun ExploreScreen(
                                     Button(
                                         onClick = { onToggleFollowPersona(persona) },
                                         colors = ButtonDefaults.buttonColors(containerColor = BrandMagenta),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(34.dp).testTag("follow_btn_${persona.id}")
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("follow_btn_${persona.id}")
                                     ) {
                                         Text("Follow", color = Color.White, style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                                 IconButton(
                                     onClick = { onMessagePersona(persona) },
-                                    modifier = Modifier.size(34.dp).testTag("dm_btn_${persona.id}")
+                                    modifier = Modifier.testTag("dm_btn_${persona.id}")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.Send,
@@ -1402,12 +1476,22 @@ fun ExploreScreen(
     }
 }
 
+private data class ExploreReelItem(
+    val id: String,
+    val creatorHandle: String,
+    val caption: String,
+    val audioTrack: String,
+    val thumbnailMediaKey: String,
+    val viewsCount: Long,
+    val isOwnCreatorReel: Boolean
+)
+
 @Composable
 private fun InstagramExploreMosaicSection(
     personas: List<DirectoryPersona>,
-    reels: List<com.example.engine.DiscoveryReelVideo>,
+    reels: List<ExploreReelItem>,
     onOpenPersona: (DirectoryPersona) -> Unit,
-    onOpenReels: () -> Unit
+    onOpenReel: (String?) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1457,7 +1541,7 @@ private fun InstagramExploreMosaicSection(
                     .weight(1f)
                     .aspectRatio(0.495f)
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onOpenReels)
+                    .clickable { onOpenReel(rightReel?.id) }
                     .testTag("explore_mosaic_reel_featured")
             ) {
                 val reelMedia = rightReel?.thumbnailMediaKey?.takeIf { it.startsWith("avatar_") }
@@ -1506,7 +1590,7 @@ private fun InstagramExploreMosaicSection(
                         letterSpacing = 0.6.sp
                     )
                     Text(
-                        text = formatCompactCount(rightReel?.baseViews ?: 84_200L) + " views",
+                        text = formatCompactCount(rightReel?.viewsCount ?: 84_200L) + " views",
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,

@@ -115,66 +115,67 @@ object LiquidGlassTokens {
 
         val containerColor = when (variant) {
             GlassVariant.NAVIGATION -> if (isDark) {
-                Color(0xFF141822).copy(alpha = if (isSolid) 0.96f else 0.80f)
+                Color(0xFF0C0C11).copy(alpha = if (isSolid) 0.96f else 0.78f)
             } else {
-                Color(0xFFFDFEFF).copy(alpha = if (isSolid) 0.98f else 0.86f)
+                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.78f)
             }
             GlassVariant.FLOATING_ACTION -> if (isDark) {
-                Color(0xFF1C2130).copy(alpha = if (isSolid) 0.96f else 0.84f)
-            } else {
-                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.90f)
-            }
-            GlassVariant.CARD -> if (isDark) {
-                Color(0xFF161A24).copy(alpha = if (isSolid) 0.96f else 0.78f)
+                Color(0xFF141419).copy(alpha = if (isSolid) 0.96f else 0.84f)
             } else {
                 Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.84f)
             }
-            GlassVariant.MODAL -> if (isDark) {
-                Color(0xFF121621).copy(alpha = if (isSolid) 0.98f else 0.90f)
+            GlassVariant.CARD -> if (isDark) {
+                Color(0xFF0B0B10).copy(alpha = if (isSolid) 0.96f else 0.80f)
             } else {
-                Color(0xFFFDFEFF).copy(alpha = if (isSolid) 0.99f else 0.94f)
+                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.78f)
+            }
+            GlassVariant.MODAL -> if (isDark) {
+                Color(0xFF0E0E14).copy(alpha = if (isSolid) 0.98f else 0.90f)
+            } else {
+                Color(0xFFFCFDFE).copy(alpha = if (isSolid) 0.99f else 0.90f)
             }
             GlassVariant.BOTTOM_SHEET -> if (isDark) {
-                Color(0xFF151925).copy(alpha = if (isSolid) 0.98f else 0.88f)
+                Color(0xFF0E0E14).copy(alpha = if (isSolid) 0.98f else 0.90f)
             } else {
-                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.99f else 0.93f)
+                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.99f else 0.90f)
             }
             GlassVariant.MESSAGING -> if (isDark) {
-                Color(0xFF1A202E).copy(alpha = if (isSolid) 0.95f else 0.80f)
+                Color(0xFF141419).copy(alpha = if (isSolid) 0.95f else 0.82f)
             } else {
-                Color(0xFFF7F9FD).copy(alpha = if (isSolid) 0.97f else 0.88f)
+                Color(0xFFF8FAFE).copy(alpha = if (isSolid) 0.97f else 0.84f)
             }
             GlassVariant.PREMIUM -> if (isDark) {
-                Color(0xFF1A1829).copy(alpha = if (isSolid) 0.96f else 0.82f)
+                Color(0xFF121218).copy(alpha = if (isSolid) 0.96f else 0.84f)
             } else {
-                Color(0xFFFDFBFF).copy(alpha = if (isSolid) 0.98f else 0.88f)
+                Color(0xFFFFFDFF).copy(alpha = if (isSolid) 0.98f else 0.86f)
             }
             GlassVariant.SETTINGS -> if (isDark) {
-                Color(0xFF151923).copy(alpha = if (isSolid) 0.96f else 0.80f)
+                Color(0xFF0B0B10).copy(alpha = if (isSolid) 0.96f else 0.82f)
             } else {
-                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.88f)
+                Color(0xFFFFFFFF).copy(alpha = if (isSolid) 0.98f else 0.84f)
             }
-            GlassVariant.MEDIA_OVERLAY -> Color(0xFF0C1018).copy(alpha = if (isSolid) 0.78f else 0.56f)
+            GlassVariant.MEDIA_OVERLAY -> Color(0xFF050507).copy(alpha = if (isSolid) 0.80f else 0.56f)
         }
 
         val sheenAlphaTop = when {
-            isSolid -> if (isDark) 0.04f else 0.14f
-            variant == GlassVariant.MEDIA_OVERLAY -> 0.16f
-            variant == GlassVariant.PREMIUM -> if (isDark) 0.20f else 0.65f
-            isFull -> if (isDark) 0.18f else 0.74f
-            else -> if (isDark) 0.12f else 0.55f
+            isSolid -> if (isDark) 0.04f else 0.16f
+            variant == GlassVariant.MEDIA_OVERLAY -> 0.18f
+            variant == GlassVariant.PREMIUM -> if (isDark) 0.24f else 0.78f
+            isFull -> if (isDark) 0.22f else 0.86f
+            else -> if (isDark) 0.14f else 0.68f
         }
-        val sheenAlphaMid = sheenAlphaTop * 0.25f
+        val sheenAlphaMid = sheenAlphaTop * 0.22f
 
         val topSheenBrush = if (variant == GlassVariant.PREMIUM) {
             Brush.linearGradient(
                 colors = listOf(
                     Color.White.copy(alpha = sheenAlphaTop),
-                    accentColor.copy(alpha = if (isDark) 0.10f else 0.07f),
+                    PrismCyan.copy(alpha = if (isDark) 0.10f else 0.08f),
+                    PrismRose.copy(alpha = if (isDark) 0.08f else 0.06f),
                     Color.Transparent
                 ),
                 start = Offset(0f, 0f),
-                end = Offset(600f, 450f)
+                end = Offset(640f, 480f)
             )
         } else {
             Brush.verticalGradient(
@@ -186,23 +187,42 @@ object LiquidGlassTokens {
             )
         }
 
-        val borderTopAlpha = when {
-            variant == GlassVariant.MEDIA_OVERLAY -> 0.28f
-            isDark -> if (isFull) 0.30f else 0.18f
-            else -> if (isFull) 0.92f else 0.65f
-        }
-        val borderBottomAlpha = when {
-            variant == GlassVariant.MEDIA_OVERLAY -> 0.10f
-            isDark -> 0.08f
-            else -> 0.16f
-        }
-        val borderColorBase = if (isDark || variant == GlassVariant.MEDIA_OVERLAY) Color.White else Color(0xFFD6DEEC)
-        val borderBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = borderTopAlpha),
-                borderColorBase.copy(alpha = borderBottomAlpha)
+        val borderBrush = when {
+            variant == GlassVariant.MEDIA_OVERLAY -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.40f),
+                    PrismCyan.copy(alpha = 0.24f),
+                    PrismRose.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.14f)
+                )
             )
-        )
+            !isDark && !isSolid -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    PrismCyan.copy(alpha = if (variant == GlassVariant.NAVIGATION || variant == GlassVariant.PREMIUM) 0.56f else 0.36f),
+                    Color.White.copy(alpha = 0.92f),
+                    PrismRose.copy(alpha = if (variant == GlassVariant.NAVIGATION || variant == GlassVariant.PREMIUM) 0.48f else 0.30f),
+                    PrismAmber.copy(alpha = if (variant == GlassVariant.NAVIGATION || variant == GlassVariant.PREMIUM) 0.42f else 0.24f),
+                    PrismViolet.copy(alpha = if (variant == GlassVariant.NAVIGATION || variant == GlassVariant.PREMIUM) 0.46f else 0.26f)
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(520f, 380f)
+            )
+            isDark && !isSolid -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.30f),
+                    LiquidIceBlue.copy(alpha = 0.16f),
+                    Color.White.copy(alpha = 0.08f),
+                    LiquidSilver.copy(alpha = 0.14f)
+                )
+            )
+            else -> Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isDark) 0.20f else 0.85f),
+                    (if (isDark) Color.White else Color(0xFFCBD5E1)).copy(alpha = if (isDark) 0.08f else 0.35f)
+                )
+            )
+        }
 
         val shadow = when {
             isSolid -> when (variant) {
@@ -210,28 +230,90 @@ object LiquidGlassTokens {
                 GlassVariant.MEDIA_OVERLAY -> 0.dp
                 else -> 2.dp
             }
-            variant == GlassVariant.NAVIGATION -> if (isDark) 14.dp else 10.dp
-            variant == GlassVariant.MODAL || variant == GlassVariant.BOTTOM_SHEET -> 16.dp
-            variant == GlassVariant.FLOATING_ACTION -> 10.dp
+            variant == GlassVariant.NAVIGATION -> if (isDark) 14.dp else 14.dp
+            variant == GlassVariant.MODAL || variant == GlassVariant.BOTTOM_SHEET -> 18.dp
+            variant == GlassVariant.FLOATING_ACTION -> 12.dp
             variant == GlassVariant.MEDIA_OVERLAY -> 0.dp
-            else -> if (isFull) 8.dp else 4.dp
+            else -> if (isFull) 10.dp else 6.dp
         }
 
         return GlassMaterialSpec(
             containerColor = containerColor,
             topSheenBrush = topSheenBrush,
             borderBrush = borderBrush,
-            borderWidth = if (variant == GlassVariant.NAVIGATION || variant == GlassVariant.MODAL) 1.15.dp else 0.9.dp,
+            borderWidth = when (variant) {
+                GlassVariant.NAVIGATION, GlassVariant.MODAL, GlassVariant.FLOATING_ACTION -> 1.25.dp
+                GlassVariant.PREMIUM -> 1.15.dp
+                else -> 1.dp
+            },
             cornerRadius = cornerRadius,
             shadowElevation = shadow,
-            innerBevelColor = Color.White.copy(alpha = if (isDark) 0.09f else 0.55f)
+            innerBevelColor = Color.White.copy(alpha = if (isDark) 0.12f else 0.78f)
         )
     }
 }
 
 /**
+ * Sunlit ambient crystal prism backdrop so translucent white frosted glass cards
+ * softly refract sky cyan, blush rose, champagne amber, and lavender hues.
+ */
+@Composable
+fun CrystalPrismBackdrop(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val isDark = LocalThemeMode.current.isDark
+    Box(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.background)
+            .drawWithContent {
+                if (!isDark) {
+                    val w = size.width
+                    val h = size.height
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(PrismCyan.copy(alpha = 0.22f), Color.Transparent),
+                            center = Offset(w * 0.12f, h * 0.08f),
+                            radius = w * 0.72f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(PrismRose.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(w * 0.90f, h * 0.18f),
+                            radius = w * 0.65f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(PrismAmber.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(w * 0.80f, h * 0.78f),
+                            radius = w * 0.70f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(PrismViolet.copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(w * 0.14f, h * 0.84f),
+                            radius = w * 0.68f
+                        )
+                    )
+                }
+                drawContent()
+            },
+        content = {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground
+            ) {
+                content()
+            }
+        }
+    )
+}
+
+/**
  * Reusable FameGram Liquid Glass container supporting all 9 GlassVariants with
- * adaptive rendering and crisp edge lighting. Never blurs foreground text/icons.
+ * adaptive rendering, double specular bevels, and rainbow prism edge dispersion.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -240,6 +322,7 @@ fun LiquidGlassSurface(
     shape: Shape? = null,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    prismEdge: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -248,19 +331,31 @@ fun LiquidGlassSurface(
     val tier = LiquidGlassTokens.resolveTier(runtime)
     val spec = LiquidGlassTokens.resolveSpec(variant, isDark, tier, accentColor)
     val resolvedShape = shape ?: RoundedCornerShape(spec.cornerRadius)
+    val borderBrush = if (prismEdge) spec.borderBrush else Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.25f else 0.88f),
+            Color.White.copy(alpha = if (isDark) 0.08f else 0.25f)
+        )
+    )
+    val resolvedContentColor = if (variant == GlassVariant.MEDIA_OVERLAY) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
 
     val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
 
     Surface(
         shape = resolvedShape,
         color = spec.containerColor,
+        contentColor = resolvedContentColor,
         shadowElevation = spec.shadowElevation,
         modifier = modifier
             .clip(resolvedShape)
             .then(clickMod)
             .border(
                 width = spec.borderWidth,
-                brush = spec.borderBrush,
+                brush = borderBrush,
                 shape = resolvedShape
             )
     ) {
@@ -269,9 +364,9 @@ fun LiquidGlassSurface(
                 .background(spec.topSheenBrush)
                 .drawWithContent {
                     drawContent()
-                    if (tier == GlassRenderTier.FULL_LIQUID) {
-                        val inset = 2.dp.toPx()
-                        val cr = (spec.cornerRadius - 2.dp).coerceAtLeast(4.dp).toPx()
+                    if (tier != GlassRenderTier.SOLID_FALLBACK) {
+                        val inset = 1.6.dp.toPx()
+                        val cr = (spec.cornerRadius - 1.6.dp).coerceAtLeast(4.dp).toPx()
                         drawRoundRect(
                             color = spec.innerBevelColor,
                             topLeft = Offset(inset, inset),
@@ -280,7 +375,7 @@ fun LiquidGlassSurface(
                                 (size.height - inset * 2f).coerceAtLeast(1f)
                             ),
                             cornerRadius = CornerRadius(cr, cr),
-                            style = Stroke(width = 0.7.dp.toPx())
+                            style = Stroke(width = 0.8.dp.toPx())
                         )
                     }
                 }
@@ -297,6 +392,7 @@ fun LiquidGlassCard(
     cornerRadius: Dp? = null,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    prismEdge: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -306,6 +402,7 @@ fun LiquidGlassCard(
         shape = cornerRadius?.let { RoundedCornerShape(it) },
         accentColor = accentColor,
         contentPadding = contentPadding,
+        prismEdge = prismEdge,
         onClick = onClick
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -318,6 +415,7 @@ fun LiquidGlassPill(
     variant: GlassVariant = GlassVariant.MEDIA_OVERLAY,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+    prismEdge: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit
 ) {
@@ -327,6 +425,7 @@ fun LiquidGlassPill(
         modifier = modifier,
         accentColor = accentColor,
         contentPadding = contentPadding,
+        prismEdge = prismEdge,
         onClick = onClick
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, content = content)

@@ -3,7 +3,16 @@
     <files-path
         name="creator_media"
         path="creator_media/" />
-    <cache-path
+    <files-path
         name="captured_media"
+        path="captured_media/" />
+    <files-path
+        name="camera_media"
+        path="camera/" />
+    <files-path
+        name="app_files"
+        path="." />
+    <cache-path
+        name="captured_cache"
         path="." />
 </paths>

@@ -100,6 +100,7 @@ import com.example.engine.CelebrityCatalog
 import com.example.engine.FollowerSimulationEngine
 import com.example.model.AiCharacter
 import com.example.model.AppNotification
+import com.example.model.CreatorPost
 import com.example.model.CreatorStory
 import com.example.model.DirectoryPersona
 import com.example.model.PlayerProfile
@@ -117,7 +118,7 @@ import com.example.ui.theme.profileThemeGradient
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// --- 1. FOLLOWERS & FOLLOWING BROWSER ---
+// --- 1. CONNECTIONS & FOLLOWING BROWSER ---
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,10 +133,14 @@ fun FollowersAndFollowingScreen(
     onOpenPersonaProfile: (DirectoryPersona) -> Unit,
     onToggleFollowPersona: (DirectoryPersona) -> Unit
 ) {
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = initialTab.coerceIn(0, 1),
+        pageCount = { 2 }
+    )
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf("") }
     var visibleLimit by remember { mutableIntStateOf(40) }
 
-    // Combine persisted Firestore followers + deterministic paged simulated accounts so huge audiences (100K/10M) never look empty
     val displayedFollowers = remember(persistedFollowers, profile.followerCount, visibleLimit) {
         val total = profile.followerCount.coerceAtMost(visibleLimit.toLong()).toInt()
         if (persistedFollowers.size >= total) {
@@ -151,56 +156,116 @@ fun FollowersAndFollowingScreen(
         }
     }
 
-    val followingPersonas = remember(profile.followingIds) {
-        profile.followingIds.mapNotNull { CelebrityCatalog.findById(it) }
+    val filteredFollowers = remember(displayedFollowers, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) displayedFollowers else displayedFollowers.filter {
+            it.username.lowercase().contains(q) ||
+                it.displayName.lowercase().contains(q) ||
+                it.personality.lowercase().contains(q)
+        }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val followingPersonas = remember(profile.followingIds, searchQuery) {
+        val base = profile.followingIds.mapNotNull { CelebrityCatalog.findById(it) }
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) base else base.filter {
+            it.name.lowercase().contains(q) || it.handle.lowercase().contains(q) || it.niche.lowercase().contains(q)
+        }
+    }
+
+    val filteredAi = remember(followedAiCharacters, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) followedAiCharacters else followedAiCharacters.filter {
+            it.displayName.lowercase().contains(q) || it.username.lowercase().contains(q)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         TopAppBar(
-            title = { Text("@${profile.username}", fontWeight = FontWeight.Bold) },
+            colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            ),
+            title = {
+                Text(
+                    text = "Connections",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black
+                )
+            },
             navigationIcon = {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("followers_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             }
         )
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Followers (${formatCompactCount(profile.followerCount)})") }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            com.example.ui.components.GlassSegmentedControl(
+                options = listOf(
+                    "Connections (${formatCompactCount(profile.followerCount)})",
+                    "Following (${formatCompactCount(profile.followingCount + followedAiCharacters.size.toLong())})"
+                ),
+                selectedIndex = pagerState.currentPage,
+                onSelect = { page ->
+                    scope.launch { pagerState.animateScrollToPage(page) }
+                },
+                testTagPrefix = "connections_tab"
             )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Following (${formatCompactCount(profile.followingCount + followedAiCharacters.size.toLong())})") }
+
+            com.example.ui.theme.GlassSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = if (pagerState.currentPage == 0) "Search Connections..." else "Search Following...",
+                testTag = "connections_search_bar"
             )
         }
 
-        if (selectedTab == 0) {
-            if (profile.followerCount == 0L) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "No followers yet. Publish your first post or reel to attract real simulated fans!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(displayedFollowers, key = { index, f -> "${f.id.ifBlank { f.username }}_$index" }) { _, f ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+        Spacer(Modifier.height(6.dp))
+
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) { page ->
+            if (page == 0) {
+                if (profile.followerCount == 0L) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No Connections yet. Publish your first Moment or Motion to grow your circle!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "connections_subtitle") {
+                            Text(
+                                text = "People who connect with you",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        itemsIndexed(filteredFollowers, key = { index, f -> "${f.id.ifBlank { f.username }}_$index" }) { _, f ->
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CreatorAvatar(
@@ -210,134 +275,134 @@ fun FollowersAndFollowingScreen(
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "@${f.username}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            color = if (f.source == "SANDBOX") BrandAmber.copy(alpha = 0.2f) else BrandEmerald.copy(alpha = 0.2f),
-                                            shape = RoundedCornerShape(6.dp)
-                                        ) {
-                                            Text(
-                                                text = f.activityStatus.replace("_", " "),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (f.source == "SANDBOX") BrandAmber else BrandEmerald,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
                                     Text(
-                                        text = "${f.displayName} • ${f.personality}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandCoral
+                                        text = f.displayName.ifBlank { f.username },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = f.bio,
+                                        text = "@${f.username} • ${f.personality}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                Surface(
+                                    color = if (f.source == "SANDBOX") BrandAmber.copy(alpha = 0.16f) else BrandEmerald.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
                                     Text(
-                                        text = "${formatCompactCount(f.followerCount)} followers • ${formatCompactCount(f.followingCount)} following • ${f.engagementRatePct}% engagement • ${f.interests.joinToString(", ")}",
+                                        text = f.activityStatus.replace("_", " "),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (f.source == "SANDBOX") BrandAmber else BrandEmerald,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
                             }
                         }
-                    }
 
-                    if (profile.followerCount > displayedFollowers.size.toLong()) {
-                        item(key = "load_more_followers") {
-                            OutlinedButton(
-                                onClick = { visibleLimit += 40 },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Load More Simulated Followers (${displayedFollowers.size} / ${formatCompactCount(profile.followerCount)})")
+                        if (profile.followerCount > displayedFollowers.size.toLong() && searchQuery.isBlank()) {
+                            item(key = "load_more_followers") {
+                                com.example.ui.theme.GlassButton(
+                                    text = "Load More (${displayedFollowers.size} / ${formatCompactCount(profile.followerCount)})",
+                                    onClick = { visibleLimit += 40 },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                                )
                             }
                         }
                     }
                 }
-            }
-        } else {
-            if (followingPersonas.isEmpty() && followedAiCharacters.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "You're not following anyone yet. Visit Explore to follow AI characters, creators, and friends!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp)
-                    )
-                }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (followedAiCharacters.isNotEmpty()) {
-                        items(followedAiCharacters, key = { "ai_${it.characterId}" }) { character ->
+                if (followingPersonas.isEmpty() && filteredAi.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "You're not following any Personas yet. Explore Discover to connect with creators!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "following_subtitle") {
+                            Text(
+                                text = "Creators you follow",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        if (filteredAi.isNotEmpty()) {
+                            items(filteredAi, key = { "ai_${it.characterId}" }) { character ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenAiCharacterProfile(character) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CreatorAvatar(
+                                        initials = character.initials,
+                                        colorHex = character.avatarColorHex,
+                                        mediaKey = character.avatarMediaKey,
+                                        size = 46.dp
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(character.displayName, fontWeight = FontWeight.Bold)
+                                            AiIdentityPill(label = "AI")
+                                        }
+                                        Text(
+                                            text = "@${character.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onToggleFollowAiCharacter(character) },
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text("Disconnect", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        items(followingPersonas, key = { it.id }) { p ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenAiCharacterProfile(character) }
-                                    .padding(vertical = 4.dp),
+                                    .clickable { onOpenPersonaProfile(p) }
+                                    .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CreatorAvatar(
-                                    initials = character.initials,
-                                    colorHex = character.avatarColorHex,
-                                    mediaKey = character.avatarMediaKey,
+                                    initials = p.initials,
+                                    colorHex = p.avatarColorHex,
+                                    accentHex = p.accentColorHex,
+                                    mediaKey = com.example.engine.AvatarCatalog.avatarKeyForPersona(p.id, p.name, p.niche),
                                     size = 46.dp
                                 )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(character.displayName, fontWeight = FontWeight.Bold)
-                                        AiIdentityPill(label = "AI")
-                                    }
-                                    Text(
-                                        text = "@${character.username}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { onToggleFollowAiCharacter(character) },
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("Following", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                    items(followingPersonas, key = { it.id }) { p ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenPersonaProfile(p) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CreatorAvatar(initials = p.initials, colorHex = p.avatarColorHex, accentHex = p.accentColorHex, size = 46.dp)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text("@${p.handle} • ${p.niche}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                OutlinedButton(onClick = { onToggleFollowPersona(p) }) {
-                                    Text("Following")
+                                OutlinedButton(
+                                    onClick = { onToggleFollowPersona(p) },
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text("Disconnect", fontSize = 12.sp)
                                 }
                             }
                         }
@@ -362,7 +427,8 @@ fun PersonaProfileScreen(
     onStartVoiceCall: () -> Unit = {},
     onStartVideoCall: () -> Unit = {},
     onBlockAccount: (String, String) -> Unit = { _, _ -> },
-    onReportAccount: (String, String) -> Unit = { _, _ -> }
+    onReportAccount: (String, String) -> Unit = { _, _ -> },
+    onOpenReelsForPersona: (DirectoryPersona) -> Unit = {}
 ) {
     val isFollowing = persona.id in playerProfile.followingIds
     val isBlocked = persona.id in playerProfile.blockedAccountIds
@@ -648,6 +714,7 @@ fun PersonaProfileScreen(
                                             .weight(1f)
                                             .aspectRatio(0.65f)
                                             .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onOpenReelsForPersona(persona) }
                                     ) {
                                         MediaArtwork(mediaKey = key, contentDescription = "Creator Reel", modifier = Modifier.fillMaxSize())
                                         Surface(
@@ -723,11 +790,18 @@ fun NotificationsScreen(
     onBack: () -> Unit,
     onMarkRead: () -> Unit,
     onOpenNotificationSettings: () -> Unit = {},
-    onOpenNotificationTarget: (AppNotification) -> Unit = {}
+    onOpenNotificationTarget: (AppNotification) -> Unit = {},
+    pendingCollabPosts: List<CreatorPost> = emptyList(),
+    pendingCollabStories: List<CreatorStory> = emptyList(),
+    onRespondCollabPost: (String, Boolean) -> Unit = { _, _ -> },
+    onRespondCollabStory: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     LaunchedEffect(notifications.size) {
         onMarkRead()
     }
+
+    val pendingPostIds = remember(pendingCollabPosts) { pendingCollabPosts.map { it.id }.toSet() }
+    val pendingStoryIds = remember(pendingCollabStories) { pendingCollabStories.map { it.id }.toSet() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -747,7 +821,7 @@ fun NotificationsScreen(
             }
         )
 
-        if (notifications.isEmpty()) {
+        if (notifications.isEmpty() && pendingCollabPosts.isEmpty() && pendingCollabStories.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = "No activity yet. Publish a post or chat with a celebrity to see live notifications!",
@@ -762,7 +836,126 @@ fun NotificationsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (pendingCollabPosts.isNotEmpty() || pendingCollabStories.isNotEmpty()) {
+                    item(key = "pending_collab_header") {
+                        Text(
+                            text = "Pending Collab Requests (${pendingCollabPosts.size + pendingCollabStories.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BrandAmber
+                        )
+                    }
+                    items(pendingCollabPosts, key = { "pending_collab_post_${it.id}" }) { collabPost ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pending_collab_card_${collabPost.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    MediaArtwork(
+                                        mediaKey = collabPost.mediaKey,
+                                        contentDescription = collabPost.caption,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "@${collabPost.authorHandle.ifBlank { "creator" }} invited you to collaborate",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${collabPost.mediaType} • ${collabPost.caption}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { onRespondCollabPost(collabPost.id, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("notif_accept_collab_${collabPost.id}")
+                                    ) {
+                                        Text("Accept Collab", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onRespondCollabPost(collabPost.id, false) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("notif_decline_collab_${collabPost.id}")
+                                    ) {
+                                        Text("Decline", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(pendingCollabStories, key = { "pending_collab_story_${it.id}" }) { collabStory ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pending_collab_story_${collabStory.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Story Collab Request • 24h Story",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = collabStory.overlayText.ifBlank { "Invited you to co-share this 24h Story." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { onRespondCollabStory(collabStory.id, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Accept Story", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onRespondCollabStory(collabStory.id, false) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Decline", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 itemsIndexed(notifications, key = { idx, n -> "${n.id.ifBlank { "notif" }}_$idx" }) { _, n ->
+                    val isPendingPostNotif = n.type == "COLLAB" && n.relatedPostId in pendingPostIds
+                    val isPendingStoryNotif = n.type == "COLLAB" && n.relatedPostId in pendingStoryIds
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (!n.readFlag) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -771,49 +964,79 @@ fun NotificationsScreen(
                             .clickable { onOpenNotificationTarget(n) }
                             .testTag("notif_item_${n.id.ifBlank { "row" }}")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CreatorAvatar(initials = n.actorHandle.take(2), size = 40.dp)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = n.title.ifBlank { "@${n.actorHandle}" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (n.priority.uppercase() == "IMPORTANT" || n.priority.uppercase() == "URGENT") {
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = if (n.priority.uppercase() == "URGENT") BrandCoral.copy(alpha = 0.22f) else BrandAmber.copy(alpha = 0.22f)
-                                        ) {
-                                            Text(
-                                                text = n.priority.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (n.priority.uppercase() == "URGENT") BrandCoral else BrandAmber,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CreatorAvatar(initials = n.actorHandle.take(2), size = 40.dp)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = n.title.ifBlank { "@${n.actorHandle}" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (n.priority.uppercase() == "IMPORTANT" || n.priority.uppercase() == "URGENT") {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = if (n.priority.uppercase() == "URGENT") BrandCoral.copy(alpha = 0.22f) else BrandAmber.copy(alpha = 0.22f)
+                                            ) {
+                                                Text(
+                                                    text = n.priority.uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (n.priority.uppercase() == "URGENT") BrandCoral else BrandAmber,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
+                                    Text(
+                                        text = n.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                                 Text(
-                                    text = n.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = formatRelativeTime(n.createdAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                text = formatRelativeTime(n.createdAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (isPendingPostNotif || isPendingStoryNotif) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (isPendingPostNotif) onRespondCollabPost(n.relatedPostId, true)
+                                            else onRespondCollabStory(n.relatedPostId, true)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandEmerald),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Accept", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isPendingPostNotif) onRespondCollabPost(n.relatedPostId, false)
+                                            else onRespondCollabStory(n.relatedPostId, false)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Decline", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

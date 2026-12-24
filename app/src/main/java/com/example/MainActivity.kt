@@ -130,11 +130,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.graphics.Color
 import com.example.core.formatCompactCount
 import com.example.ui.components.AccountSwitcherBottomSheet
-import com.example.ui.components.CreateMenuOption
 import com.example.ui.components.FeedSkeletonLoadingView
 import com.example.ui.components.FlatEditorialBottomBar
 import com.example.ui.components.MilestoneCelebrationDialog
-import com.example.ui.components.ModernCreateMenuSheet
 import com.example.ui.components.PremiumUnlockedCelebrationDialog
 import com.example.ui.components.SandboxUnlockedDialog
 import com.example.ui.screens.AdminDashboardScreen
@@ -165,13 +163,15 @@ import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PersonaProfileScreen
 import com.example.ui.screens.PremiumIntroPopup
+import com.example.data.PromoCodeStore
+import com.example.data.PromoRedeemOutcome
 import com.example.ui.screens.PremiumMembershipScreen
+import com.example.ui.screens.PromoCodeAdminScreen
 import com.example.ui.screens.ProfileFrameStudioScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PromoteContentBottomSheet
 import com.example.ui.screens.QuotaLimitDialog
 import com.example.ui.screens.ReelsScreen
-import com.example.ui.screens.SandboxMembershipScreen
 import com.example.ui.screens.SettingsAndSandboxScreen
 import com.example.ui.screens.StoryAccountDeck
 import com.example.ui.screens.StorySegmentItem
@@ -211,10 +211,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        // Mandatory Firebase App Check wiring with launch intent BEFORE UI or ViewModels
-        configureAppCheck(this, intent)
-
-        // Initialize Android Notification Channels (periodic background sync deferred until after first frame)
+        // Initialize Android Notification Channels safely without blocking first frame
         NotificationChannels.ensureChannelsCreated(this)
         NotificationChannels.extractDeepLinkFromIntent(intent)?.let { _pendingDeepLink.value = it }
         extractCommunityUriDeepLink(intent)?.let { _pendingDeepLink.value = it }
@@ -303,6 +300,7 @@ private sealed interface AppDestination {
     data object ManageProfiles : AppDestination
     data object Verification : AppDestination
     data object AdminDashboard : AppDestination
+    data object PromoCodeAdmin : AppDestination
     data object CoinWallet : AppDestination
     data object Communities : AppDestination
     data class CommunityDetail(val communityId: String) : AppDestination
@@ -325,7 +323,7 @@ private fun AppRoot(
     val view = LocalView.current
     val rootScope = rememberCoroutineScope()
     val themePrefs = remember(context) { ThemePreferencesManager(context) }
-    val selectedThemeMode by themePrefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.EDITORIAL_WHITE)
+    val selectedThemeMode by themePrefs.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.OBSIDIAN_BLACK)
     val motionPrefs = remember(context) { MotionPreferencesManager(context) }
     val motionSettings by motionPrefs.settingsFlow.collectAsStateWithLifecycle(initialValue = MotionSettings())
 
@@ -334,114 +332,49 @@ private fun AppRoot(
 
     var showBrandIntro by remember { mutableStateOf(true) }
     var restartNonce by remember { mutableStateOf(0) }
-    var skipAutoSignIn by remember { mutableStateOf(false) }
-    var openAdminOnLaunch by remember { mutableStateOf(false) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    // Ensure local-only creator session starts immediately with zero Google Sign-In or backend blocking
+    LaunchedEffect(restartNonce) {
+        if (!guestSession.active) {
+            guestManager.startOrResumeGuestSession()
+        }
+    }
+
+    val effectiveThemeMode = if (guestSession.darkMode) ThemeMode.OBSIDIAN_BLACK else ThemeMode.EDITORIAL_WHITE
 
     SideEffect {
         val window = (context as? Activity)?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, view)
-            val useLightBars = !selectedThemeMode.isDark
+            val useLightBars = !effectiveThemeMode.isDark
             controller.isAppearanceLightStatusBars = useLightBars
             controller.isAppearanceLightNavigationBars = useLightBars
         }
     }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
     key(restartNonce) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (currentUser == null && guestSession.active) {
-                FameGramTheme(themeMode = selectedThemeMode) {
+            ProvideFameGramMotion(settings = motionSettings) {
+                FameGramTheme(themeMode = effectiveThemeMode) {
                     GuestModeFameGramApp(
                         guestSession = guestSession,
                         guestManager = guestManager,
-                        onRequestLinkGoogleAccount = {
-                            // Keep guestSession data intact for safe upgrade/migration once Google Sign-In completes
-                            guestManager.deactivateKeepingData()
-                            skipAutoSignIn = true
-                        },
+                        onRequestLinkGoogleAccount = {},
                         onExitGuestToSignIn = {
-                            guestManager.deactivateKeepingData()
-                            skipAutoSignIn = true
-                        }
-                    )
-                }
-            } else if (currentUser == null) {
-                FameGramTheme(themeMode = selectedThemeMode) {
-                    AuthScreen(
-                        skipAutoSignIn = skipAutoSignIn,
-                        onAuthSuccess = {
-                            skipAutoSignIn = false
-                            currentUser = Firebase.auth.currentUser
-                        },
-                        onContinueAsGuest = {
+                            guestManager.clearGuestSession()
                             guestManager.startOrResumeGuestSession()
-                        },
-                        onAdminAuthSuccess = {
-                            skipAutoSignIn = false
-                            openAdminOnLaunch = true
-                            currentUser = Firebase.auth.currentUser
+                            restartNonce += 1
                         }
                     )
-                }
-            } else {
-                val user = currentUser!!
-                val uid = user.uid
-                val pendingGuestMigration = if (guestSession.guestId.isNotBlank()) guestSession else null
-                // Key composition and ViewModel by uid + restartNonce so surrender / account switch cleanly resets everything
-                key(uid, restartNonce) {
-                    ProvideFameGramMotion(settings = motionSettings) {
-                        AuthenticatedFameGramApp(
-                            currentUserId = uid,
-                            userDisplayName = user.displayName ?: "New Creator",
-                            userEmail = user.email ?: "creator@famegram.app",
-                            selectedThemeMode = selectedThemeMode,
-                            onSelectThemeMode = { mode ->
-                                rootScope.launch { themePrefs.setThemeMode(mode) }
-                            },
-                            motionSettings = motionSettings,
-                            onUpdateMotionSettings = { next ->
-                                rootScope.launch { motionPrefs.saveSettings(next) }
-                            },
-                            pendingDeepLinkFlow = pendingDeepLinkFlow,
-                            pendingNotificationDocIdFlow = pendingNotificationDocIdFlow,
-                            onDeepLinkConsumed = onDeepLinkConsumed,
-                            pendingGuestSession = pendingGuestMigration,
-                            onClearGuestSession = { guestManager.clearGuestSession() },
-                            initialDedicatedAdminMode = openAdminOnLaunch,
-                            onConsumeDedicatedAdminMode = { openAdminOnLaunch = false },
-                            onSignedOutOrSwitchedAccount = {
-                                openAdminOnLaunch = false
-                                skipAutoSignIn = true
-                                currentUser = null
-                            },
-                            onRestartGameAfterSurrender = {
-                                openAdminOnLaunch = false
-                                guestManager.clearGuestSession()
-                                skipAutoSignIn = true
-                                currentUser = null
-                                showBrandIntro = true
-                                restartNonce += 1
-                            }
-                        )
-                    }
                 }
             }
 
             AnimatedVisibility(
                 visible = showBrandIntro,
-                enter = fadeIn(androidx.compose.animation.core.tween(120)),
-                exit = fadeOut(androidx.compose.animation.core.tween(240))
+                enter = fadeIn(androidx.compose.animation.core.tween(90)),
+                exit = fadeOut(androidx.compose.animation.core.tween(180))
             ) {
-                FameGramTheme(themeMode = selectedThemeMode) {
+                FameGramTheme(themeMode = effectiveThemeMode) {
                     AnimatedBrandIntroScreen(
                         onFinished = { showBrandIntro = false }
                     )
@@ -474,6 +407,7 @@ private fun AuthenticatedFameGramApp(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val promoStore = remember(context) { PromoCodeStore(context) }
     var dedicatedAdminMode by remember(initialDedicatedAdminMode) { mutableStateOf(initialDedicatedAdminMode) }
 
     val viewModel: GameViewModel = viewModel(
@@ -659,6 +593,8 @@ private fun AuthenticatedFameGramApp(
     val searchError by viewModel.searchError.collectAsStateWithLifecycle()
     val locallyHiddenProfileIds by viewModel.locallyHiddenProfileIds.collectAsStateWithLifecycle()
     val identityDeletionState by viewModel.identityDeletionState.collectAsStateWithLifecycle()
+    val pendingIncomingCollabs by viewModel.pendingIncomingCollabs.collectAsStateWithLifecycle()
+    val pendingIncomingStoryCollabs by viewModel.pendingIncomingStoryCollabs.collectAsStateWithLifecycle()
     val isAdminBusy by adminVm.isBusy.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -668,12 +604,12 @@ private fun AuthenticatedFameGramApp(
     }
 
     var activeInAppBanner by remember { mutableStateOf<DeepLinkPayload?>(null) }
-    var showCreateMenu by remember { mutableStateOf(false) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var confirmFormatPhoneBackup by remember { mutableStateOf(false) }
     var exploreInitialQuery by remember { mutableStateOf("") }
     var exploreAutoFocusNonce by remember { mutableIntStateOf(0) }
     var savedReelIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedReelId by rememberSaveable { mutableStateOf<String?>(null) }
     val preservedNavStates = remember { com.example.ui.navigation.PreservedNavigationStates() }
 
     val openBackupFileLauncher = rememberLauncherForActivityResult(
@@ -948,19 +884,7 @@ private fun AuthenticatedFameGramApp(
                                     awaitSessionHydration = true,
                                     onBack = {
                                         onConsumeDedicatedAdminMode()
-                                        if (profile.onboardingCompleted) {
-                                            dedicatedAdminMode = false
-                                        } else {
-                                            adminVm.lockAdminSession {
-                                                signOutWithCleanup(
-                                                    credentialManager = credentialManager,
-                                                    scope = scope,
-                                                    onBeforeSignOut = { viewModel.deactivateFcmTokenNow(context) }
-                                                ) {
-                                                    onSignedOutOrSwitchedAccount()
-                                                }
-                                            }
-                                        }
+                                        dedicatedAdminMode = false
                                     }
                                 )
                             }
@@ -1038,8 +962,13 @@ private fun AuthenticatedFameGramApp(
                                             exploreAutoFocusNonce += 1
                                             navigateTo(AppDestination.Main(MainTab.EXPLORE))
                                         },
-                                        onOpenCreateMenu = { showCreateMenu = true },
-                                        onSelectReels = { navigateTo(AppDestination.Main(MainTab.REELS)) },
+                                        onOpenCreateMenu = {
+                                            navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
+                                        },
+                                        onSelectReels = {
+                                            selectedReelId = null
+                                            navigateTo(AppDestination.Main(MainTab.REELS))
+                                        },
                                         onSelectProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
                                         onLongPressProfile = { showAccountSwitcher = true }
                                     )
@@ -1060,8 +989,11 @@ private fun AuthenticatedFameGramApp(
                                                 selected = selected,
                                                 onClick = {
                                                     if (tab == MainTab.CREATE) {
-                                                        showCreateMenu = true
+                                                        navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
                                                     } else {
+                                                        if (tab == MainTab.REELS) {
+                                                            selectedReelId = null
+                                                        }
                                                         navigateTo(AppDestination.Main(tab))
                                                     }
                                                 },
@@ -1107,7 +1039,10 @@ private fun AuthenticatedFameGramApp(
                                                     onToggleSaveDirectoryPost = { viewModel.toggleSaveDirectoryPost(it) },
                                                     onToggleFollowPersona = { viewModel.toggleFollowPersona(it) },
                                                     onOpenExplore = { navigateTo(AppDestination.Main(MainTab.EXPLORE)) },
-                                                    onOpenReels = { navigateTo(AppDestination.Main(MainTab.REELS)) },
+                                                    onOpenReels = {
+                                                        selectedReelId = null
+                                                        navigateTo(AppDestination.Main(MainTab.REELS))
+                                                    },
                                                     onOpenPremium = { navigateTo(AppDestination.Premium) },
                                                     onReportContent = { id, reason -> viewModel.reportContent(id, reason) },
                                                     onBlockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
@@ -1210,6 +1145,10 @@ private fun AuthenticatedFameGramApp(
                                                     onOpenPromotedProfile = { promotedPid ->
                                                         viewModel.switchCreatorProfile(promotedPid)
                                                         navigateTo(AppDestination.Main(MainTab.PROFILE))
+                                                    },
+                                                    pendingIncomingCollabs = pendingIncomingCollabs,
+                                                    onRespondCollabPost = { postId, accept ->
+                                                        viewModel.respondToPostCollaboration(postId, accept)
                                                     }
                                                 )
 
@@ -1253,7 +1192,14 @@ private fun AuthenticatedFameGramApp(
                                                         navigateTo(AppDestination.CommunityDetail(cid))
                                                     },
                                                     onOpenCommunitiesHub = { navigateTo(AppDestination.Communities) },
-                                                    onOpenReels = { navigateTo(AppDestination.Main(MainTab.REELS)) },
+                                                    onOpenReels = {
+                                                        selectedReelId = null
+                                                        navigateTo(AppDestination.Main(MainTab.REELS))
+                                                    },
+                                                    onOpenReel = { reelId ->
+                                                        selectedReelId = reelId
+                                                        navigateTo(AppDestination.Main(MainTab.REELS))
+                                                    },
                                                     onSaveRecentSearch = { viewModel.saveRecentSearch(it) },
                                                     onClearRecentSearches = { viewModel.clearRecentSearches() },
                                                     onUpdateDiscoveryPreferences = { creatorPref, tags, boostCelebs, boostNew ->
@@ -1330,7 +1276,9 @@ private fun AuthenticatedFameGramApp(
                                                             canvasElementsJson = payload.canvasElementsJson,
                                                             promotedProfileId = payload.promotedProfileId,
                                                             promotedProfileHandle = payload.promotedProfileHandle,
-                                                            promotedProfileDisplayName = payload.promotedProfileDisplayName
+                                                            promotedProfileDisplayName = payload.promotedProfileDisplayName,
+                                                            collaboratorHandle = payload.collaboratorHandle,
+                                                            collaboratorDisplayName = payload.collaboratorDisplayName
                                                         )
                                                     },
                                                     onUpdateCloseFriends = { ids -> viewModel.updateCloseFriends(ids) },
@@ -1376,6 +1324,7 @@ private fun AuthenticatedFameGramApp(
                                                             onReportContent = { id, reason -> viewModel.reportContent(id, reason) },
                                                             onSwitchToFeed = { navigateTo(AppDestination.Main(MainTab.HOME)) },
                                                             initialReelIndex = savedReelIndex,
+                                                            initialReelId = selectedReelId,
                                                             onReelIndexChanged = { savedReelIndex = it },
                                                             onOpenOwnProfile = { navigateTo(AppDestination.Main(MainTab.PROFILE)) },
                                                             onPromoteOwnReel = { promoteTargetPost = it },
@@ -1430,7 +1379,10 @@ private fun AuthenticatedFameGramApp(
                                                             onSignedOutOrSwitchedAccount()
                                                         }
                                                     },
-                                                    onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) }
+                                                    onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) },
+                                                    onOpenCreateTab = { tab ->
+                                                        navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = tab))
+                                                    }
                                                 )
                                             }
                                         }
@@ -1714,6 +1666,14 @@ private fun AuthenticatedFameGramApp(
                                                     }
                                                 }
                                                 handleDeepLink(destStr)
+                                            },
+                                            pendingCollabPosts = pendingIncomingCollabs,
+                                            pendingCollabStories = pendingIncomingStoryCollabs,
+                                            onRespondCollabPost = { postId, accept ->
+                                                viewModel.respondToPostCollaboration(postId, accept)
+                                            },
+                                            onRespondCollabStory = { storyId, accept ->
+                                                viewModel.respondToStoryCollaboration(storyId, accept)
                                             }
                                         )
 
@@ -1797,21 +1757,24 @@ private fun AuthenticatedFameGramApp(
                                             onBack = { navigateBack() },
                                             onToggleDarkMode = { viewModel.toggleDarkMode(it) },
                                             onOpenPremium = { navigateTo(AppDestination.Premium) },
-                                            onOpenSandbox = { navigateTo(AppDestination.Sandbox) },
+                                            onOpenSandbox = { navigateTo(AppDestination.Premium) },
                                             onOpenManageProfiles = { navigateTo(AppDestination.ManageProfiles) },
                                             onOpenAdminDashboard = { navigateTo(AppDestination.AdminDashboard) },
-                                            onVerifyAdminAccess = { credential, onApproved, onError ->
-                                                adminVm.verifyAdminCredential(credential, onApproved, onError)
-                                            },
+                                            onVerifyAdminAccess = { _, onApproved, _ -> onApproved() },
                                             onOpenNotificationSettings = { navigateTo(AppDestination.NotificationSettings) },
-                                            onLaunchSandboxPurchase = {
-                                                if (activity != null) {
-                                                    billingManager.launchSandboxMonthlySubscription(activity)
+                                            onLaunchSandboxPurchase = {},
+                                            onRestorePurchases = {},
+                                            onUnblockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
+                                            onSubmitSecretCode = { code, onErr ->
+                                                when (val res = promoStore.redeem(code, profile.userId, profile.premiumExpiresAtEpochMs)) {
+                                                    is PromoRedeemOutcome.Success -> {
+                                                        viewModel.applyLocalPromoProUnlock(res.expiresAtEpochMs, res.message)
+                                                    }
+                                                    is PromoRedeemOutcome.Failure -> {
+                                                        viewModel.submitSandboxSecretCode(code, onErr)
+                                                    }
                                                 }
                                             },
-                                            onRestorePurchases = { billingManager.restoreSubscriptions(silent = false) },
-                                            onUnblockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
-                                            onSubmitSecretCode = { code, onErr -> viewModel.submitSandboxSecretCode(code, onErr) },
                                             onConfirmFollowerGenerator = { req -> viewModel.purchaseSandboxFollowers(req) },
                                             onSetWorldSpeedMultiplier = { mult -> viewModel.setWorldSpeedMultiplier(mult, isAdminAuthorized = isAdminSessionActive) },
                                             onFastForwardWorldHours = { hrs -> viewModel.fastForwardWorldHours(hrs, isAdminAuthorized = isAdminSessionActive) },
@@ -1877,13 +1840,17 @@ private fun AuthenticatedFameGramApp(
                                             },
                                             onConfirmAccountDeletion = { backupCreated ->
                                                 scope.launch {
-                                                    val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
-                                                    if (reauthResult.isFailure) {
-                                                        snackbarHostState.showSnackbar(
-                                                            reauthResult.exceptionOrNull()?.message
-                                                                ?: "Google reauthentication is required before deleting your account."
-                                                        )
-                                                        return@launch
+                                                    val lastSignInMs = Firebase.auth.currentUser?.metadata?.lastSignInTimestamp ?: 0L
+                                                    val sessionIsFresh = lastSignInMs > 0L && (System.currentTimeMillis() - lastSignInMs) < 10L * 60L * 1000L
+                                                    if (!sessionIsFresh) {
+                                                        val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
+                                                        if (reauthResult.isFailure) {
+                                                            snackbarHostState.showSnackbar(
+                                                                reauthResult.exceptionOrNull()?.message
+                                                                    ?: "Google reauthentication is required before deleting your account."
+                                                            )
+                                                            return@launch
+                                                        }
                                                     }
                                                     viewModel.deleteAccountAndData(
                                                         localFilesDir = context.filesDir,
@@ -1897,13 +1864,17 @@ private fun AuthenticatedFameGramApp(
                                             },
                                             onDeleteAccount = {
                                                 scope.launch {
-                                                    val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
-                                                    if (reauthResult.isFailure) {
-                                                        snackbarHostState.showSnackbar(
-                                                            reauthResult.exceptionOrNull()?.message
-                                                                ?: "Google reauthentication is required before deleting your account."
-                                                        )
-                                                        return@launch
+                                                    val lastSignInMs = Firebase.auth.currentUser?.metadata?.lastSignInTimestamp ?: 0L
+                                                    val sessionIsFresh = lastSignInMs > 0L && (System.currentTimeMillis() - lastSignInMs) < 10L * 60L * 1000L
+                                                    if (!sessionIsFresh) {
+                                                        val reauthResult = reauthenticateCurrentGoogleUser(context, credentialManager)
+                                                        if (reauthResult.isFailure) {
+                                                            snackbarHostState.showSnackbar(
+                                                                reauthResult.exceptionOrNull()?.message
+                                                                    ?: "Google reauthentication is required before deleting your account."
+                                                            )
+                                                            return@launch
+                                                        }
                                                     }
                                                     viewModel.deleteAccountAndData(
                                                         localFilesDir = context.filesDir,
@@ -1936,9 +1907,6 @@ private fun AuthenticatedFameGramApp(
                                             onHideIdentityLocally = { viewModel.hideIdentityLocally(it) },
                                             onRestoreHiddenIdentity = { viewModel.restoreHiddenIdentity(it) },
                                             onClearDeletionError = { viewModel.clearIdentityDeletionError() },
-                                            onCreateCelebrityProfile = { persona ->
-                                                viewModel.createCelebrityProfile(persona)
-                                            },
                                             globalConfig = globalAdminConfig,
                                             onPromoteProfile = { slot, plan, customCost, onDone ->
                                                 viewModel.launchProfilePromotion(slot, plan, customCost, onDone)
@@ -1948,6 +1916,12 @@ private fun AuthenticatedFameGramApp(
                                         AppDestination.AdminDashboard -> AdminDashboardDestinationHost(
                                             adminVm = adminVm,
                                             snackbarHostState = snackbarHostState,
+                                            awaitSessionHydration = false,
+                                            onBack = { navigateBack() }
+                                        )
+
+                                        AppDestination.PromoCodeAdmin -> PromoCodeAdminScreen(
+                                            promoStore = promoStore,
                                             onBack = { navigateBack() }
                                         )
 
@@ -2140,40 +2114,35 @@ private fun AuthenticatedFameGramApp(
                                             }
                                         }
 
-                                        AppDestination.Sandbox -> SandboxMembershipScreen(
-                                            profile = profile,
-                                            formattedSandboxPrice = billingState.sandboxFormattedPrice,
-                                            isPlayStoreConnected = billingState.isPlayConnected,
-                                            isGeneratingFollowers = isGeneratingSandboxFollowers,
-                                            onNavigateBack = { navigateBack() },
-                                            onSubscribeSandbox = {
-                                                if (activity != null) {
-                                                    billingManager.launchSandboxMonthlySubscription(activity)
-                                                }
-                                            },
-                                            onRestorePurchases = { billingManager.restoreSubscriptions(silent = false) },
-                                            onRedeemAccessCode = { code ->
-                                                viewModel.submitSandboxSecretCode(code) { }
-                                            },
-                                            onGenerateSandboxFollowers = { amount ->
-                                                viewModel.purchaseSandboxFollowers(amount)
-                                            }
-                                        )
-
+                                        AppDestination.Sandbox,
                                         AppDestination.Premium -> PremiumMembershipScreen(
                                             profile = profile,
                                             billingState = billingState,
                                             onBack = { navigateBack() },
                                             onLaunchTierSubscription = { tier ->
+                                                val activity = context as? Activity
                                                 if (activity != null) {
                                                     billingManager.launchTierMonthlySubscription(activity, tier)
+                                                } else {
+                                                    scope.launch { snackbarHostState.showSnackbar("Unable to open billing flow right now.") }
                                                 }
                                             },
-                                            onRestoreSubscription = { billingManager.restoreSubscriptions(silent = false) },
-                                            onRedeemAccessCode = { code, onErr ->
-                                                viewModel.redeemPremiumAccessCode(code, onErr)
+                                            onRestoreSubscription = {
+                                                billingManager.restoreSubscriptions(silent = false)
+                                                scope.launch { snackbarHostState.showSnackbar("Checking Play subscriptions...") }
                                             },
-                                            onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) }
+                                            onRedeemAccessCode = { code, onErr ->
+                                                when (val res = promoStore.redeem(code, profile.userId, profile.premiumExpiresAtEpochMs)) {
+                                                    is PromoRedeemOutcome.Success -> {
+                                                        viewModel.applyLocalPromoProUnlock(res.expiresAtEpochMs, res.message)
+                                                    }
+                                                    is PromoRedeemOutcome.Failure -> {
+                                                        viewModel.redeemPremiumAccessCode(code, onErr)
+                                                    }
+                                                }
+                                            },
+                                            onOpenFrameStudio = { navigateTo(AppDestination.ProfileFrameStudio) },
+                                            onOpenPromoAdmin = { navigateTo(AppDestination.PromoCodeAdmin) }
                                         )
 
                                         AppDestination.ProfileFrameStudio -> ProfileFrameStudioScreen(
@@ -2247,7 +2216,11 @@ private fun AuthenticatedFameGramApp(
                                                 onStartVoiceCall = { realtimeVm.startOutgoingCall(persona, "VOICE") },
                                                 onStartVideoCall = { realtimeVm.startOutgoingCall(persona, "VIDEO") },
                                                 onBlockAccount = { id, handle -> viewModel.toggleBlockAccount(id, handle) },
-                                                onReportAccount = { id, reason -> viewModel.reportContent(id, reason) }
+                                                onReportAccount = { id, reason -> viewModel.reportContent(id, reason) },
+                                                onOpenReelsForPersona = { targetPersona ->
+                                                    selectedReelId = targetPersona.id
+                                                    navigateTo(AppDestination.Main(MainTab.REELS))
+                                                }
                                             )
                                         }
 
@@ -2347,23 +2320,6 @@ private fun AuthenticatedFameGramApp(
                     if (premiumUnlockedEvent) {
                         PremiumUnlockedCelebrationDialog(
                             onDismiss = { viewModel.dismissPremiumUnlockedCelebration() }
-                        )
-                    }
-
-                    // Modern 6-mode Creation Studio Menu Bottom Sheet
-                    if (showCreateMenu) {
-                        ModernCreateMenuSheet(
-                            onDismiss = { showCreateMenu = false },
-                            onSelectOption = { option ->
-                                when (option) {
-                                    CreateMenuOption.UPLOAD_IMAGE -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
-                                    CreateMenuOption.RECORD_VIDEO -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 0))
-                                    CreateMenuOption.CREATE_REEL -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 1))
-                                    CreateMenuOption.CREATE_STORY -> navigateTo(AppDestination.Main(MainTab.CREATE, createInitialTab = 2))
-                                    CreateMenuOption.GO_LIVE -> navigateTo(AppDestination.GoLive)
-                                    CreateMenuOption.CREATE_COMMUNITY -> navigateTo(AppDestination.Communities)
-                                }
-                            }
                         )
                     }
 

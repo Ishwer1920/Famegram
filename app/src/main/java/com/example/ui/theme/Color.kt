@@ -27,6 +27,7 @@ val BrandAmber = Color(0xFFF7B955)
 val BrandAmberDeep = Color(0xFFFF7A59)
 val BrandGold = Color(0xFFF8CF58)
 val BrandVerifiedBlue = Color(0xFF38BDF8)
+val BrandInstagramBlue = Color(0xFF0095F6)
 val BrandEmerald = Color(0xFF22C55E)
 val BrandCoinGold = Color(0xFFF8C146)
 val ChatSentCoral = Color(0xFFE63E7A)
@@ -66,18 +67,52 @@ val GlassPanelElevated = Color(0xDE181C2C)
 val GlassBorderDark = SurgicalGlassBorder
 val GlassPillDark = SurgicalGlassBg
 
-// 1. Editorial White (Default — FameGram 4.0 Clean Photographic Social Canvas)
-val ElectricBlue = Color(0xFF2563EB)
+// 1. Crystal Prism Light (Default — Light Crystal Glass with Rainbow Prism Edges)
+val CrystalCanvas = Color(0xFFF4F6FA)
+val CrystalGlassWhite = Color(0xCCFFFFFF)
+val CrystalGlassElevated = Color(0xE6FFFFFF)
+val CrystalInk = Color(0xFF111827)
+val CrystalMuted = Color(0xFF4B5563)
+val CrystalHairline = Color(0xFFE2E8F0)
+
+val PrismCyan = Color(0xFF38BDF8)
+val PrismRose = Color(0xFFF43F5E)
+val PrismAmber = Color(0xFFFBBF24)
+val PrismViolet = Color(0xFFA855F7)
+val CrystalGainEmerald = Color(0xFF10B981)
+val CrystalLossCoral = Color(0xFFEF4444)
+
+val PrismEdgeBrush = Brush.sweepGradient(
+    colors = listOf(
+        PrismCyan.copy(alpha = 0.65f),
+        Color.White.copy(alpha = 0.95f),
+        PrismRose.copy(alpha = 0.62f),
+        PrismAmber.copy(alpha = 0.58f),
+        PrismViolet.copy(alpha = 0.60f),
+        PrismCyan.copy(alpha = 0.65f)
+    )
+)
+
+val PrismDropGlowBrush = Brush.linearGradient(
+    colors = listOf(
+        PrismCyan.copy(alpha = 0.78f),
+        PrismViolet.copy(alpha = 0.70f),
+        PrismRose.copy(alpha = 0.76f),
+        PrismAmber.copy(alpha = 0.72f)
+    )
+)
+
+val ElectricBlue = Color(0xFF0095F6)
 val EditorialEmerald = Color(0xFF10B981)
-val SkyBlueSoft = Color(0xFFEFF6FF)
-val LightBackground = Color(0xFFF8F9FB)
+val SkyBlueSoft = Color(0xFFE0F2FE)
+val LightBackground = CrystalCanvas
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFF1F3F7)
-val LightSurfaceHigh = Color(0xFFE5E8F0)
-val LightOnSurface = Color(0xFF151515)
-val LightOnSurfaceMuted = Color(0xFF777777)
-val LightOutline = Color(0xFFD5D8E0)
-val LightHairline = Color(0xFFE9E9ED)
+val LightSurfaceVariant = Color(0xFFECF0F6)
+val LightSurfaceHigh = Color(0xFFE2E8F0)
+val LightOnSurface = CrystalInk
+val LightOnSurfaceMuted = CrystalMuted
+val LightOutline = Color(0xFFCBD5E1)
+val LightHairline = CrystalHairline
 
 // FameGram 4.0 Signature Accents (Editorial Coral + Champagne Gold for rare milestones)
 val FameCoralLight = Color(0xFFFF5733)
@@ -87,14 +122,35 @@ val DarkCinematicCanvas = Color(0xFF101114)
 val DarkCinematicSurface = Color(0xFF1B1C20)
 val DarkCinematicDivider = Color(0xFF2A2B31)
 
-// 2. Obsidian Black (Cinematic Dark)
-val ObsidianCanvas = Color(0xFF050609)
-val ObsidianSurface = Color(0xFF11131A)
-val ObsidianSurfaceVariant = Color(0xFF171A24)
-val ObsidianSurfaceHigh = Color(0xFF202534)
-val ObsidianOnSurface = Color(0xFFF8FAFC)
-val ObsidianMuted = Color(0xFF94A3B8)
-val ObsidianBorder = Color(0xFF1E2230)
+// 2. Black Liquid Glass (Primary — Pure #000000 optical glass with signature reaction accents)
+val LiquidBlackBg = Color(0xFF000000)
+val LiquidBlackSecondary = Color(0xFF08080A)
+val LiquidBlackElevated = Color(0xFF141418)
+val LiquidTextPrimary = Color(0xFFF5F5F7)
+val LiquidTextSecondary = Color(0xFFA1A1AA)
+val LiquidIceBlue = Color(0xFFA5D8FF)
+val LiquidIceBlueMuted = Color(0xFF7DD3FC)
+val LiquidSilver = Color(0xFFD4D4D8)
+val LiquidGlassBorderSubtle = Color(0x22FFFFFF)
+val LiquidGlassBorderEdge = Color(0x47FFFFFF)
+val LiquidGlassSeparator = Color(0x18FFFFFF)
+
+// Exclusive FameGram Signature Reaction Accents
+val SparkAmber = Color(0xFFF5A623)
+val SparkAmberGlow = Color(0xFFFFD166)
+val EchoViolet = Color(0xFFA78BFA)
+val EchoVioletDeep = Color(0xFF7C6CF0)
+val AmplifyIceBlue = Color(0xFF7CCBFF)
+val AmplifyIceBlueDeep = Color(0xFF38BDF8)
+val VaultSilver = Color(0xFFE4E4E7)
+
+val ObsidianCanvas = LiquidBlackBg
+val ObsidianSurface = LiquidBlackSecondary
+val ObsidianSurfaceVariant = LiquidBlackElevated
+val ObsidianSurfaceHigh = Color(0xFF1C1C23)
+val ObsidianOnSurface = LiquidTextPrimary
+val ObsidianMuted = LiquidTextSecondary
+val ObsidianBorder = Color(0x2AFFFFFF)
 
 // 3. Midnight Royal Indigo
 val IndigoCanvas = Color(0xFF0B1021)

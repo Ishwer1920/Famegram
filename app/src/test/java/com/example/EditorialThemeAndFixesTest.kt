@@ -33,8 +33,8 @@ class EditorialThemeAndFixesTest {
 
         assertEquals(ThemeMode.MIDNIGHT_ROYAL_INDIGO, ThemeMode.fromId("MIDNIGHT_ROYAL_INDIGO"))
         assertEquals(ThemeMode.EMERALD_CORAL_AURORA, ThemeMode.fromId("emerald_coral_aurora"))
-        assertEquals(ThemeMode.EDITORIAL_WHITE, ThemeMode.fromId("UNKNOWN_THEME"))
-        assertEquals(ThemeMode.EDITORIAL_WHITE, ThemeMode.fromId(null))
+        assertEquals(ThemeMode.OBSIDIAN_BLACK, ThemeMode.fromId("UNKNOWN_THEME"))
+        assertEquals(ThemeMode.OBSIDIAN_BLACK, ThemeMode.fromId(null))
     }
 
     @Test

@@ -775,27 +775,35 @@ private fun DrawScope.drawPremiumProfileFrame(
 
     // 1. Soft restrained outer ambient illumination
     if (renderMode == FrameRenderMode.FULL) {
-        val glowAlpha = (0.22f * breathe * intensity).coerceIn(0.08f, 0.38f)
+        val glowAlpha = (0.28f * breathe * intensity).coerceIn(0.10f, 0.44f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(spec.accentGlow.copy(alpha = glowAlpha), Color.Transparent),
                 center = center,
-                radius = size.minDimension * 0.53f
+                radius = size.minDimension * 0.56f
             ),
-            radius = size.minDimension * 0.53f,
+            radius = size.minDimension * 0.56f,
             center = center
         )
     }
 
-    // 1b. Crisp dark contrast halo behind the main ring so metallic & neon gradients stay sharp
+    // 1b. Crisp obsidian depth groove behind main ring so gradients pop cleanly on dark glass
     drawCircle(
-        color = Color(0xBF05060B),
+        color = Color(0xD9040407),
         radius = radius,
         center = center,
-        style = Stroke(width = ringPx + 2.2.dp.toPx())
+        style = Stroke(width = ringPx + 2.8.dp.toPx())
     )
 
-    // 2. Primary circular ring with traveling gradient / metallic reflection
+    // 1c. Fine outer hairline glass rim
+    drawCircle(
+        color = Color.White.copy(alpha = (0.22f * intensity).coerceIn(0.10f, 0.36f)),
+        radius = radius + ringPx * 0.62f,
+        center = center,
+        style = Stroke(width = 0.75.dp.toPx())
+    )
+
+    // 2. Primary circular ring with traveling chromatic/metallic sweep
     val safePalette = if (palette.size >= 2) palette else listOf(Color(0xFFF5D08A), Color(0xFF7C3AED), Color(0xFFF5D08A))
     rotate(degrees = angleDeg, pivot = center) {
         drawCircle(
@@ -805,37 +813,37 @@ private fun DrawScope.drawPremiumProfileFrame(
             style = Stroke(width = ringPx, cap = StrokeCap.Round)
         )
 
-        // Traveling highlight reflection arc + crisp double specular edge
+        // Traveling optical highlight arcs simulating curved liquid glass reflection
         if (renderMode != FrameRenderMode.STATIC) {
             val arcInset = (size.minDimension / 2f) - radius
             val arcDiameter = radius * 2f
             drawArc(
-                color = Color.White.copy(alpha = (0.64f * intensity).coerceIn(0.24f, 0.86f)),
-                startAngle = -35f,
-                sweepAngle = if (spec.motif == FrameMotif.MYSTIC_FOX) 75f else 52f,
+                color = Color.White.copy(alpha = (0.76f * intensity).coerceIn(0.30f, 0.94f)),
+                startAngle = -42f,
+                sweepAngle = if (spec.motif == FrameMotif.MYSTIC_FOX) 82f else 58f,
                 useCenter = false,
                 topLeft = Offset(arcInset, arcInset),
                 size = Size(arcDiameter, arcDiameter),
-                style = Stroke(width = ringPx * 0.42f, cap = StrokeCap.Round)
+                style = Stroke(width = ringPx * 0.38f, cap = StrokeCap.Round)
             )
             drawArc(
-                color = Color.White.copy(alpha = (0.36f * intensity).coerceIn(0.14f, 0.55f)),
-                startAngle = 145f,
-                sweepAngle = 32f,
+                color = Color.White.copy(alpha = (0.44f * intensity).coerceIn(0.18f, 0.64f)),
+                startAngle = 140f,
+                sweepAngle = 36f,
                 useCenter = false,
                 topLeft = Offset(arcInset, arcInset),
                 size = Size(arcDiameter, arcDiameter),
-                style = Stroke(width = ringPx * 0.28f, cap = StrokeCap.Round)
+                style = Stroke(width = ringPx * 0.24f, cap = StrokeCap.Round)
             )
         }
     }
 
-    // 2b. Inner precision metallic bevel stroke separating ring cleanly from avatar photo
+    // 2b. Inner precision metallic bevel separating ring cleanly from portrait photo
     drawCircle(
-        color = Color.White.copy(alpha = 0.28f),
-        radius = (radius - ringPx * 0.45f).coerceAtLeast(1f),
+        color = Color.White.copy(alpha = 0.36f),
+        radius = (radius - ringPx * 0.48f).coerceAtLeast(1f),
         center = center,
-        style = Stroke(width = 0.9.dp.toPx())
+        style = Stroke(width = 0.95.dp.toPx())
     )
 
     // 3. Space Explorer segmented orbital arcs

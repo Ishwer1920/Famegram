@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
@@ -306,14 +307,19 @@ class GameRepository(
 
     suspend fun upsertCreatorProfileSlot(
         userId: String,
-        slot: CreatorProfileSlot
+        slot: CreatorProfileSlot,
+        skipPublicIndexAwait: Boolean = false
     ): Result<String> {
         val slotId = slot.id.ifBlank { "prof_${System.currentTimeMillis()}" }
         val path = "users/$userId/profiles/$slotId"
         return try {
             val uid = requireUserId(userId)
             val ref = userDoc(uid).collection("profiles").document(slotId)
-            val existingSnap = ref.get().await()
+            val existingSnap = if (skipPublicIndexAwait && slot.createdAtEpochMs > 0L) null else ref.get().await()
+            val resolvedCreatedAtMs = (
+                if (slot.createdAtEpochMs > 0L) slot.createdAtEpochMs
+                else existingSnap?.getLong("createdAtEpochMs") ?: System.currentTimeMillis()
+                ).coerceAtLeast(0L)
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "username" to slot.username.trim().lowercase().replace(Regex("[^a-z0-9._]"), "").take(30).ifBlank { "creator" },
@@ -370,19 +376,22 @@ class GameRepository(
                 "isCelebrityProfile" to slot.isCelebrityProfile,
                 "celebrityPersonaId" to slot.celebrityPersonaId.take(80),
                 "celebrityTrialStartedAtEpochMs" to slot.celebrityTrialStartedAtEpochMs.coerceAtLeast(0L),
-                "createdAtEpochMs" to (
-                    if (slot.createdAtEpochMs > 0L) slot.createdAtEpochMs
-                    else existingSnap.getLong("createdAtEpochMs") ?: System.currentTimeMillis()
-                    ).coerceAtLeast(0L),
+                "createdAtEpochMs" to resolvedCreatedAtMs,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (!existingSnap.exists()) {
-                payload["createdAt"] = FieldValue.serverTimestamp()
+            if (existingSnap == null) {
+                ref.set(payload, SetOptions.merge()).await()
             } else {
-                existingSnap.getTimestamp("createdAt")?.let { payload["createdAt"] = it }
+                if (!existingSnap.exists()) {
+                    payload["createdAt"] = FieldValue.serverTimestamp()
+                } else {
+                    existingSnap.getTimestamp("createdAt")?.let { payload["createdAt"] = it }
+                }
+                ref.set(payload).await()
             }
-            ref.set(payload).await()
-            syncPublicProfileIndex(uid, slot.copy(id = slotId))
+            if (!skipPublicIndexAwait) {
+                syncPublicProfileIndex(uid, slot.copy(id = slotId))
+            }
             Result.success(slotId)
         } catch (e: CancellationException) {
             throw e
@@ -1496,15 +1505,21 @@ class GameRepository(
                 "liveSessions" to "chat"
             )
             for ((parentCol, childCol) in nestedParents) {
-                val parentSnap = doc.collection(parentCol).get().await()
-                for (parentDoc in parentSnap.documents) {
-                    val childSnap = parentDoc.reference.collection(childCol).get().await()
-                    childSnap.documents.chunked(200).forEach { chunk ->
-                        val batch = db.batch()
-                        chunk.forEach { batch.delete(it.reference) }
-                        batch.commit().await()
+                runCatching {
+                    val parentSnap = doc.collection(parentCol).get().await()
+                    for (parentDoc in parentSnap.documents) {
+                        runCatching {
+                            val childSnap = parentDoc.reference.collection(childCol).get().await()
+                            childSnap.documents.chunked(200).forEach { chunk ->
+                                val batch = db.batch()
+                                chunk.forEach { batch.delete(it.reference) }
+                                batch.commit().await()
+                            }
+                        }
+                        runCatching { parentDoc.reference.delete().await() }
                     }
-                    parentDoc.reference.delete().await()
+                }.onFailure { err ->
+                    Log.w("GameRepository", "Nested cleanup skipped for $parentCol: ${err.message}")
                 }
             }
 
@@ -1526,11 +1541,15 @@ class GameRepository(
                 "aiCharacterMemory"
             )
             for (sub in subcollections) {
-                val snap = doc.collection(sub).get().await()
-                snap.documents.chunked(200).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { batch.delete(it.reference) }
-                    batch.commit().await()
+                runCatching {
+                    val snap = doc.collection(sub).get().await()
+                    snap.documents.chunked(200).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }.onFailure { err ->
+                    Log.w("GameRepository", "Subcollection cleanup skipped for $sub: ${err.message}")
                 }
             }
 
@@ -1617,6 +1636,8 @@ class GameRepository(
             val payload = mapOf(
                 "userId" to uid,
                 "profileId" to ProfileIsolationEngine.normalizeProfileId(post.profileId).take(64),
+                "authorHandle" to post.authorHandle.trim().removePrefix("@").take(40),
+                "authorDisplayName" to post.authorDisplayName.trim().take(60),
                 "mediaType" to normalizedMediaType,
                 "mediaKey" to post.mediaKey.take(300).ifBlank { MediaLibraryCatalog.DEFAULT_PRESET_KEY },
                 "mediaKeys" to post.mediaKeys.take(10),
@@ -1635,6 +1656,7 @@ class GameRepository(
                 "hashtags" to post.hashtags.take(15),
                 "location" to post.location.take(80),
                 "taggedUsers" to post.taggedUsers.take(10),
+                "collaboratorProfileId" to post.collaboratorProfileId.take(64),
                 "collaboratorHandle" to post.collaboratorHandle.take(40),
                 "collaboratorDisplayName" to post.collaboratorDisplayName.take(60),
                 "collaboratorAvatarHex" to post.collaboratorAvatarHex.take(16),
@@ -1740,6 +1762,10 @@ class GameRepository(
                 "promotedProfileId" to story.promotedProfileId.take(64),
                 "promotedProfileHandle" to story.promotedProfileHandle.take(40),
                 "promotedProfileDisplayName" to story.promotedProfileDisplayName.take(60),
+                "collaboratorProfileId" to story.collaboratorProfileId.take(64),
+                "collaboratorHandle" to story.collaboratorHandle.take(40),
+                "collaboratorDisplayName" to story.collaboratorDisplayName.take(60),
+                "collaboratorStatus" to story.collaboratorStatus.take(16).ifBlank { "NONE" },
                 "mentions" to story.mentions.take(10),
                 "location" to story.location.take(80),
                 "pollQuestion" to story.pollQuestion.take(140),

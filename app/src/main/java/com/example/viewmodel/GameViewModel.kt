@@ -85,6 +85,8 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,6 +108,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "GameViewModel"
 private const val STOP_TIMEOUT_MS = 5_000L
@@ -238,19 +241,25 @@ class GameViewModel(
     private val _localOnboardingOverride = MutableStateFlow<LocalOnboardingOverride?>(null)
     private val _optimisticActiveProfile = MutableStateFlow<PlayerProfile?>(null)
     private val _pendingLocalProfileSlots = MutableStateFlow<List<CreatorProfileSlot>>(emptyList())
+    private val _recentProfileSnapshots = MutableStateFlow<Map<String, CreatorProfileSlot>>(emptyMap())
+    private val _optimisticPostCollabStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _optimisticStoryCollabStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _localPromoProExpiry = MutableStateFlow<Long?>(null)
     private val _initError = MutableStateFlow<String?>(null)
     private val initialDisplayName = defaultDisplayName
     private val initialUsername = defaultUsername
     private var initialOfflineSyncDone = false
     private var isWorldSyncInFlight = false
-    @Volatile private var isProfileSwitchInFlight = false
+    private var switchProfileJob: Job? = null
+    private val switchGeneration = AtomicLong(0L)
 
     val profileState: StateFlow<UiState<PlayerProfile>> = combine(
         repository.observeProfile(currentUserId),
         _initError,
         _localOnboardingOverride,
-        _optimisticActiveProfile
-    ) { profile, initErr, onboardingOverride, optimisticProfile ->
+        _optimisticActiveProfile,
+        _localPromoProExpiry
+    ) { profile, initErr, onboardingOverride, optimisticProfile, localPromoExpiry ->
         val resolvedBase = when {
             optimisticProfile != null && profile != null &&
                 ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId) !=
@@ -260,8 +269,19 @@ class GameViewModel(
         }
         when {
             resolvedBase != null -> {
-                val merged = if (onboardingOverride != null && (onboardingOverride.completed || !resolvedBase.onboardingCompleted)) {
+                val withPromo = if (localPromoExpiry != null) {
                     resolvedBase.copy(
+                        isPremium = true,
+                        subscriptionTier = "PRO",
+                        premiumSubscriptionStatus = "ACTIVE",
+                        premiumSource = "REDEEM_CODE",
+                        premiumExpiresAtEpochMs = localPromoExpiry
+                    )
+                } else {
+                    resolvedBase
+                }
+                val merged = if (onboardingOverride != null && (onboardingOverride.completed || !withPromo.onboardingCompleted)) {
+                    withPromo.copy(
                         onboardingCompleted = resolvedBase.onboardingCompleted || onboardingOverride.completed,
                         onboardingStep = maxOf(resolvedBase.onboardingStep, onboardingOverride.step),
                         displayName = onboardingOverride.displayName ?: resolvedBase.displayName,
@@ -276,7 +296,7 @@ class GameViewModel(
                         contentPreferences = onboardingOverride.contentPreferences ?: resolvedBase.contentPreferences
                     )
                 } else {
-                    resolvedBase
+                    withPromo
                 }
                 UiState.Success(merged)
             }
@@ -321,20 +341,96 @@ class GameViewModel(
         }
     }
 
+    private val rawAllPosts: StateFlow<List<CreatorPost>> = repository.observePosts(currentUserId)
+        .catch { error -> handleStreamError("posts", error) { emit(emptyList()) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val posts: StateFlow<List<CreatorPost>> = combine(
-        repository.observePosts(currentUserId)
-            .catch { error -> handleStreamError("posts", error) { emit(emptyList()) } },
-        activeProfileIdFlow
-    ) { list, activePid ->
-        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+        rawAllPosts,
+        activeProfileIdFlow,
+        profileState,
+        _optimisticPostCollabStatus
+    ) { list, activePid, pState, collabOverrides ->
+        val activeUsername = (pState as? UiState.Success)?.data?.username.orEmpty().trim().removePrefix("@")
+        list.map { post ->
+            val overrideStatus = collabOverrides[post.id]
+            if (overrideStatus != null) post.copy(collaboratorStatus = overrideStatus) else post
+        }.filter { post ->
+            ProfileIsolationEngine.belongsToActiveProfile(post.profileId, activePid) ||
+                (post.collaboratorStatus.equals("ACCEPTED", ignoreCase = true) && (
+                    (post.collaboratorProfileId.isNotBlank() &&
+                        ProfileIsolationEngine.normalizeProfileId(post.collaboratorProfileId) == activePid) ||
+                        (activeUsername.isNotBlank() &&
+                            post.collaboratorHandle.equals(activeUsername, ignoreCase = true))
+                    ))
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val pendingIncomingCollabs: StateFlow<List<CreatorPost>> = combine(
+        rawAllPosts,
+        activeProfileIdFlow,
+        profileState,
+        _optimisticPostCollabStatus
+    ) { list, activePid, pState, collabOverrides ->
+        val activeUsername = (pState as? UiState.Success)?.data?.username.orEmpty().trim().removePrefix("@")
+        list.map { post ->
+            val overrideStatus = collabOverrides[post.id]
+            if (overrideStatus != null) post.copy(collaboratorStatus = overrideStatus) else post
+        }.filter { post ->
+            post.collaboratorStatus.equals("PENDING", ignoreCase = true) &&
+                !ProfileIsolationEngine.belongsToActiveProfile(post.profileId, activePid) && (
+                (post.collaboratorProfileId.isNotBlank() &&
+                    ProfileIsolationEngine.normalizeProfileId(post.collaboratorProfileId) == activePid) ||
+                    (activeUsername.isNotBlank() &&
+                        post.collaboratorHandle.equals(activeUsername, ignoreCase = true))
+                )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val rawAllStories: StateFlow<List<CreatorStory>> = repository.observeStories(currentUserId)
+        .catch { error -> handleStreamError("stories", error) { emit(emptyList()) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val stories: StateFlow<List<CreatorStory>> = combine(
-        repository.observeStories(currentUserId)
-            .catch { error -> handleStreamError("stories", error) { emit(emptyList()) } },
-        activeProfileIdFlow
-    ) { list, activePid ->
-        list.filter { ProfileIsolationEngine.belongsToActiveProfile(it.profileId, activePid) }
+        rawAllStories,
+        activeProfileIdFlow,
+        profileState,
+        _optimisticStoryCollabStatus
+    ) { list, activePid, pState, collabOverrides ->
+        val activeUsername = (pState as? UiState.Success)?.data?.username.orEmpty().trim().removePrefix("@")
+        list.map { story ->
+            val overrideStatus = collabOverrides[story.id]
+            if (overrideStatus != null) story.copy(collaboratorStatus = overrideStatus) else story
+        }.filter { story ->
+            ProfileIsolationEngine.belongsToActiveProfile(story.profileId, activePid) ||
+                (story.collaboratorStatus.equals("ACCEPTED", ignoreCase = true) && (
+                    (story.collaboratorProfileId.isNotBlank() &&
+                        ProfileIsolationEngine.normalizeProfileId(story.collaboratorProfileId) == activePid) ||
+                        (activeUsername.isNotBlank() &&
+                            story.collaboratorHandle.equals(activeUsername, ignoreCase = true))
+                    ))
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val pendingIncomingStoryCollabs: StateFlow<List<CreatorStory>> = combine(
+        rawAllStories,
+        activeProfileIdFlow,
+        profileState,
+        _optimisticStoryCollabStatus
+    ) { list, activePid, pState, collabOverrides ->
+        val activeUsername = (pState as? UiState.Success)?.data?.username.orEmpty().trim().removePrefix("@")
+        list.map { story ->
+            val overrideStatus = collabOverrides[story.id]
+            if (overrideStatus != null) story.copy(collaboratorStatus = overrideStatus) else story
+        }.filter { story ->
+            story.collaboratorStatus.equals("PENDING", ignoreCase = true) &&
+                !ProfileIsolationEngine.belongsToActiveProfile(story.profileId, activePid) && (
+                (story.collaboratorProfileId.isNotBlank() &&
+                    ProfileIsolationEngine.normalizeProfileId(story.collaboratorProfileId) == activePid) ||
+                    (activeUsername.isNotBlank() &&
+                        story.collaboratorHandle.equals(activeUsername, ignoreCase = true))
+                )
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val followers: StateFlow<List<SimulatedFollower>> = combine(
@@ -1080,22 +1176,43 @@ class GameViewModel(
                     it.id == sponsoredDealId && it.status == "ACTIVE"
                 }
 
-                // Validate paid collaborator invitation rules (Pro/Max only; allow user's own sibling profiles, block arbitrary unowned celebrities)
-                val cleanCollabHandle = collaboratorHandle.trim().removePrefix("@").take(40)
+                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
+                // Resolve Collaborator via Sibling Profile / Collab ID (FG-XXXXXX) / non-celebrity @handle
+                val cleanCollabQuery = collaboratorHandle.trim().removePrefix("@").take(40)
                 val cleanCollabName = collaboratorDisplayName.trim().take(60)
-                val isOwnSiblingCollab = creatorProfiles.value.any {
-                    it.id != ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId) &&
-                        it.username.equals(cleanCollabHandle, ignoreCase = true)
+                val matchedSibling = CollaboratorAccessEngine.resolveSiblingTarget(
+                    queryOrCollabId = cleanCollabQuery,
+                    activeProfileId = activePid,
+                    ownedSlots = creatorProfiles.value
+                )
+                val matchedPublicCollab = if (matchedSibling == null && cleanCollabQuery.isNotBlank()) {
+                    publicProfiles.value.firstOrNull { rec ->
+                        rec.username.equals(cleanCollabQuery, ignoreCase = true) ||
+                            CollaboratorAccessEngine.collabIdFor(rec.profileId).equals(cleanCollabQuery, ignoreCase = true)
+                    }
+                } else {
+                    null
                 }
-                val collabAllowed = cleanCollabHandle.isNotBlank() &&
-                    CollaboratorAccessEngine.canInviteCollaborators(profile) &&
-                    (isOwnSiblingCollab || !DemoCommunityAccounts.isBlockedCelebrityIdentity(cleanCollabHandle, cleanCollabName))
-                if (cleanCollabHandle.isNotBlank() && !CollaboratorAccessEngine.canInviteCollaborators(profile)) {
-                    _snackbarEvents.tryEmit("Collaborator invites require Pro or Max. Published without collaborator.")
+                val resolvedCollabProfileId = matchedSibling?.id
+                    ?: matchedPublicCollab?.takeIf { it.ownerUserId == currentUserId }?.profileId.orEmpty()
+                val resolvedCollabHandle = matchedSibling?.username
+                    ?: matchedPublicCollab?.username
+                    ?: cleanCollabQuery
+                val resolvedCollabName = matchedSibling?.displayName
+                    ?: matchedPublicCollab?.displayName
+                    ?: cleanCollabName.ifBlank { resolvedCollabHandle }
+                val collabAllowed = cleanCollabQuery.isNotBlank() &&
+                    CollaboratorAccessEngine.canInviteCollabTarget(
+                        inviterProfile = profile,
+                        targetHandleOrId = resolvedCollabHandle,
+                        targetDisplayName = resolvedCollabName,
+                        ownedSlots = creatorProfiles.value
+                    )
+                if (cleanCollabQuery.isNotBlank() && !collabAllowed) {
+                    _snackbarEvents.tryEmit("You can't collaborate directly with @$cleanCollabQuery. Use your other profile or a creator's Collab ID.")
                 }
 
                 // Validate cross-profile promotion target (only another owned profile slot under the same account)
-                val activePid = ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
                 val validPromotedSlot = promotedProfileId.trim().takeIf { it.isNotBlank() }?.let { pid ->
                     creatorProfiles.value.firstOrNull { it.id == pid && it.id != activePid }
                 }
@@ -1112,6 +1229,8 @@ class GameViewModel(
                 val newPost = CreatorPost(
                     userId = currentUserId,
                     profileId = activePid,
+                    authorHandle = profile.username.trim().removePrefix("@"),
+                    authorDisplayName = profile.displayName.trim(),
                     mediaType = validMedia.normalizedMediaType,
                     mediaKey = validMedia.primaryMediaKey,
                     mediaKeys = validMedia.mediaKeys,
@@ -1145,8 +1264,9 @@ class GameViewModel(
                         }
                         .distinct()
                         .take(10),
-                    collaboratorHandle = if (collabAllowed) cleanCollabHandle else "",
-                    collaboratorDisplayName = if (collabAllowed) cleanCollabName.ifBlank { cleanCollabHandle } else "",
+                    collaboratorProfileId = if (collabAllowed) resolvedCollabProfileId else "",
+                    collaboratorHandle = if (collabAllowed) resolvedCollabHandle else "",
+                    collaboratorDisplayName = if (collabAllowed) resolvedCollabName else "",
                     collaboratorAvatarHex = if (collabAllowed) collaboratorAvatarHex.ifBlank { "#DF2C83" } else "",
                     collaboratorStatus = if (collabAllowed) "PENDING" else "NONE",
                     audioTrack = audioTrack.trim().take(100),
@@ -1193,12 +1313,25 @@ class GameViewModel(
                 }
 
                 if (collabAllowed) {
+                    if (resolvedCollabProfileId.isNotBlank()) {
+                        // Notify the target sibling profile directly so they can accept or decline
+                        emitInAppAndPersistNotification(
+                            type = "COLLAB",
+                            title = "Collab Request",
+                            actorHandle = profile.username,
+                            message = "@${profile.username} invited you to co-author a ${if (isReel) "Reel" else "Post"}. Accept or decline in Notifications.",
+                            relatedPostId = postId,
+                            relatedProfileId = resolvedCollabProfileId,
+                            deepLinkDestination = "notifications"
+                        )
+                    }
                     emitInAppAndPersistNotification(
                         type = "COLLAB",
                         title = "Collaborator Invite Sent",
-                        actorHandle = cleanCollabHandle,
-                        message = "Invited @$cleanCollabHandle to co-author this post. It will display as @${profile.username} × @$cleanCollabHandle once accepted.",
+                        actorHandle = resolvedCollabHandle,
+                        message = "Invited @$resolvedCollabHandle to co-author this ${if (isReel) "Reel" else "post"}. It will appear as @${profile.username} × @$resolvedCollabHandle once accepted.",
                         relatedPostId = postId,
+                        relatedProfileId = activePid,
                         deepLinkDestination = "feed"
                     )
                 }
@@ -1443,9 +1576,18 @@ class GameViewModel(
 
     fun respondToPostCollaboration(postId: String, accept: Boolean) {
         val profile = currentProfile() ?: return
-        val post = posts.value.firstOrNull { it.id == postId } ?: return
-        if (post.collaboratorHandle.isBlank()) return
+        val post = rawAllPosts.value.firstOrNull { it.id == postId }
+            ?: posts.value.firstOrNull { it.id == postId }
+            ?: return
+        if (post.collaboratorHandle.isBlank() && post.collaboratorProfileId.isBlank()) return
         val nextStatus = if (accept) "ACCEPTED" else "REJECTED"
+        val ownerProfileId = ProfileIsolationEngine.normalizeProfileId(post.profileId)
+        val ownerHandle = post.authorHandle.ifBlank {
+            creatorProfiles.value.firstOrNull { it.id == ownerProfileId }?.username ?: profile.username
+        }
+        val collabHandle = post.collaboratorHandle.ifBlank { profile.username }
+        // Apply instant 0ms optimistic status so feed & notifications update immediately
+        _optimisticPostCollabStatus.update { it + (postId to nextStatus) }
         viewModelScope.launch {
             val res = repository.updatePostInteraction(
                 userId = currentUserId,
@@ -1455,21 +1597,71 @@ class GameViewModel(
             if (res.isSuccess) {
                 if (accept) {
                     val dualLabel = CollaboratorAccessEngine.formatCollaborativeHandles(
-                        profile.username,
-                        post.collaboratorHandle
+                        ownerHandle,
+                        collabHandle
                     )
                     emitInAppAndPersistNotification(
                         type = "COLLAB",
                         title = "Collaboration Active",
-                        actorHandle = post.collaboratorHandle,
-                        message = "@${post.collaboratorHandle} accepted your invite! Post now displays as $dualLabel.",
+                        actorHandle = collabHandle,
+                        message = "@$collabHandle accepted your invite! Post now displays as $dualLabel.",
                         relatedPostId = postId,
+                        relatedProfileId = ownerProfileId,
                         deepLinkDestination = "feed"
                     )
                     _snackbarEvents.tryEmit("Collaboration accepted • Now live as $dualLabel")
                 } else {
-                    _snackbarEvents.tryEmit("Collaboration invite with @${post.collaboratorHandle} declined.")
+                    emitInAppAndPersistNotification(
+                        type = "COLLAB",
+                        title = "Collaboration Declined",
+                        actorHandle = collabHandle,
+                        message = "@$collabHandle declined the collab request.",
+                        relatedPostId = postId,
+                        relatedProfileId = ownerProfileId,
+                        deepLinkDestination = "notifications"
+                    )
+                    _snackbarEvents.tryEmit("Collaboration invite declined.")
                 }
+            } else {
+                // Roll back optimistic status on failure
+                _optimisticPostCollabStatus.update { it - postId }
+                _snackbarEvents.tryEmit("Could not update collaboration request. Please try again.")
+            }
+        }
+    }
+
+    fun respondToStoryCollaboration(storyId: String, accept: Boolean) {
+        val profile = currentProfile() ?: return
+        val story = rawAllStories.value.firstOrNull { it.id == storyId }
+            ?: stories.value.firstOrNull { it.id == storyId }
+            ?: return
+        if (story.collaboratorHandle.isBlank() && story.collaboratorProfileId.isBlank()) return
+        val nextStatus = if (accept) "ACCEPTED" else "REJECTED"
+        val ownerProfileId = ProfileIsolationEngine.normalizeProfileId(story.profileId)
+        val collabHandle = story.collaboratorHandle.ifBlank { profile.username }
+        _optimisticStoryCollabStatus.update { it + (storyId to nextStatus) }
+        viewModelScope.launch {
+            val res = repository.updateStoryEngagement(
+                userId = currentUserId,
+                storyId = storyId,
+                updates = mapOf("collaboratorStatus" to nextStatus)
+            )
+            if (res.isSuccess) {
+                emitInAppAndPersistNotification(
+                    type = "COLLAB",
+                    title = if (accept) "Story Collab Active" else "Story Collab Declined",
+                    actorHandle = collabHandle,
+                    message = if (accept) "@$collabHandle accepted your story collab! Now live on both stories." else "@$collabHandle declined your story collab request.",
+                    relatedPostId = storyId,
+                    relatedProfileId = ownerProfileId,
+                    deepLinkDestination = "feed"
+                )
+                _snackbarEvents.tryEmit(
+                    if (accept) "Story collaboration accepted!" else "Story collaboration declined."
+                )
+            } else {
+                _optimisticStoryCollabStatus.update { it - storyId }
+                _snackbarEvents.tryEmit("Could not update story collaboration. Please try again.")
             }
         }
     }
@@ -1517,7 +1709,9 @@ class GameViewModel(
         canvasElementsJson: String = "",
         promotedProfileId: String = "",
         promotedProfileHandle: String = "",
-        promotedProfileDisplayName: String = ""
+        promotedProfileDisplayName: String = "",
+        collaboratorHandle: String = "",
+        collaboratorDisplayName: String = ""
     ) {
         val profile = currentProfile() ?: return
         if (_isPublishing.value) return
@@ -1575,6 +1769,24 @@ class GameViewModel(
                 val resolvedPromoProfileName = validPromotedSlot?.displayName
                     ?: promotedProfileDisplayName.trim().takeIf { resolvedPromoProfileId.isNotBlank() }.orEmpty()
 
+                val cleanCollabQuery = collaboratorHandle.trim().removePrefix("@").take(40)
+                val cleanCollabName = collaboratorDisplayName.trim().take(60)
+                val matchedSibling = CollaboratorAccessEngine.resolveSiblingTarget(
+                    queryOrCollabId = cleanCollabQuery,
+                    activeProfileId = activePid,
+                    ownedSlots = creatorProfiles.value
+                )
+                val resolvedCollabPid = matchedSibling?.id.orEmpty()
+                val resolvedCollabHandle = matchedSibling?.username ?: cleanCollabQuery
+                val resolvedCollabName = matchedSibling?.displayName ?: cleanCollabName.ifBlank { resolvedCollabHandle }
+                val storyCollabAllowed = cleanCollabQuery.isNotBlank() &&
+                    CollaboratorAccessEngine.canInviteCollabTarget(
+                        inviterProfile = profile,
+                        targetHandleOrId = resolvedCollabHandle,
+                        targetDisplayName = resolvedCollabName,
+                        ownedSlots = creatorProfiles.value
+                    )
+
                 val story = CreatorStory(
                     userId = currentUserId,
                     profileId = activePid,
@@ -1588,6 +1800,10 @@ class GameViewModel(
                     promotedProfileId = resolvedPromoProfileId,
                     promotedProfileHandle = resolvedPromoProfileHandle,
                     promotedProfileDisplayName = resolvedPromoProfileName,
+                    collaboratorProfileId = if (storyCollabAllowed) resolvedCollabPid else "",
+                    collaboratorHandle = if (storyCollabAllowed) resolvedCollabHandle else "",
+                    collaboratorDisplayName = if (storyCollabAllowed) resolvedCollabName else "",
+                    collaboratorStatus = if (storyCollabAllowed) "PENDING" else "NONE",
                     mentions = mentions
                         .map { it.trim().removePrefix("@") }
                         .filter { it.isNotBlank() && !DemoCommunityAccounts.isBlockedCelebrityIdentity(it) }
@@ -1622,6 +1838,18 @@ class GameViewModel(
                 if (res.isFailure || storyId.isNullOrBlank()) {
                     _snackbarEvents.tryEmit("Failed to publish story.")
                     return@launch
+                }
+
+                if (storyCollabAllowed && resolvedCollabPid.isNotBlank()) {
+                    emitInAppAndPersistNotification(
+                        type = "COLLAB",
+                        title = "Story Collab Request",
+                        actorHandle = profile.username,
+                        message = "@${profile.username} invited you to co-share a 24h Story. Accept or decline in Notifications.",
+                        relatedPostId = storyId,
+                        relatedProfileId = resolvedCollabPid,
+                        deepLinkDestination = "notifications"
+                    )
                 }
 
                 val newCoins = (profile.coins + sim.coinReward).coerceIn(0L, 2_000_000_000L)
@@ -1807,7 +2035,8 @@ class GameViewModel(
         profile: PlayerProfile,
         forcedSimulatedAdvanceMs: Long
     ) {
-        if (isWorldSyncInFlight || isProfileSwitchInFlight) return
+        val startSwitchGen = switchGeneration.get()
+        if (isWorldSyncInFlight || switchProfileJob?.isActive == true) return
         isWorldSyncInFlight = true
         try {
             val realNowMs = System.currentTimeMillis()
@@ -1960,7 +2189,7 @@ class GameViewModel(
                 }
             }
 
-            if (isProfileSwitchInFlight) return
+            if (switchGeneration.get() != startSwitchGen || switchProfileJob?.isActive == true) return
             repository.updateGameplayStats(currentUserId, profileUpdates)
 
             // Advance active Promotion Campaigns organically (passing freshly applied views for immediate community joins)
@@ -3237,6 +3466,12 @@ class GameViewModel(
         redeemAccessCode(code, onError)
     }
 
+    fun applyLocalPromoProUnlock(expiresAtEpochMs: Long, message: String) {
+        _localPromoProExpiry.value = expiresAtEpochMs
+        _premiumUnlockedEvent.value = true
+        _snackbarEvents.tryEmit(message)
+    }
+
     fun applyGuestMigrationFields(fields: Map<String, Any>) {
         if (fields.isEmpty()) return
         viewModelScope.launch {
@@ -3395,37 +3630,49 @@ class GameViewModel(
     }
 
     fun switchCreatorProfile(targetProfileId: String) {
-        val current = currentProfile() ?: return
+        val current = _optimisticActiveProfile.value ?: currentProfile() ?: return
         val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
         val cleanTargetId = ProfileIsolationEngine.normalizeProfileId(targetProfileId)
         if (cleanTargetId == currentSlotId) return
+
+        val immediateTarget = _recentProfileSnapshots.value[cleanTargetId]
+            ?: creatorProfiles.value.firstOrNull { it.id == cleanTargetId }
+            ?: _pendingLocalProfileSlots.value.firstOrNull { it.id == cleanTargetId }
+
+        if (immediateTarget != null) {
+            performProfileSwitch(current = current, target = immediateTarget)
+            return
+        }
+
         viewModelScope.launch {
-            val target = creatorProfiles.value.firstOrNull { it.id == cleanTargetId }
-                ?: _pendingLocalProfileSlots.value.firstOrNull { it.id == cleanTargetId }
-                ?: repository.getCreatorProfileSlot(currentUserId, cleanTargetId)
-            if (target == null) {
+            val fetchedTarget = repository.getCreatorProfileSlot(currentUserId, cleanTargetId)
+            if (fetchedTarget == null) {
                 _snackbarEvents.tryEmit("Profile slot is still syncing—please tap Switch again.")
                 return@launch
             }
-            if (!CelebrityStarModeEngine.isCelebritySlotUsable(current, target)) {
-                _snackbarEvents.tryEmit("Your ${target.displayName} Celebrity Star access expired or requires Pro/Max. Upgrade to re-enter this Star profile.")
+            val latestCurrent = _optimisticActiveProfile.value ?: currentProfile() ?: current
+            if (ProfileIsolationEngine.normalizeProfileId(latestCurrent.activeProfileId) == cleanTargetId) {
                 return@launch
             }
-            performProfileSwitch(current = current, target = target)
+            performProfileSwitch(current = latestCurrent, target = fetchedTarget)
         }
     }
 
-    private suspend fun performProfileSwitch(
+    private fun performProfileSwitch(
         current: PlayerProfile,
-        target: CreatorProfileSlot
+        target: CreatorProfileSlot,
+        skipSaveOutgoing: Boolean = false
     ) {
-        if (isProfileSwitchInFlight) {
-            _snackbarEvents.tryEmit("Profile switch already in progress...")
-            return
-        }
-        isProfileSwitchInFlight = true
+        val gen = switchGeneration.incrementAndGet()
+        switchProfileJob?.cancel()
+
         val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
         val safeTargetId = ProfileIsolationEngine.normalizeProfileId(target.id)
+        val outgoingSlot = current.toProfileSlot(
+            currentSlotId,
+            isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID
+        )
+
         val safeTargetUsername = target.username.trim().lowercase()
             .replace(Regex("[^a-z0-9._]"), "")
             .take(30)
@@ -3464,7 +3711,20 @@ class GameViewModel(
             growthHistory = safeGrowthHistory
         )
 
-        // Apply instant optimistic profile switch so UI feels immediate (zero lag)
+        // Snapshot target (and outgoing unless deleting it) so rapid round-trips never lose state
+        _recentProfileSnapshots.update { map ->
+            if (skipSaveOutgoing) {
+                (map - currentSlotId) + (safeTargetId to sanitizedTarget)
+            } else {
+                map + (currentSlotId to outgoingSlot) + (safeTargetId to sanitizedTarget)
+            }
+        }
+        _pendingLocalProfileSlots.update { list ->
+            val base = list.filterNot { it.id == outgoingSlot.id || it.id == sanitizedTarget.id }
+            if (skipSaveOutgoing) base + sanitizedTarget else base + outgoingSlot + sanitizedTarget
+        }
+
+        // Apply instant optimistic profile switch synchronously (0ms UI latency)
         repository.activeProfileIdHint = safeTargetId
         _optimisticActiveProfile.value = current.copy(
             activeProfileId = safeTargetId,
@@ -3523,110 +3783,126 @@ class GameViewModel(
             bioCommunityName = sanitizedTarget.bioCommunityName
         )
 
-        try {
-            // 1. Persist outgoing profile's isolated state & ensure target slot exists in Firestore (required by security rules)
-            val saveOutgoing = repository.upsertCreatorProfileSlot(
-                currentUserId,
-                current.toProfileSlot(currentSlotId, isPrimary = currentSlotId == ProfileIsolationEngine.PRIMARY_PROFILE_ID)
-            )
-            if (saveOutgoing.isFailure) {
-                Log.w(TAG, "Outgoing slot save warning during switch", saveOutgoing.exceptionOrNull())
-            }
-            if (repository.getCreatorProfileSlot(currentUserId, safeTargetId) == null) {
-                val ensureTargetRes = repository.upsertCreatorProfileSlot(currentUserId, sanitizedTarget)
-                if (ensureTargetRes.isFailure) {
-                    _optimisticActiveProfile.value = null
-                    repository.activeProfileIdHint = currentSlotId
-                    _snackbarEvents.tryEmit(
-                        ensureTargetRes.exceptionOrNull()?.localizedMessage?.take(120)
-                            ?: "Could not prepare target profile slot."
-                    )
-                    return
-                }
-            }
+        activeAiJobs.values.forEach { it.cancel() }
+        activeAiJobs.clear()
+        _activeContactId.value = null
+        _activeCommunityId.value = null
+        _searchProfileResults.value = emptyList()
+        _aiChatStatesByContact.value = emptyMap()
+        _likedDirectoryPosts.value = emptySet()
+        _savedDirectoryPosts.value = sanitizedTarget.savedDirectoryPostIds.toSet()
+        _snackbarEvents.tryEmit("Switched to @$safeTargetUsername")
 
-            // 2. Atomic update of active identity + isolated stats + frames + Celebrity metadata
-            val atomicFields = mapOf<String, Any>(
-                "activeProfileId" to safeTargetId,
-                "username" to safeTargetUsername,
-                "displayName" to safeTargetDisplayName,
-                "bio" to safeTargetBio,
-                "website" to safeTargetWebsite,
-                "category" to safeTargetCategory,
-                "avatarPreset" to sanitizedTarget.avatarPreset.ifBlank { "preset_studio" }.take(300),
-                "coverBannerPreset" to sanitizedTarget.coverBannerPreset.ifBlank { "preset_travel" }.take(300),
-                "profileTheme" to sanitizedTarget.profileTheme.ifBlank { "SUNSET" },
-                "profileLayout" to sanitizedTarget.profileLayout.ifBlank { "GRID" },
-                "privateAccount" to sanitizedTarget.privateAccount,
-                "interests" to sanitizedTarget.interests.take(15),
-                "contentPreferences" to sanitizedTarget.contentPreferences.take(10),
-                "verifiedBadge" to sanitizedTarget.verifiedBadge,
-                "creatorBadgeTier" to sanitizedTarget.creatorBadgeTier.ifBlank { "NONE" },
-                "isCelebrityProfile" to sanitizedTarget.isCelebrityProfile,
-                "celebrityPersonaId" to sanitizedTarget.celebrityPersonaId.take(80),
-                "celebrityTrialStartedAtEpochMs" to preservedTrialStart,
-                "equippedProfileFrameId" to resolvedEquippedFrame,
-                "preferredProfileFrameId" to sanitizedTarget.preferredProfileFrameId.take(40),
-                "profileFrameColor" to safeFrameColor,
-                "profileFrameAnimationSpeed" to safeFrameSpeed,
-                "profileFrameAnimationIntensity" to safeFrameIntensity,
-                "profileFrameUpdatedAt" to sanitizedTarget.profileFrameUpdatedAt.coerceAtLeast(0L),
-                "followerCount" to sanitizedTarget.followerCount.coerceAtLeast(0L),
-                "purchasedFollowers" to sanitizedTarget.purchasedFollowers.coerceAtLeast(0L),
-                "followingCount" to safeFollowingCount,
-                "coins" to sanitizedTarget.coins.coerceAtLeast(0L),
-                "reputation" to safeReputation,
-                "totalLikes" to sanitizedTarget.totalLikes.coerceAtLeast(0L),
-                "totalComments" to sanitizedTarget.totalComments.coerceAtLeast(0L),
-                "totalShares" to sanitizedTarget.totalShares.coerceAtLeast(0L),
-                "totalReach" to sanitizedTarget.totalReach.coerceAtLeast(0L),
-                "totalReelViews" to sanitizedTarget.totalReelViews.coerceAtLeast(0L),
-                "totalStoryViews" to sanitizedTarget.totalStoryViews.coerceAtLeast(0L),
-                "totalCoinsEarned" to sanitizedTarget.totalCoinsEarned.coerceAtLeast(0L),
-                "totalCoinsSpent" to sanitizedTarget.totalCoinsSpent.coerceAtLeast(0L),
-                "dailyLoginStreak" to sanitizedTarget.dailyLoginStreak.coerceAtLeast(0L),
-                "lastLoginDayKey" to sanitizedTarget.lastLoginDayKey.take(32),
-                "followingIds" to sanitizedTarget.followingIds.take(200),
-                "closeFriendsIds" to sanitizedTarget.closeFriendsIds.take(100),
-                "savedDirectoryPostIds" to sanitizedTarget.savedDirectoryPostIds.take(200),
-                "blockedAccountIds" to sanitizedTarget.blockedAccountIds.take(200),
-                "restrictedAccountIds" to sanitizedTarget.restrictedAccountIds.take(200),
-                "reportedContentIds" to sanitizedTarget.reportedContentIds.take(200),
-                "notInterestedIds" to sanitizedTarget.notInterestedIds.take(200),
-                "completedTaskIds" to sanitizedTarget.completedTaskIds.take(100),
-                "unlockedMilestoneIds" to sanitizedTarget.unlockedMilestoneIds.take(100),
-                "highlights" to sanitizedTarget.highlights.take(50),
-                "growthHistory" to safeGrowthHistory,
-                "joinedCommunityIds" to sanitizedTarget.joinedCommunityIds.take(100),
-                "recentSearches" to sanitizedTarget.recentSearches.take(30),
-                "bioCommunityId" to sanitizedTarget.bioCommunityId.take(120),
-                "bioCommunityName" to sanitizedTarget.bioCommunityName.take(80)
-            )
-            val switchRes = repository.updateProfileCustomization(
-                userId = currentUserId,
-                fields = atomicFields
-            )
-            if (switchRes.isSuccess) {
-                viewModelScope.launch {
-                    repository.syncPublicProfileIndex(currentUserId, sanitizedTarget)
+        switchProfileJob = viewModelScope.launch {
+            try {
+                // 1. Persist outgoing slot (unless deleting it) & ensure target slot exist in parallel without slow public index awaits
+                coroutineScope {
+                    val saveOutgoingDeferred = if (!skipSaveOutgoing) {
+                        async {
+                            repository.upsertCreatorProfileSlot(currentUserId, outgoingSlot, skipPublicIndexAwait = true)
+                        }
+                    } else {
+                        null
+                    }
+                    val ensureTargetDeferred = async {
+                        if (repository.getCreatorProfileSlot(currentUserId, safeTargetId) == null) {
+                            repository.upsertCreatorProfileSlot(currentUserId, sanitizedTarget, skipPublicIndexAwait = true)
+                        } else {
+                            Result.success(safeTargetId)
+                        }
+                    }
+                    val saveOutgoing = saveOutgoingDeferred?.await()
+                    if (saveOutgoing != null && saveOutgoing.isFailure) {
+                        Log.w(TAG, "Outgoing slot save warning during switch", saveOutgoing.exceptionOrNull())
+                    }
+                    val ensureTargetRes = ensureTargetDeferred.await()
+                    if (ensureTargetRes.isFailure) {
+                        throw ensureTargetRes.exceptionOrNull() ?: IllegalStateException("Could not prepare target profile slot.")
+                    }
                 }
-                activeAiJobs.values.forEach { it.cancel() }
-                activeAiJobs.clear()
-                _activeContactId.value = null
-                _activeCommunityId.value = null
-                _searchProfileResults.value = emptyList()
-                _aiChatStatesByContact.value = emptyMap()
-                _likedDirectoryPosts.value = emptySet()
-                _savedDirectoryPosts.value = sanitizedTarget.savedDirectoryPostIds.toSet()
-                _snackbarEvents.tryEmit("Switched to @$safeTargetUsername")
-            } else {
-                _optimisticActiveProfile.value = null
-                repository.activeProfileIdHint = currentSlotId
-                val errMsg = switchRes.exceptionOrNull()?.localizedMessage?.take(120)
-                _snackbarEvents.tryEmit(errMsg ?: "Could not switch profiles right now.")
+
+                if (switchGeneration.get() != gen) return@launch
+
+                // 2. Atomic update of active identity + isolated stats + frames
+                val atomicFields = mapOf<String, Any>(
+                    "activeProfileId" to safeTargetId,
+                    "username" to safeTargetUsername,
+                    "displayName" to safeTargetDisplayName,
+                    "bio" to safeTargetBio,
+                    "website" to safeTargetWebsite,
+                    "category" to safeTargetCategory,
+                    "avatarPreset" to sanitizedTarget.avatarPreset.ifBlank { "preset_studio" }.take(300),
+                    "coverBannerPreset" to sanitizedTarget.coverBannerPreset.ifBlank { "preset_travel" }.take(300),
+                    "profileTheme" to sanitizedTarget.profileTheme.ifBlank { "SUNSET" },
+                    "profileLayout" to sanitizedTarget.profileLayout.ifBlank { "GRID" },
+                    "privateAccount" to sanitizedTarget.privateAccount,
+                    "interests" to sanitizedTarget.interests.take(15),
+                    "contentPreferences" to sanitizedTarget.contentPreferences.take(10),
+                    "verifiedBadge" to sanitizedTarget.verifiedBadge,
+                    "creatorBadgeTier" to sanitizedTarget.creatorBadgeTier.ifBlank { "NONE" },
+                    "isCelebrityProfile" to sanitizedTarget.isCelebrityProfile,
+                    "celebrityPersonaId" to sanitizedTarget.celebrityPersonaId.take(80),
+                    "celebrityTrialStartedAtEpochMs" to preservedTrialStart,
+                    "equippedProfileFrameId" to resolvedEquippedFrame,
+                    "preferredProfileFrameId" to sanitizedTarget.preferredProfileFrameId.take(40),
+                    "profileFrameColor" to safeFrameColor,
+                    "profileFrameAnimationSpeed" to safeFrameSpeed,
+                    "profileFrameAnimationIntensity" to safeFrameIntensity,
+                    "profileFrameUpdatedAt" to sanitizedTarget.profileFrameUpdatedAt.coerceAtLeast(0L),
+                    "followerCount" to sanitizedTarget.followerCount.coerceAtLeast(0L),
+                    "purchasedFollowers" to sanitizedTarget.purchasedFollowers.coerceAtLeast(0L),
+                    "followingCount" to safeFollowingCount,
+                    "coins" to sanitizedTarget.coins.coerceAtLeast(0L),
+                    "reputation" to safeReputation,
+                    "totalLikes" to sanitizedTarget.totalLikes.coerceAtLeast(0L),
+                    "totalComments" to sanitizedTarget.totalComments.coerceAtLeast(0L),
+                    "totalShares" to sanitizedTarget.totalShares.coerceAtLeast(0L),
+                    "totalReach" to sanitizedTarget.totalReach.coerceAtLeast(0L),
+                    "totalReelViews" to sanitizedTarget.totalReelViews.coerceAtLeast(0L),
+                    "totalStoryViews" to sanitizedTarget.totalStoryViews.coerceAtLeast(0L),
+                    "totalCoinsEarned" to sanitizedTarget.totalCoinsEarned.coerceAtLeast(0L),
+                    "totalCoinsSpent" to sanitizedTarget.totalCoinsSpent.coerceAtLeast(0L),
+                    "dailyLoginStreak" to sanitizedTarget.dailyLoginStreak.coerceAtLeast(0L),
+                    "lastLoginDayKey" to sanitizedTarget.lastLoginDayKey.take(32),
+                    "followingIds" to sanitizedTarget.followingIds.take(200),
+                    "closeFriendsIds" to sanitizedTarget.closeFriendsIds.take(100),
+                    "savedDirectoryPostIds" to sanitizedTarget.savedDirectoryPostIds.take(200),
+                    "blockedAccountIds" to sanitizedTarget.blockedAccountIds.take(200),
+                    "restrictedAccountIds" to sanitizedTarget.restrictedAccountIds.take(200),
+                    "reportedContentIds" to sanitizedTarget.reportedContentIds.take(200),
+                    "notInterestedIds" to sanitizedTarget.notInterestedIds.take(200),
+                    "completedTaskIds" to sanitizedTarget.completedTaskIds.take(100),
+                    "unlockedMilestoneIds" to sanitizedTarget.unlockedMilestoneIds.take(100),
+                    "highlights" to sanitizedTarget.highlights.take(50),
+                    "growthHistory" to safeGrowthHistory,
+                    "joinedCommunityIds" to sanitizedTarget.joinedCommunityIds.take(100),
+                    "recentSearches" to sanitizedTarget.recentSearches.take(30),
+                    "bioCommunityId" to sanitizedTarget.bioCommunityId.take(120),
+                    "bioCommunityName" to sanitizedTarget.bioCommunityName.take(80)
+                )
+                val switchRes = repository.updateProfileCustomization(
+                    userId = currentUserId,
+                    fields = atomicFields
+                )
+                if (switchGeneration.get() != gen) return@launch
+                if (switchRes.isSuccess) {
+                    viewModelScope.launch {
+                        repository.syncPublicProfileIndex(currentUserId, sanitizedTarget)
+                    }
+                    // Keep _optimisticActiveProfile until the Firestore snapshot stream naturally
+                    // emits activeProfileId == safeTargetId (prevents flash-back to previous account).
+                } else {
+                    val errMsg = switchRes.exceptionOrNull()?.localizedMessage?.take(120)
+                    _snackbarEvents.tryEmit(errMsg ?: "Could not sync switched profile to cloud.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (switchGeneration.get() == gen) {
+                    Log.w(TAG, "Background profile sync failed", e)
+                    _snackbarEvents.tryEmit(e.localizedMessage?.take(120) ?: "Profile sync delayed—still active locally.")
+                }
             }
-        } finally {
-            isProfileSwitchInFlight = false
         }
     }
 
@@ -3655,25 +3931,40 @@ class GameViewModel(
             return
         }
         viewModelScope.launch {
-            val currentSlotId = current.activeProfileId.ifBlank { "primary" }
-            if (profileId == currentSlotId) {
-                val fallback = slots.firstOrNull { it.id != profileId } ?: return@launch
+            val cleanDeleteId = ProfileIsolationEngine.normalizeProfileId(profileId)
+            val currentSlotId = ProfileIsolationEngine.normalizeProfileId(current.activeProfileId)
+            // Cancel any in-flight profile switch so its outgoing-slot write cannot resurrect the deleted profile
+            switchGeneration.incrementAndGet()
+            switchProfileJob?.cancel()
+            switchProfileJob = null
+
+            // Purge deleted profile from in-memory caches immediately
+            _recentProfileSnapshots.update { it - cleanDeleteId }
+            _pendingLocalProfileSlots.update { list -> list.filterNot { it.id == cleanDeleteId } }
+
+            if (cleanDeleteId == currentSlotId) {
+                val fallback = slots.firstOrNull { ProfileIsolationEngine.normalizeProfileId(it.id) != cleanDeleteId } ?: return@launch
                 _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
                     status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.SWITCHING_BEFORE_DELETE,
                     message = "Switching active identity to @${fallback.username}..."
                 )
-                switchCreatorProfile(fallback.id)
+                performProfileSwitch(current = current, target = fallback, skipSaveOutgoing = true)
+                switchProfileJob?.join()
             }
             _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
                 status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.DELETING_CLOUD_DATA,
                 message = "Permanently deleting identity data..."
             )
-            repository.deleteCreatorProfileSlot(currentUserId, profileId).onSuccess {
-                _locallyHiddenProfileIds.value = _locallyHiddenProfileIds.value - profileId
-                _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
-                    status = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.COMPLETED,
-                    message = "Creator identity permanently deleted."
-                )
+            repository.deleteCreatorProfileSlot(currentUserId, cleanDeleteId).onSuccess {
+                _recentProfileSnapshots.update { it - cleanDeleteId }
+                _pendingLocalProfileSlots.update { list -> list.filterNot { it.id == cleanDeleteId } }
+                _locallyHiddenProfileIds.value = _locallyHiddenProfileIds.value - cleanDeleteId - profileId
+                _identityDeletionState.value = com.example.engine.IdentityDeletionCoordinator.IdentityActionStatus.COMPLETED.let { status ->
+                    com.example.engine.IdentityDeletionCoordinator.IdentityDeletionUiState(
+                        status = status,
+                        message = "Creator identity permanently deleted."
+                    )
+                }
                 _snackbarEvents.tryEmit("Profile deleted. Your FameGram account and subscription remain active.")
             }.onFailure { err ->
                 val msg = err.localizedMessage?.take(140) ?: "Could not delete profile."
@@ -3848,13 +4139,12 @@ class GameViewModel(
                     Log.w(TAG, "Auth delete requires recent login; cloud account already erased.", e)
                 }
 
-                runCatching {
-                    repository.writeAccountDeletionRequestStatus(
-                        userId = currentUserId,
-                        status = com.example.model.AccountDeletionStatus.COMPLETED,
-                        backupCreated = backupCreated
-                    )
-                }
+                // Clear in-memory caches so deleted identities never linger in UI state
+                _optimisticActiveProfile.value = null
+                _recentProfileSnapshots.value = emptyMap()
+                _pendingLocalProfileSlots.value = emptyList()
+                _optimisticPostCollabStatus.value = emptyMap()
+                _optimisticStoryCollabStatus.value = emptyMap()
 
                 _accountDeletionState.value = com.example.model.AccountDeletionUiState(
                     status = com.example.model.AccountDeletionStatus.COMPLETED,

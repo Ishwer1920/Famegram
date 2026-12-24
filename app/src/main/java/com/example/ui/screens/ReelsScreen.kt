@@ -55,6 +55,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.motion.LiveRollingNumberCounter
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,6 +123,7 @@ fun ReelsScreen(
     onReportContent: (String, String) -> Unit = { _, _ -> },
     onSwitchToFeed: () -> Unit = {},
     initialReelIndex: Int = 0,
+    initialReelId: String? = null,
     onReelIndexChanged: (Int) -> Unit = {},
     onOpenOwnProfile: () -> Unit = {},
     onPromoteOwnReel: (CreatorPost) -> Unit = {},
@@ -163,11 +166,28 @@ fun ReelsScreen(
         }
     }
 
-    val safeInitialPage = initialReelIndex.coerceIn(0, (feedEntries.size - 1).coerceAtLeast(0))
+    val matchedIdIndex = remember(initialReelId, feedEntries) {
+        val target = initialReelId?.trim().orEmpty()
+        if (target.isBlank()) -1
+        else feedEntries.indexOfFirst { entry ->
+            when (entry) {
+                is ReelEntry.OwnReel -> entry.post.id == target
+                is ReelEntry.CuratedReel -> entry.reel.id == target || entry.reel.personaId == target
+                is ReelEntry.AiReel -> entry.post.id == target || entry.post.persona.id == target
+            }
+        }
+    }
+    val safeInitialPage = (if (matchedIdIndex >= 0) matchedIdIndex else initialReelIndex)
+        .coerceIn(0, (feedEntries.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialPage,
         pageCount = { feedEntries.size.coerceAtLeast(1) }
     )
+    LaunchedEffect(initialReelId, matchedIdIndex) {
+        if (matchedIdIndex >= 0 && pagerState.currentPage != matchedIdIndex) {
+            pagerState.scrollToPage(matchedIdIndex)
+        }
+    }
     LaunchedEffect(pagerState.currentPage) {
         onReelIndexChanged(pagerState.currentPage)
     }
@@ -205,11 +225,17 @@ fun ReelsScreen(
                     is ReelEntry.OwnReel -> {
                         val reel = entry.post
                         val videoUri = reel.videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(reel.mediaKey) }
+                        val ownerHandle = reel.authorHandle.ifBlank { profile.username }
+                        val reelHandleLabel = if (com.example.engine.CollaboratorAccessEngine.shouldDisplayAsCollaborativePost(reel)) {
+                            "@${ownerHandle.removePrefix("@")} × @${reel.collaboratorHandle.removePrefix("@")}"
+                        } else {
+                            ownerHandle
+                        }
                         ReelPlayerPage(
                             videoUrl = videoUri,
                             thumbnailMediaKey = reel.mediaKey,
-                            handle = profile.username,
-                            initials = profile.displayName.take(2),
+                            handle = reelHandleLabel,
+                            initials = (reel.authorDisplayName.ifBlank { profile.displayName }).take(2),
                             avatarMediaKey = profile.avatarPreset,
                             verified = profile.verifiedBadge,
                             caption = reel.caption,
@@ -828,33 +854,35 @@ private fun ReelPlayerPage(
                     .clickable(onClick = onCreatorClick)
                     .testTag("reel_creator_avatar_$handle")
             )
-            ReelActionMetric(
-                icon = if (isLiked) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                tint = if (isLiked) BrandCoral else Color.White,
-                countText = formatCompactCount(likesCount),
-                description = "Like reel",
-                onClick = onLike
+            com.example.ui.components.SparkReaction(
+                active = isLiked,
+                count = likesCount,
+                onClick = onLike,
+                sphereSize = 42.dp,
+                verticalLayout = true,
+                testTag = "motion_spark_${handle}"
             )
-            ReelActionMetric(
-                icon = Icons.Default.ChatBubbleOutline,
-                tint = Color.White,
-                countText = formatCompactCount(commentsCount),
-                description = "Comments",
-                onClick = onOpenComments
+            com.example.ui.components.EchoReaction(
+                count = commentsCount,
+                onClick = onOpenComments,
+                sphereSize = 42.dp,
+                verticalLayout = true,
+                testTag = "motion_echo_${handle}"
             )
-            ReelActionMetric(
-                icon = Icons.AutoMirrored.Filled.Send,
-                tint = Color.White,
-                countText = formatCompactCount(sharesCount),
-                description = "Share reel",
-                onClick = onShare
+            com.example.ui.components.AmplifyReaction(
+                count = sharesCount,
+                onClick = onShare,
+                sphereSize = 42.dp,
+                verticalLayout = true,
+                testTag = "motion_amplify_${handle}"
             )
-            ReelActionMetric(
-                icon = if (isSaved) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                tint = if (isSaved) BrandGold else Color.White,
-                countText = "Save",
-                description = "Save reel",
-                onClick = onSave
+            com.example.ui.components.VaultReaction(
+                saved = isSaved,
+                onClick = onSave,
+                sphereSize = 42.dp,
+                useSphereBackdrop = true,
+                showLabel = true,
+                testTag = "motion_vault_${handle}"
             )
             // Owner-only Promote button (NEVER rendered on non-owner Reels!)
             if (isOwnReel && onPromoteClick != null) {
@@ -987,7 +1015,12 @@ private fun ReelPlayerPage(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Visibility, contentDescription = null, tint = Color(0xFFE0E0F0), modifier = Modifier.size(14.dp))
-                    Text("${formatCompactCount(viewsCount)}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE0E0F0))
+                    LiveRollingNumberCounter(
+                        value = viewsCount,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE0E0F0),
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Timer, contentDescription = null, tint = Color(0xFFE0E0F0), modifier = Modifier.size(14.dp))
@@ -1035,12 +1068,15 @@ private fun ReelActionMetric(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
     countText: String,
+    countValue: Long? = null,
     description: String,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
     ) {
         Surface(
             shape = CircleShape,
@@ -1056,11 +1092,20 @@ private fun ReelActionMetric(
             )
         }
         Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = countText,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
-            fontWeight = FontWeight.Bold
-        )
+        if (countValue != null) {
+            LiveRollingNumberCounter(
+                value = countValue,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        } else {
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }

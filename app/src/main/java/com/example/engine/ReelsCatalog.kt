@@ -212,4 +212,33 @@ object ReelsCatalog {
         "preset_lifestyle", "avatar_scene_03", "avatar_scene_04" -> DISCOVERY_REELS[3].videoUrl
         else -> DISCOVERY_REELS[0].videoUrl
     }
+
+    fun isUnreliableRemoteSampleUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.contains("gtv-videos-bucket/sample/")
+    }
+
+    fun bundledRawResFor(mediaKeyOrUrl: String): Int {
+        val raw = mediaKeyOrUrl.trim().lowercase()
+        val bucket = when {
+            raw.contains("escape") || raw.contains("travel") || raw.contains("scene_01") || raw.contains("scene_08") || raw.contains("rdj") -> 1
+            raw.contains("fun") || raw.contains("fashion") || raw.contains("meltdown") || raw.contains("avatar_w") || raw.contains("gaga") -> 2
+            raw.contains("joyride") || raw.contains("subaru") || raw.contains("bullrun") || raw.contains("lifestyle") || raw.contains("sport") || raw.contains("cristiano") || raw.contains("messi") -> 3
+            else -> kotlin.math.abs(raw.hashCode()) % 4
+        }
+        return when (bucket) {
+            1 -> com.example.R.raw.reel_sample_2
+            2 -> com.example.R.raw.reel_sample_3
+            3 -> com.example.R.raw.reel_sample_4
+            else -> com.example.R.raw.reel_sample_1
+        }
+    }
+
+    fun resolvePlayableVideoSource(videoUrl: String, thumbnailMediaKey: String): String {
+        val trimmed = videoUrl.trim()
+        if (trimmed.isBlank() || isUnreliableRemoteSampleUrl(trimmed)) {
+            return "raw://${bundledRawResFor("${thumbnailMediaKey}_$trimmed")}"
+        }
+        return trimmed
+    }
 }

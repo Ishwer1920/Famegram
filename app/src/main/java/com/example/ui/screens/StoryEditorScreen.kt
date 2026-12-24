@@ -95,6 +95,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.engine.CollaboratorAccessEngine
+import com.example.engine.DemoCommunityAccount
 import com.example.engine.MediaLibraryCatalog
 import com.example.engine.MilestoneAndTaskCatalog
 import com.example.engine.StoryCanvasCodec
@@ -104,6 +108,7 @@ import com.example.engine.StoryStickerTransform
 import com.example.engine.StoryTextOverlayItem
 import com.example.model.PlayerProfile
 import com.example.model.SimulatedFollower
+import com.example.ui.components.AccountSearchPickerSheet
 import com.example.ui.components.CloseFriendsManagerSheet
 import com.example.ui.components.CuratedMediaPickerSheet
 import com.example.ui.components.MediaArtwork
@@ -188,11 +193,29 @@ fun StoryEditorScreen(
     // Audience — Public default, Close Friends check
     var audience by remember { mutableStateOf("PUBLIC") }
     var promotedSiblingSlot by remember { mutableStateOf<com.example.model.CreatorProfileSlot?>(null) }
+    var selectedStoryCollaborator by remember { mutableStateOf<DemoCommunityAccount?>(null) }
+    var showStoryCollabPicker by remember { mutableStateOf(false) }
     val activePid = remember(profile.activeProfileId) {
         com.example.engine.ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
     }
+    val activeCollabId = remember(activePid) {
+        CollaboratorAccessEngine.collabIdFor(activePid)
+    }
     val siblingProfiles = remember(creatorProfiles, activePid) {
         creatorProfiles.filter { it.id != activePid && it.username.isNotBlank() }
+    }
+    val siblingPickerAccounts = remember(siblingProfiles) {
+        siblingProfiles.map { slot ->
+            DemoCommunityAccount(
+                id = "own_slot_${slot.id}",
+                displayName = slot.displayName.ifBlank { slot.username },
+                handle = slot.username,
+                bio = "Your Profile • ${CollaboratorAccessEngine.collabIdFor(slot.id)}",
+                avatarColorHex = "#E1306C",
+                initials = slot.displayName.ifBlank { slot.username }.take(2).uppercase(),
+                isDemoAccount = false
+            )
+        }
     }
 
     // Sheets & Modals
@@ -240,7 +263,9 @@ fun StoryEditorScreen(
             canvasElementsJson = StoryCanvasCodec.encode(canvasLayout),
             promotedProfileId = promotedSiblingSlot?.id.orEmpty(),
             promotedProfileHandle = promotedSiblingSlot?.username.orEmpty(),
-            promotedProfileDisplayName = promotedSiblingSlot?.displayName.orEmpty()
+            promotedProfileDisplayName = promotedSiblingSlot?.displayName.orEmpty(),
+            collaboratorHandle = selectedStoryCollaborator?.handle.orEmpty(),
+            collaboratorDisplayName = selectedStoryCollaborator?.displayName.orEmpty()
         )
     }
 
@@ -846,6 +871,49 @@ fun StoryEditorScreen(
                             onClick = { promotedSiblingSlot = if (chosen) null else slot },
                             label = { Text("@${slot.username}", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         )
+                    }
+                }
+            }
+        }
+
+        // Story Collaborator Invite Card (via Collab ID or Sibling Profile)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = BrandMagenta.copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, BrandMagenta.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { showStoryCollabPicker = true }
+                .testTag("story_invite_collaborator_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.GroupAdd, contentDescription = "Invite story collaborator", tint = BrandMagenta)
+                    Column {
+                        Text("Story Collaborator (Collab ID)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = selectedStoryCollaborator?.let {
+                                "Inviting @${it.handle} (shares to both stories when accepted)"
+                            } ?: "Invite by Collab ID ($activeCollabId) or one of your profiles",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (selectedStoryCollaborator != null) {
+                    IconButton(onClick = { selectedStoryCollaborator = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove story collaborator", tint = BrandCoral)
                     }
                 }
             }
@@ -1589,6 +1657,23 @@ fun StoryEditorScreen(
         )
     }
 
+    if (showStoryCollabPicker) {
+        AccountSearchPickerSheet(
+            title = "Invite Story Collaborator",
+            subtitle = "Co-share this 24h story via Collab ID or one of your profiles",
+            followers = followers,
+            selectedHandles = setOfNotNull(selectedStoryCollaborator?.handle),
+            singleSelect = true,
+            onSelectAccount = { acct -> selectedStoryCollaborator = acct },
+            onDismiss = { showStoryCollabPicker = false },
+            extraAccounts = siblingPickerAccounts,
+            allowManualCollabId = true,
+            activeCollabId = activeCollabId,
+            activeProfileId = activePid,
+            ownedProfiles = creatorProfiles
+        )
+    }
+
     // Phase 10: Full-Screen Final Story Preview before Publishing
     if (showFinalPreview) {
         val previewPayload = buildPublishPayload()
@@ -1726,7 +1811,8 @@ private fun StoryMediaActionChip(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier
-            .height(44.dp)
+            .minimumInteractiveComponentSize()
+            .height(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(tag)
@@ -1753,6 +1839,7 @@ private fun StoryToolRailButton(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(2.dp)

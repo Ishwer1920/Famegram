@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -74,7 +75,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.RawResourceDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
@@ -86,11 +91,17 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 
+@OptIn(UnstableApi::class)
 private fun resolveMediaUri(rawUrl: String): Uri {
     val trimmed = rawUrl.trim()
     return when {
+        trimmed.startsWith("raw://") -> {
+            val resId = trimmed.removePrefix("raw://").toIntOrNull()
+            if (resId != null) RawResourceDataSource.buildRawResourceUri(resId) else Uri.parse(trimmed)
+        }
         trimmed.startsWith("http://") || trimmed.startsWith("https://") ||
-            trimmed.startsWith("content://") || trimmed.startsWith("file://") -> Uri.parse(trimmed)
+            trimmed.startsWith("content://") || trimmed.startsWith("file://") ||
+            trimmed.startsWith("android.resource://") -> Uri.parse(trimmed)
         trimmed.startsWith("/") -> Uri.fromFile(File(trimmed))
         else -> Uri.parse(trimmed)
     }
@@ -128,7 +139,7 @@ fun ExoReelPlayer(
     // Phase 2 Performance Engine: NEVER allocate hardware MediaCodec/ExoPlayer instances
     // for off-screen or inactive feed/reel items. Render lightweight cached thumbnail instead.
     if (!isActive) {
-        Box(modifier = modifier.background(Color.Black)) {
+        Box(modifier = modifier.clipToBounds().background(Color.Black)) {
             MediaArtwork(
                 mediaKey = thumbnailMediaKey,
                 contentDescription = "Video thumbnail preview",
@@ -141,10 +152,20 @@ fun ExoReelPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var effectiveVideoUrl by remember(videoUrl) {
-        mutableStateOf(videoUrl.ifBlank { ReelsCatalog.defaultVideoForPreset(thumbnailMediaKey) })
+    val fallbackRawResId = remember(thumbnailMediaKey, videoUrl) {
+        ReelsCatalog.bundledRawResFor("${thumbnailMediaKey}_$videoUrl")
     }
-    var usedFallbackUrl by remember(videoUrl) { mutableStateOf(false) }
+    var effectiveVideoUrl by remember(videoUrl, thumbnailMediaKey) {
+        mutableStateOf(
+            ReelsCatalog.resolvePlayableVideoSource(
+                videoUrl = videoUrl,
+                thumbnailMediaKey = thumbnailMediaKey
+            )
+        )
+    }
+    var usedLocalFallback by remember(videoUrl, thumbnailMediaKey) {
+        mutableStateOf(effectiveVideoUrl.startsWith("raw://"))
+    }
     var isBuffering by remember(effectiveVideoUrl) { mutableStateOf(true) }
     var hasRenderedFirstFrame by remember(effectiveVideoUrl) { mutableStateOf(false) }
     var errorMessage by remember(effectiveVideoUrl) { mutableStateOf<String?>(null) }
@@ -154,11 +175,17 @@ fun ExoReelPlayer(
     val playerInitStartMs = remember(effectiveVideoUrl, retryNonce) { android.os.SystemClock.elapsedRealtime() }
 
     val exoPlayer = remember(effectiveVideoUrl, retryNonce) {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(6_000)
+            .setReadTimeoutMs(6_000)
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
         val mediaAudioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(mediaAudioAttrs, /* handleAudioFocus = */ true)
             .build()
             .apply {
@@ -201,16 +228,17 @@ fun ExoReelPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val fallbackUrl = ReelsCatalog.defaultVideoForPreset(thumbnailMediaKey)
-                if (!usedFallbackUrl && fallbackUrl.isNotBlank() && fallbackUrl != effectiveVideoUrl) {
-                    usedFallbackUrl = true
-                    effectiveVideoUrl = fallbackUrl
+                val localFallbackUrl = "raw://$fallbackRawResId"
+                if (!usedLocalFallback && effectiveVideoUrl != localFallbackUrl) {
+                    usedLocalFallback = true
+                    effectiveVideoUrl = localFallbackUrl
+                    errorMessage = null
                     isBuffering = true
                     hasRenderedFirstFrame = false
                     retryNonce++
                 } else {
                     isBuffering = false
-                    errorMessage = "Video playback unavailable. Check your connection and tap retry."
+                    errorMessage = "Tap retry to reload this clip."
                 }
             }
         }
@@ -294,13 +322,21 @@ fun ExoReelPlayer(
         }
     }
 
-    Box(modifier = modifier.background(Color.Black)) {
+    Box(modifier = modifier.clipToBounds().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
                 (LayoutInflater.from(ctx).inflate(R.layout.exo_texture_player_view, null, false) as PlayerView).apply {
                     player = exoPlayer
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    clipChildren = true
+                    clipToPadding = true
+                    clipToOutline = true
+                    findViewById<ViewGroup?>(androidx.media3.ui.R.id.exo_content_frame)?.apply {
+                        clipChildren = true
+                        clipToPadding = true
+                        clipToOutline = true
+                    }
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -308,6 +344,9 @@ fun ExoReelPlayer(
                 }
             },
             update = { playerView ->
+                playerView.clipChildren = true
+                playerView.clipToPadding = true
+                playerView.clipToOutline = true
                 if (playerView.player !== exoPlayer) {
                     playerView.player = exoPlayer
                 }
@@ -315,7 +354,9 @@ fun ExoReelPlayer(
             onRelease = { playerView ->
                 playerView.player = null
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
         )
 
         // Thumbnail cover shown smoothly until first real video frame paints
@@ -404,6 +445,10 @@ fun ExoReelPlayer(
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = {
+                            if (!usedLocalFallback) {
+                                usedLocalFallback = true
+                                effectiveVideoUrl = "raw://$fallbackRawResId"
+                            }
                             errorMessage = null
                             isBuffering = true
                             hasRenderedFirstFrame = false
@@ -580,9 +625,7 @@ fun StudioVideoPreviewPlayer(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = { isPaused = !isPaused },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("studio_video_play_pause_btn")
+                        modifier = Modifier.testTag("studio_video_play_pause_btn")
                     ) {
                         Icon(
                             imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
@@ -595,9 +638,7 @@ fun StudioVideoPreviewPlayer(
                             isPaused = false
                             replayNonce++
                         },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("studio_video_replay_btn")
+                        modifier = Modifier.testTag("studio_video_replay_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Replay,
@@ -619,9 +660,7 @@ fun StudioVideoPreviewPlayer(
                     IconButton(
                         onClick = onToggleMute,
                         enabled = hasAudioTrack != false,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("studio_video_mute_toggle_btn")
+                        modifier = Modifier.testTag("studio_video_mute_toggle_btn")
                     ) {
                         Icon(
                             imageVector = if (isMuted || hasAudioTrack == false) Icons.Default.VolumeOff else Icons.Default.VolumeUp,

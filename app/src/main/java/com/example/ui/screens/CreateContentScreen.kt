@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,17 +32,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -86,8 +91,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -186,7 +193,9 @@ data class StoryPublishPayload(
     val canvasElementsJson: String = "",
     val promotedProfileId: String = "",
     val promotedProfileHandle: String = "",
-    val promotedProfileDisplayName: String = ""
+    val promotedProfileDisplayName: String = "",
+    val collaboratorHandle: String = "",
+    val collaboratorDisplayName: String = ""
 )
 
 private val PHOTO_FILTER_PRESETS = listOf("ORIGINAL", "NOIR", "WARM", "CINEMA", "FADE")
@@ -220,6 +229,7 @@ fun CreateContentScreen(
     creatorProfiles: List<com.example.model.CreatorProfileSlot> = emptyList()
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    var composerStep by remember(selectedTab) { mutableIntStateOf(0) } // 0 = Capture & Media, 1 = Caption, Collabs & Share
     var mediaKey by remember { mutableStateOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY) }
     var mediaKeys by remember { mutableStateOf(listOf(MediaLibraryCatalog.DEFAULT_PRESET_KEY)) }
     var selectedSlideIdx by remember { mutableIntStateOf(0) }
@@ -242,7 +252,7 @@ fun CreateContentScreen(
     var previewAudioPlaying by remember { mutableStateOf(false) }
     var previewAudioMuted by remember { mutableStateOf(false) }
 
-    // Tagging, Paid Collaborators & Cross-Profile Promotion (Phase 8)
+    // Tagging, Collaborators & Cross-Profile Promotion
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedCollaborator by remember { mutableStateOf<DemoCommunityAccount?>(null) }
     var promotedSiblingSlot by remember { mutableStateOf<com.example.model.CreatorProfileSlot?>(null) }
@@ -251,16 +261,23 @@ fun CreateContentScreen(
     val activeProfileIdNormalized = remember(profile.activeProfileId) {
         com.example.engine.ProfileIsolationEngine.normalizeProfileId(profile.activeProfileId)
     }
+    val activeCollabId = remember(activeProfileIdNormalized) {
+        CollaboratorAccessEngine.collabIdFor(activeProfileIdNormalized)
+    }
+    var copiedOwnCollabId by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
     val siblingProfiles = remember(creatorProfiles, activeProfileIdNormalized) {
         creatorProfiles.filter { it.id != activeProfileIdNormalized && it.username.isNotBlank() }
     }
     val siblingPickerAccounts = remember(siblingProfiles) {
         siblingProfiles.map { slot ->
+            val slotCollabId = CollaboratorAccessEngine.collabIdFor(slot.id)
             DemoCommunityAccount(
                 id = "own_slot_${slot.id}",
                 displayName = slot.displayName.ifBlank { slot.username },
                 handle = slot.username,
-                bio = if (slot.isCelebrityProfile) "Your Celebrity Star Profile" else "Your Creator Profile",
+                bio = "Your Profile • $slotCollabId",
                 avatarColorHex = "#E1306C",
                 initials = slot.displayName.ifBlank { slot.username }.take(2).uppercase(),
                 isDemoAccount = false
@@ -291,7 +308,6 @@ fun CreateContentScreen(
     var showCloseFriendsSheet by remember { mutableStateOf(false) }
     var showTagPickerSheet by remember { mutableStateOf(false) }
     var showCollaboratorPickerSheet by remember { mutableStateOf(false) }
-    var showCollaboratorUpgradeDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -301,9 +317,7 @@ fun CreateContentScreen(
         )
     }
 
-    val canInviteCollaborator = remember(profile.isPremium, profile.subscriptionTier, profile.premiumExpiresAtEpochMs) {
-        CollaboratorAccessEngine.canInviteCollaborators(profile)
-    }
+    val canInviteCollaborator = true
     val postQuota = remember(profile.isPremium, profile.quotaPostTimestamps) {
         QuotaAndLoyaltyEngine.evaluate(QuotaAction.POST, profile.quotaPostTimestamps, profile.isPremium)
     }
@@ -468,12 +482,16 @@ fun CreateContentScreen(
     }
     val hasActiveVideo = isReelTab || currentSlide.isVideo || pickedVideoUri.isNotBlank()
 
+    BackHandler(enabled = !isStoryTab && composerStep == 1) {
+        composerStep = 0
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
     ) {
-        // Editorial Composer Header: X close + "New post" + inline active profile avatar switcher pill
+        // Editorial Composer Header: Back/Close + Title + Next (when in capture step) + Profile pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -487,18 +505,30 @@ fun CreateContentScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 IconButton(
-                    onClick = onClose,
+                    onClick = {
+                        if (!isStoryTab && composerStep == 1) {
+                            composerStep = 0
+                        } else {
+                            onClose()
+                        }
+                    },
                     modifier = Modifier.testTag("create_close_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close composer"
+                        imageVector = if (!isStoryTab && composerStep == 1) {
+                            Icons.AutoMirrored.Filled.ArrowBack
+                        } else {
+                            Icons.Default.Close
+                        },
+                        contentDescription = if (!isStoryTab && composerStep == 1) "Back to camera" else "Close composer"
                     )
                 }
                 Text(
-                    text = when (selectedTab) {
-                        1 -> "New reel"
-                        2 -> "New story"
+                    text = when {
+                        selectedTab == 1 && composerStep == 1 -> "Reel details"
+                        selectedTab == 1 -> "New reel"
+                        selectedTab == 2 -> "New story"
+                        composerStep == 1 -> "Post details"
                         else -> "New post"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -533,20 +563,33 @@ fun CreateContentScreen(
                     }
                 }
             }
-            val activeQuota = if (isStoryTab) storyQuota else postQuota
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (activeQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.clickable(onClick = onOpenPremium)
-            ) {
-                Text(
-                    text = if (activeQuota.isUnlimited) "Unlimited" else "${activeQuota.remaining} left",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            if (!isStoryTab && composerStep == 0) {
+                Button(
+                    onClick = { composerStep = 1 },
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("studio_next_step_btn")
+                ) {
+                    Text("Next", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(15.dp))
+                }
+            } else {
+                val activeQuota = if (isStoryTab) storyQuota else postQuota
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (activeQuota.isUnlimited) BrandGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.clickable(onClick = onOpenPremium)
+                ) {
+                    Text(
+                        text = if (activeQuota.isUnlimited) "Unlimited" else "${activeQuota.remaining} left",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (activeQuota.remaining == 0) BrandCoral else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
 
@@ -624,12 +667,13 @@ fun CreateContentScreen(
                 )
             }
 
-            // Structured Photo / Video / Reel / Schedule Creator Flow
+            // Structured Instagram 2-Step Photo / Video / Reel Composer Flow
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (composerStep == 0) {
                 // Content Studio 4.0 Mode Switcher (Quick vs Advanced)
                 item(key = "content_studio_40_mode") {
                     Surface(
@@ -1198,6 +1242,80 @@ fun CreateContentScreen(
                     }
                 }
 
+                // Step 0 Primary Action Row: Go Live quick shortcut + Next -> Details & Share
+                item(key = "step_zero_next_cta") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenGoLive,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .testTag("studio_quick_go_live_btn")
+                        ) {
+                            Icon(Icons.Default.LiveTv, contentDescription = null, tint = BrandLiveRed, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Go Live", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { composerStep = 1 },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("studio_next_step_cta")
+                        ) {
+                            Text("Next: Details & Collabs", fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                } else {
+                // Step 1 Selected Media Summary Card with Back-to-Capture button
+                item(key = "step_one_media_summary") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            MediaArtwork(
+                                mediaKey = currentSlide.thumbnailKey.ifBlank { mediaKey },
+                                contentDescription = "Selected media thumbnail",
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isReelTab) "Reel Ready" else if (mediaKeys.size > 1) "${mediaKeys.size} Carousel Slides Ready" else "Media Ready",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (showCameraHero) "Tap Edit Media to capture or pick from gallery" else "Filter: $filterPreset • Aspect: ${ASPECT_RATIOS[selectedAspectIdx].first}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = { composerStep = 0 },
+                                modifier = Modifier.testTag("studio_edit_media_btn")
+                            ) {
+                                Text("Edit Media", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // SECTION 2: Caption, Hashtags (Empty Default!) & Audience
                 item {
                     StudioSectionCard(title = "2. Caption, Hashtags & Audience") {
@@ -1493,73 +1611,76 @@ fun CreateContentScreen(
                             }
                         }
 
-                        // Collaborator Invitation (Pro & Max only)
+                        // Collaborator Invitation via Owned Profiles or Collab ID (unlocked & realistic)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (canInviteCollaborator) BrandMagenta.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (canInviteCollaborator) BrandMagenta.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                            color = BrandMagenta.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, BrandMagenta.copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    if (canInviteCollaborator) {
-                                        showCollaboratorPickerSheet = true
-                                    } else {
-                                        showCollaboratorUpgradeDialog = true
-                                    }
-                                }
+                                .clickable { showCollaboratorPickerSheet = true }
                                 .testTag("invite_collaborator_button")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = if (canInviteCollaborator) Icons.Default.GroupAdd else Icons.Default.Lock,
-                                        contentDescription = "Invite collaborator",
-                                        tint = if (canInviteCollaborator) BrandMagenta else BrandGold
-                                    )
-                                    Column {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("Invite Collaborator", fontWeight = FontWeight.Bold)
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = if (canInviteCollaborator) BrandMagenta else BrandGold.copy(alpha = 0.22f)
-                                            ) {
-                                                Text(
-                                                    text = if (canInviteCollaborator) "PRO / MAX" else "PRO / MAX LOCKED",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = if (canInviteCollaborator) Color.White else BrandGold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = selectedCollaborator?.let {
-                                                "Pending invite: @${it.handle} (co-author display after acceptance)"
-                                            } ?: if (canInviteCollaborator) {
-                                                "Search & invite a creator to co-author (@you × @collaborator)"
-                                            } else {
-                                                "Upgrade to Pro or Max to invite co-authors"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.GroupAdd,
+                                            contentDescription = "Invite collaborator",
+                                            tint = BrandMagenta
                                         )
+                                        Column {
+                                            Text("Invite Collaborator (Collab ID)", fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = selectedCollaborator?.let {
+                                                    "Pending invite: @${it.handle} (co-author display after acceptance)"
+                                                } ?: "Invite by Collab ID (FG-...) or pick one of your creator profiles",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (selectedCollaborator != null) {
+                                        IconButton(onClick = { selectedCollaborator = null }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Remove collaborator", tint = BrandCoral)
+                                        }
                                     }
                                 }
-                                if (selectedCollaborator != null) {
-                                    IconButton(onClick = { selectedCollaborator = null }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove collaborator", tint = BrandCoral)
+                                Surface(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(activeCollabId))
+                                        copiedOwnCollabId = true
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("studio_copy_collab_id_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Collab ID", tint = BrandMagenta, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = if (copiedOwnCollabId) "Copied $activeCollabId" else "Your Collab ID: $activeCollabId (tap to copy)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BrandMagenta
+                                        )
                                     }
                                 }
                             }
@@ -1760,48 +1881,92 @@ fun CreateContentScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                 }
+                } // end composerStep else
             }
         }
         }
 
-        // Bottom Scrollable 3-Mode Selector Pills: POST | REEL | STORY
-        Surface(
-            color = Color(0xEB0E1019),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        // Bottom Scrollable Sequence-Wise 3-Mode Selector Pills: POST | REEL | STORY
+        // Modern Updated Instagram Bottom Mode Switcher (POST | STORY | REEL | LIVE)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(Color.Black)
                 .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
         ) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF1A1C22),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
             ) {
-                val modes = listOf("POST", "REEL", "STORY")
-                items(modes.indices.toList(), key = { idx -> modes[idx] }) { idx ->
-                    val label = modes[idx]
-                    val selected = selectedTab == idx
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val modes = listOf(
+                        Triple(0, "POST", "Post"),
+                        Triple(2, "STORY", "Story"),
+                        Triple(1, "REEL", "Reel")
+                    )
+                    modes.forEach { (tabIdx, label, desc) ->
+                        val selected = selectedTab == tabIdx
+                        Surface(
+                            onClick = { selectedTab = tabIdx },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) Color.White else Color.Transparent,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("create_tab_${label.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.Black else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+                                    letterSpacing = 0.7.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Broadcast Icon Button directly beside Reel (modern Instagram Live slot)
                     Surface(
-                        onClick = { selectedTab = idx },
+                        onClick = onOpenGoLive,
                         shape = RoundedCornerShape(50),
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.16f)
-                        ),
+                        color = BrandLiveRed.copy(alpha = 0.16f),
+                        border = BorderStroke(0.75.dp, BrandLiveRed.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("create_tab_${label.lowercase()}")
+                            .testTag("create_tab_live")
                     ) {
-                        Text(
-                            text = label,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LiveTv,
+                                contentDescription = "Go Live",
+                                tint = BrandLiveRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "LIVE",
+                                color = BrandLiveRed,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.7.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1852,20 +2017,17 @@ fun CreateContentScreen(
     if (showCollaboratorPickerSheet) {
         AccountSearchPickerSheet(
             title = "Invite Collaborator",
-            subtitle = "Co-author with one of your profiles or another creator (@you × @collaborator)",
+            subtitle = "Co-author using a creator's Collab ID or one of your own profiles",
             followers = followers,
             selectedHandles = setOfNotNull(selectedCollaborator?.handle),
             singleSelect = true,
             onSelectAccount = { acct -> selectedCollaborator = acct },
             onDismiss = { showCollaboratorPickerSheet = false },
-            extraAccounts = siblingPickerAccounts
-        )
-    }
-
-    if (showCollaboratorUpgradeDialog) {
-        CollaboratorUpgradeDialog(
-            onUpgradeClick = onOpenPremium,
-            onDismiss = { showCollaboratorUpgradeDialog = false }
+            extraAccounts = siblingPickerAccounts,
+            allowManualCollabId = true,
+            activeCollabId = activeCollabId,
+            activeProfileId = activeProfileIdNormalized,
+            ownedProfiles = creatorProfiles
         )
     }
 
